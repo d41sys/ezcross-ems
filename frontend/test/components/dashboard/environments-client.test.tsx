@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { simulationRowsFixture } from '@/components/dashboard/__fixtures__/dashboard'
 import { EnvironmentsClient } from '@/components/dashboard/environments-client'
 import { getEnvironments, type Environment } from '@/lib/api'
 import type * as ApiModule from '@/lib/api'
@@ -60,6 +61,17 @@ describe('EnvironmentsClient', () => {
     expect(await screen.findByText('No environments yet')).toBeInTheDocument()
     // One button in the header and one inline inside the empty state.
     expect(screen.getAllByRole('button', { name: /new environment/i }).length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('shows how many experiments an environment has, and not how many editor rows', async () => {
+    vi.mocked(getEnvironments).mockResolvedValueOnce([
+      { ...environment(7, 'Busy', 'BUILDING'), experiment_count: 3 },
+      { ...environment(9, 'Quiet', 'LEC'), experiment_count: 0, metadata: { simulation_rows: simulationRowsFixture } },
+    ])
+    render(<EnvironmentsClient />)
+
+    expect(await screen.findByRole('link', { name: /busy environment/i })).toHaveTextContent('Experiments3')
+    expect(screen.getByRole('link', { name: /quiet environment/i })).toHaveTextContent('ExperimentsNone')
   })
 
   it('offers a copy of each environment beside its link', async () => {

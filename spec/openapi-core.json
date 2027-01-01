@@ -3000,6 +3000,110 @@
         "title": "EnvironmentFileUploadResponse",
         "type": "object"
       },
+      "EnvironmentListItem": {
+        "description": "An environment as the list of them shows it.",
+        "properties": {
+          "country": {
+            "title": "Country",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "environment_type": {
+            "title": "Environment Type",
+            "type": "string"
+          },
+          "experiment_count": {
+            "title": "Experiment Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "country",
+          "created_at",
+          "description",
+          "environment_type",
+          "experiment_count",
+          "id",
+          "latitude",
+          "longitude",
+          "name",
+          "status",
+          "updated_at",
+          "user_id"
+        ],
+        "title": "EnvironmentListItem",
+        "type": "object"
+      },
       "EnvironmentResponse": {
         "properties": {
           "country": {
@@ -9389,7 +9493,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/EnvironmentResponse"
+                    "$ref": "#/components/schemas/EnvironmentListItem"
                   },
                   "title": "Response List Environments Api V1 Environments Get",
                   "type": "array"

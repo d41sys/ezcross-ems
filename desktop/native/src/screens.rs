@@ -292,7 +292,7 @@ fn card(e: &Environment, opening: bool, cx: &Cx) -> El<App> {
         state_badge(&e.status, cx)
     };
     let about = e.description.as_deref().map(str::trim).filter(|words| !words.is_empty());
-    let runs = match e.experiments() {
+    let runs = match e.experiment_count {
         0 => "None".into(),
         n => n.to_string(),
     };

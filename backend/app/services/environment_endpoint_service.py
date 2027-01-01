@@ -26,10 +26,12 @@ from app.models.environment_run import EnvironmentRun
 from app.repositories import environment as environment_repo
 from app.repositories import environment_copy as environment_copy_repo
 from app.repositories import environment_run as environment_run_repo
+from app.repositories import simulation as simulation_repo
 from app.schemas.environment import (
     EnvironmentCopy,
     EnvironmentCreate,
     EnvironmentFileUploadResponse,
+    EnvironmentListItem,
     EnvironmentUpdate,
 )
 from app.schemas.environment_run import BatteryFlowsResponse, EnvironmentRunCreate
@@ -254,12 +256,19 @@ class EnvironmentEndpointService:
         *,
         skip: int = 0,
         limit: int = 50,
-    ) -> tuple[list[Environment], int]:
+    ) -> tuple[list[EnvironmentListItem], int]:
         environments = await environment_repo.get_environments(
             self._db, user_id, skip=skip, limit=limit
         )
+        experiments = await simulation_repo.count_simulations_by_environment(
+            self._db, [environment.id for environment in environments]
+        )
         total = await environment_repo.count_environments(self._db, user_id)
-        return environments, total
+        items = [
+            EnvironmentListItem.from_environment(e, experiments.get(e.id, 0))
+            for e in environments
+        ]
+        return items, total
 
     async def create_environment(
         self,

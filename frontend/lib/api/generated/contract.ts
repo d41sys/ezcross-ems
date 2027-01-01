@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: c3f85ac5aaace934e8d762f5d6ba3770006bba3341e8ef1ee4db37286223ee5a
+// Contract SHA-256: d1edc2832ea9643dd7d0f6ac1abb6c2eac498472d9be9dc599995ef6661aeb37
 
-export const OPENAPI_CONTRACT_SHA256 = 'c3f85ac5aaace934e8d762f5d6ba3770006bba3341e8ef1ee4db37286223ee5a' as const
+export const OPENAPI_CONTRACT_SHA256 = 'd1edc2832ea9643dd7d0f6ac1abb6c2eac498472d9be9dc599995ef6661aeb37' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -467,6 +467,22 @@ export interface EnvironmentFileUploadResponse {
   fileName: string
   filePath: string
   uploadedAt: string
+}
+
+export interface EnvironmentListItem {
+  country: string
+  created_at: string
+  description: string | null
+  environment_type: string
+  experiment_count: number
+  id: number
+  latitude: number | null
+  longitude: number | null
+  metadata?: Record<string, unknown> | null
+  name: string
+  status: string
+  updated_at: string
+  user_id: number
 }
 
 export interface EnvironmentResponse {
@@ -2433,7 +2449,7 @@ export interface ApiOperations {
     }
     requestBody: never
     responses: {
-      200: EnvironmentResponse[]
+      200: EnvironmentListItem[]
       422: HTTPValidationError
     }
   }

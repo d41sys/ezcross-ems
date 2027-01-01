@@ -21,6 +21,7 @@ from app.schemas.environment import (
     EnvironmentDetailResponse,
     EnvironmentFileListResponse,
     EnvironmentFileUploadResponse,
+    EnvironmentListItem,
     EnvironmentResponse,
     EnvironmentUpdate,
 )
@@ -37,19 +38,19 @@ from app.services.environment_endpoint_service import (
 router = APIRouter(prefix="/environments", tags=["environments"])
 
 
-@router.get("", response_model=list[EnvironmentResponse])
+@router.get("", response_model=list[EnvironmentListItem])
 async def list_environments(
     response: Response,
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
     service: EnvironmentEndpointService = Depends(get_environment_endpoint_service),
     current_user: User = Depends(get_current_user),
-) -> list[EnvironmentResponse]:
+) -> list[EnvironmentListItem]:
     environments, total = await service.list_environments(
         current_user.id, skip=skip, limit=limit
     )
     response.headers["X-Total-Count"] = str(total)
-    return [EnvironmentResponse.model_validate(e) for e in environments]
+    return environments
 
 
 @router.post(

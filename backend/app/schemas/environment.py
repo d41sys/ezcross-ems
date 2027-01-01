@@ -61,6 +61,19 @@ class EnvironmentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
 
+class EnvironmentListItem(EnvironmentResponse):
+    """An environment as the list of them shows it."""
+
+    experiment_count: int
+
+    @classmethod
+    def from_environment(
+        cls, environment: object, experiment_count: int
+    ) -> "EnvironmentListItem":
+        base = EnvironmentResponse.model_validate(environment)
+        return cls(**base.model_dump(), experiment_count=experiment_count)
+
+
 class EnvironmentFileUploadResponse(BaseModel):
     """Response returned after a successful file upload."""
 
