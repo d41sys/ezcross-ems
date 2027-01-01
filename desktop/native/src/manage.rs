@@ -1,4 +1,4 @@
-//! Making, naming, publishing and deleting. The person is asked in a dialog, which stays until the
+//! Making, copying, naming, publishing and deleting. The person is asked in a dialog, which stays until the
 //! backend has answered.
 
 use serde_json::json;
@@ -25,6 +25,10 @@ pub enum Task {
     New {
         name: String,
         about: String,
+    },
+    Copy {
+        source: i64,
+        name: String,
     },
     Rename {
         name: String,
@@ -80,6 +84,13 @@ impl App {
         self.ask_person(Task::New { name: String::new(), about: String::new() });
     }
 
+    /// Asks for the name of a copy, of one in the list or of the one that is open.
+    pub fn copy_environment(&mut self, source: i64, name: &str) {
+        self.keep_draft();
+        let name = cut(&format!("Copy of {name}"), LONGEST_NAME);
+        self.ask_person(Task::Copy { source, name });
+    }
+
     pub fn rename_environment(&mut self) {
         if let Some(e) = &self.editor {
             self.ask_person(Task::Rename { name: e.name.clone() });
@@ -126,10 +137,10 @@ impl App {
         );
     }
 
-    /// The person types a name, for a new environment or for the one that is open.
+    /// The person types a name: of a new environment, of a copy, or of the one that is open.
     pub fn type_name(&mut self, words: &str) {
-        if let Some(Question { task: Task::New { name, .. } | Task::Rename { name }, .. }) =
-            &mut self.question
+        let task = self.question.as_mut().map(|q| &mut q.task);
+        if let Some(Task::New { name, .. } | Task::Copy { name, .. } | Task::Rename { name }) = task
         {
             *name = cut(words, LONGEST_NAME);
         }
@@ -150,15 +161,18 @@ impl App {
     pub fn can_do(&self) -> bool {
         let Some(q) = &self.question else { return false };
         let open = self.editor.as_ref();
+        let saved = |e: &Editor| e.save == Save::Saved && !e.busy();
         match &q.task {
             Task::New { name, .. } => !name.trim().is_empty(),
+            // The backend copies what it has.
+            Task::Copy { name, .. } => !name.trim().is_empty() && open.is_none_or(saved),
             Task::Rename { name } => {
                 !name.trim().is_empty() && open.is_some_and(|e| e.name != name.trim())
             }
             Task::Delete { runs: Loaded::Loading, .. } => false,
             Task::Delete { target: Target::Environment, .. } => true,
             // What is changed of it is kept first: the diagram is read anew without it.
-            Task::Delete { .. } => open.is_some_and(|e| e.save == Save::Saved && !e.busy()),
+            Task::Delete { .. } => open.is_some_and(saved),
         }
     }
 
@@ -182,6 +196,25 @@ impl App {
                         s.done(a, answer, |s, _, made| {
                             let id = made.id;
                             if let Listing::Ready(list) = &mut s.list {
+                                list.push(made);
+                            }
+                            s.open(id);
+                        });
+                    },
+                );
+            }
+            (Task::Copy { source, name }, open) => {
+                let (source, name) = (*source, name.trim().to_string());
+                self.work(
+                    move |api| api.copy_environment(source, &name),
+                    move |s, a, answer| {
+                        s.done(a, answer, |s, a, made| {
+                            let id = made.id;
+                            // The original is closed first: nothing can be changed in it while
+                            // the copy is read.
+                            if open.is_some() {
+                                s.leave(a, Leave::Environments);
+                            } else if let Listing::Ready(list) = &mut s.list {
                                 list.push(made);
                             }
                             s.open(id);

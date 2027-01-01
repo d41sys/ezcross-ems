@@ -6,7 +6,7 @@
 use weft::{Icon, named_icon, provide_icons};
 
 /// The name of each here, and what is in its 24 by 24 box.
-const ART: [(&str, &str); 47] = [
+const ART: [(&str, &str); 48] = [
     (
         "home",
         "<path d='M7.88403 3.86687L5.88403 5.10813C3.98695 6.28551 3.0384 6.87421 2.5192 7.82274C2 8.77128 2 9.91549 2 12.2039V13.725C2 17.6258 2 19.5763 3.17157 20.7881C4.34315 22 6.22876 22 10 22H14C17.7712 22 19.6569 22 20.8284 20.7881C22 19.5763 22 17.6258 22 13.725V12.2039C22 9.91549 22 8.77128 21.4808 7.82274C20.9616 6.87421 20.0131 6.28551 18.116 5.10812L16.116 3.86687C14.1106 2.62229 13.1079 2 12 2C10.8921 2 9.88939 2.62229 7.88403 3.86687Z' stroke-linecap='round' stroke='currentColor'/><path d='M12 15L12 18' stroke-linecap='round' stroke='currentColor'/>",
@@ -183,6 +183,10 @@ const ART: [(&str, &str); 47] = [
     (
         "dots",
         "<circle cx='5' cy='12' r='2' stroke-linecap='round' stroke='currentColor'/><circle cx='12' cy='12' r='2' stroke-linecap='round' stroke='currentColor'/><circle cx='19' cy='12' r='2' stroke-linecap='round' stroke='currentColor'/>",
+    ),
+    (
+        "copy",
+        "<path d='M12 22H15C17.8284 22 19.2426 22 20.1213 21.1213C21 20.2426 21 18.8284 21 16V11C21 8.17157 21 6.75736 20.1213 5.87868C19.2426 5 17.8284 5 15 5H12C9.17157 5 7.75736 5 6.87868 5.87868C6 6.75736 6 8.17157 6 11V16C6 18.8284 6 20.2426 6.87868 21.1213C7.75736 22 9.17157 22 12 22Z' stroke-linecap='round' stroke='currentColor'/><path d='M6 19C4.34315 19 3 17.6569 3 16V10C3 6.22876 3 4.34315 4.17157 3.17157C5.34315 2 7.22876 2 11 2H15C16.6569 2 18 3.34315 18 5' stroke-linecap='round' stroke='currentColor'/>",
     ),
     (
         "pencil",

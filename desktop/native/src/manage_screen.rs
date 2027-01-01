@@ -1,9 +1,10 @@
-//! The dialogs of `manage`: a new environment, another name, and whether to delete something.
+//! The dialogs of `manage`: a new environment, a copy, another name, and whether to delete something.
 
 use weft::prelude::*;
 use weft_kit::{Banner, Button, InputSize, TextInput, Textarea, Tone};
 
 use crate::app::{App, Loaded, Save};
+use crate::icons::art;
 use crate::manage::{Question, Target, Task};
 use crate::ui::{self, NEAR, PART};
 
@@ -14,6 +15,8 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
         .error
         .as_ref()
         .map(|why| Banner::new("question-refused", Tone::Danger, why).build(cx).w_full());
+    // What the backend has is not what is on the screen.
+    let lost = matches!(s.editor.as_ref().map(|e| &e.save), Some(Save::Failed(_) | Save::Changed));
     let (dialog, body, go) = match &q.task {
         Task::New { name, about } => (
             ui::Dialog {
@@ -30,6 +33,26 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                 cx,
             )),
             Button::new("do-it", "Create environment").icon(Builtin::Plus),
+        ),
+        Task::Copy { name, .. } => (
+            ui::Dialog {
+                key: "copy-environment",
+                name: "Make a copy",
+                about: "Change the copy as you like. The original stays as it is.",
+                glyph: "copy",
+                danger: false,
+                first: "environment-name:input",
+            },
+            col().gap(6.0).child(name_field(q, name, cx)).child(if lost {
+                ui::prose("The diagram isn't saved. Save it first, then make the copy.", cx)
+            } else {
+                ui::note(
+                    "Copies the site, its parameters, files and run settings. Experiments, scenarios, \
+                     results, alerts and schedules stay with the original.",
+                    cx,
+                )
+            }),
+            Button::new("do-it", "Make a copy").icon(art("copy")),
         ),
         Task::Rename { name } => (
             ui::Dialog {
@@ -54,8 +77,6 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                     ("Delete building?", "Building", "Its uploaded profiles are deleted too.")
                 }
             };
-            let lost =
-                matches!(s.editor.as_ref().map(|e| &e.save), Some(Save::Failed(_) | Save::Changed));
             let first = (lost && matches!(target, Target::Building(_)))
                 .then_some("The diagram isn't saved. Save it first, then delete the building.");
             let words = first.map_or_else(|| format!("{} {rest}", experiments(runs)), String::from);

@@ -134,6 +134,11 @@ fn more(e: &Editor, cx: &Cx) -> El<App> {
         MenuOption::new("Rename")
             .icon(art("pencil"))
             .on_press(|s: &mut App, _| s.rename_environment()),
+        MenuOption::new("Make a copy").icon(art("copy")).on_press(|s: &mut App, _| {
+            if let Some((id, name)) = s.editor.as_ref().map(|e| (e.id, e.name.clone())) {
+                s.copy_environment(id, &name);
+            }
+        }),
         MenuOption::new(publish)
             .icon(art("send"))
             .disabled(e.writing)

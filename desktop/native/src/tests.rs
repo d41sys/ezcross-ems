@@ -38,7 +38,7 @@ type Shared = Arc<Mutex<Backend>>;
 fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Value) {
     let about = b.about.clone().unwrap_or_default();
     let environment = |metadata: &Value| {
-        json!({ "id": 7, "name": about["name"], "environment_type": "LEC",
+        json!({ "id": about["id"].as_i64().unwrap_or(7), "name": about["name"], "environment_type": "LEC",
                 "status": about["status"], "country": "NL",
                 "updated_at": "2026-12-05T10:00:00", "metadata": metadata })
     };
@@ -53,6 +53,8 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         return (status, json!({ "detail": "Not now." }));
     }
     let path = path.split('?').next().unwrap();
+    // The copy has the site of the original.
+    let path = &path.replace("/environments/8", "/environments/7");
     let building =
         |rest: &str| path.strip_prefix("/api/v1/buildings/")?.strip_suffix(rest)?.parse().ok();
     if let ("PATCH", Some(id)) = (method, building("")) {
@@ -87,7 +89,7 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         b.assets[at].as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
         return (200, b.assets[at].clone());
     }
-    match (method, path) {
+    match (method, path.as_str()) {
         ("GET", "/api/v1/environments") => {
             (200, b.about.iter().map(|_| environment(&b.metadata)).collect())
         }
@@ -96,6 +98,12 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
             b.about = Some(json!({ "name": body["name"], "status": "DRAFT" }));
             (b.metadata, b.buildings) = (Value::Null, Vec::new());
             let made = json!({ "id": 7, "name": body["name"], "environment_type": "LEC",
+                "status": "DRAFT", "country": "NL", "updated_at": "2026-12-05T10:00:00" });
+            (201, made)
+        }
+        ("POST", "/api/v1/environments/7/copy") => {
+            b.about = Some(json!({ "id": 8, "name": body["name"], "status": "DRAFT" }));
+            let made = json!({ "id": 8, "name": body["name"], "environment_type": "LEC",
                 "status": "DRAFT", "country": "NL", "updated_at": "2026-12-05T10:00:00" });
             (201, made)
         }
@@ -1027,6 +1035,59 @@ fn an_environment_is_made_renamed_published_and_deleted() {
     rt.update(|s, a| s.do_it(a));
     until(&mut rt, |s| matches!(&s.list, Listing::Ready(list) if list.is_empty()));
     assert_eq!(rt.state().screen, Screen::Environments);
+}
+
+#[test]
+fn a_copy_is_made_from_the_list_and_opened() {
+    let (backend, mut rt) = start();
+    rt.update(|s, a| s.sign_in(a));
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    rt.frame();
+    let button = rt.rect_of("copy-7").unwrap();
+    let (x, y) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    assert!(rt.state().opening.is_none(), "the card under the button is not pressed");
+    assert!(rt.state().can_do());
+    backend.lock().unwrap().refuses = Some(500);
+    rt.update(|s, a| s.do_it(a));
+    until(&mut rt, |s| s.question.as_ref().unwrap().error.is_some());
+    backend.lock().unwrap().refuses = None;
+    rt.update(|s, a| {
+        s.type_name("  ");
+        assert!(!s.can_do(), "one without a name is not made");
+        s.type_name(" Winter ");
+        s.do_it(a);
+    });
+    until(&mut rt, |s| s.editor.is_some());
+    assert_eq!((editor(rt.state()).id, editor(rt.state()).name.as_str()), (8, "Winter"));
+    assert!(rt.state().question.is_none());
+}
+
+#[test]
+fn a_copy_of_the_open_environment_waits_until_it_is_saved() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(500);
+    rt.update(|s, a| {
+        let board = &mut s.editor.as_mut().unwrap().diagram.board;
+        board.select("building-2", false);
+        board.nudge(40.0, 0.0);
+        s.touched(a);
+        s.copy_environment(7, "North");
+        assert!(!s.can_do(), "the backend would copy the diagram as it was");
+    });
+    until(&mut rt, |s| matches!(save_of(s), Save::Failed(_)));
+    assert!(!rt.state().can_do());
+
+    backend.lock().unwrap().refuses = None;
+    rt.update(|s, _| s.save(false));
+    until(&mut rt, App::can_do);
+    assert_eq!(backend.lock().unwrap().writes, 1);
+    rt.update(|s, a| s.do_it(a));
+    until(&mut rt, |s| s.editor.as_ref().is_some_and(|e| e.id == 8));
+    assert_eq!(editor(rt.state()).name, "Copy of North");
+    assert_eq!(rt.state().screen, Screen::Diagram);
 }
 
 /// The Delete key on a house, with a line of the person's own to it.
