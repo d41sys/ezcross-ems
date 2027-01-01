@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 
+from app.models.asset import Asset
+from app.models.building import Building
 from app.models.building_timeseries import BuildingTimeSeries
 from app.models.enums import ProfileKind, WorkspaceRole
 from app.models.environment import Environment
 from app.models.workspace import Workspace, WorkspaceMember
+from app.repositories import environment_copy
 from app.services import environment_endpoint_service, environment_file_storage
 from app.services.environment_copy import renumber_metadata
 from app.services.troef import site_profiles
@@ -419,3 +423,47 @@ def test_metadata_follows_the_new_ids_and_leaves_text_alone() -> None:
         },
     }
     assert metadata["grid_canvas_state"]["expandedBuildingId"] == 12
+
+
+async def test_an_edit_during_the_copy_is_not_in_half_of_it(
+    auth_client: AsyncClient, environment_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, building_id, asset_id = await add_site(auth_client, environment_id)
+    copy_rows = environment_copy._copy_rows
+
+    async def edited_halfway(db: Any, model: Any, *rest: Any) -> dict[int, int]:
+        ids = await copy_rows(db, model, *rest)
+        if model is Building:
+            async with TestSession() as other:
+                (await other.get_one(Building, building_id)).floor_area_m2 = 900.0
+                (await other.get_one(Asset, asset_id)).capacity_kw = 900.0
+                await other.commit()
+        return ids
+
+    monkeypatch.setattr(environment_copy, "_copy_rows", edited_halfway)
+    made = await copy(auth_client, environment_id)
+
+    url = f"/environments/{made['id']}"
+    (building,) = await send(auth_client, "GET", f"{url}/buildings")
+    (asset,) = await send(auth_client, "GET", f"{url}/assets")
+    assert (building["floor_area_m2"], asset["capacity_kw"]) == (200.0, 50.0)
+
+
+async def test_a_copy_that_waited_for_an_edit_has_it(
+    auth_client: AsyncClient, environment_id: int
+) -> None:
+    waiting = text(
+        "SELECT EXISTS (SELECT FROM pg_locks "
+        "WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+    )
+    async with TestSession() as other:
+        env = await other.get_one(Environment, environment_id)
+        env.description = "Two streets"
+        await other.flush()
+        copying = asyncio.create_task(copy(auth_client, environment_id))
+        async with asyncio.timeout(10):
+            while not await other.scalar(waiting):
+                await asyncio.sleep(0.01)
+        await other.commit()
+
+    assert (await copying)["description"] == "Two streets"
