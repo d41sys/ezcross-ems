@@ -7,7 +7,11 @@ import bcrypt
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import TextClause, text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.pool import NullPool
 
 import app.models  # noqa: F401
@@ -45,6 +49,17 @@ _assert_safe_test_database(TEST_DATABASE_URL)
 # NullPool: each operation gets its own connection — no stale state between tests
 test_engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
 TestSession = async_sessionmaker(test_engine, expire_on_commit=False)
+
+
+async def wait_until_blocking(db: AsyncSession) -> None:
+    """Return once another session waits for a lock that ``db`` holds."""
+    waiting = text(
+        "SELECT EXISTS (SELECT FROM pg_locks "
+        "WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+    )
+    async with asyncio.timeout(10):
+        while not await db.scalar(waiting):
+            await asyncio.sleep(0.01)
 
 
 def _build_clean_sql() -> TextClause:

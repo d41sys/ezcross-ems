@@ -1,9 +1,11 @@
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.environment import Environment
 
 MAX_PAGE_LIMIT = 1000
+_SERIALIZATION_FAILURE = "40001"
 
 _MUTABLE_ENVIRONMENT_FIELDS: frozenset[str] = frozenset(
     {
@@ -98,6 +100,29 @@ async def get_environment(
         stmt = stmt.where(Environment.workspace_id == workspace_id)
     result = await db.execute(stmt)
     return result.scalar_one_or_none()
+
+
+async def lock_at_one_moment(
+    db: AsyncSession, environment_id: int, *, user_id: int | None = None
+) -> Environment | None:
+    """Lock an environment in a transaction that sees every table at the same moment.
+
+    Otherwise an edit meanwhile would be only in the tables that are read after it.
+    What ``db`` did before is committed: a transaction keeps the isolation it began with.
+    Rows that ``db`` holds may have to be read again.
+    """
+    await db.commit()
+    while True:
+        await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        try:
+            return await get_environment(
+                db, environment_id, user_id=user_id, for_update=True
+            )
+        except DBAPIError as error:
+            # It changed while this waited for the lock: look at it as it is now.
+            if getattr(error.orig, "sqlstate", None) != _SERIALIZATION_FAILURE:
+                raise
+            await db.rollback()
 
 
 async def create_environment(

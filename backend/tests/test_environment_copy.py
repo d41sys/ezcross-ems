@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import select
 
 from app.models.asset import Asset
 from app.models.building import Building
@@ -21,7 +21,7 @@ from app.repositories import environment_copy
 from app.services import environment_endpoint_service, environment_file_storage
 from app.services.environment_copy import renumber_metadata
 from app.services.troef import site_profiles
-from tests.conftest import TestSession
+from tests.conftest import TestSession, wait_until_blocking
 
 HOURS = 8760
 ROW = {
@@ -452,18 +452,12 @@ async def test_an_edit_during_the_copy_is_not_in_half_of_it(
 async def test_a_copy_that_waited_for_an_edit_has_it(
     auth_client: AsyncClient, environment_id: int
 ) -> None:
-    waiting = text(
-        "SELECT EXISTS (SELECT FROM pg_locks "
-        "WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
-    )
     async with TestSession() as other:
         env = await other.get_one(Environment, environment_id)
         env.description = "Two streets"
         await other.flush()
         copying = asyncio.create_task(copy(auth_client, environment_id))
-        async with asyncio.timeout(10):
-            while not await other.scalar(waiting):
-                await asyncio.sleep(0.01)
+        await wait_until_blocking(other)
         await other.commit()
 
     assert (await copying)["description"] == "Two streets"

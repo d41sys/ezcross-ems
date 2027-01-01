@@ -509,6 +509,9 @@ async def execute_lec_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, An
         year=default_year,
     )
 
+    # Saving and uploading do not have to wait until the rows are solved.
+    await db.commit()
+
     raw_topologies = metadata.get("topologies")
     if raw_topologies is not None and not isinstance(raw_topologies, dict):
         raise ValueError("LEC run metadata topologies must be a mapping")

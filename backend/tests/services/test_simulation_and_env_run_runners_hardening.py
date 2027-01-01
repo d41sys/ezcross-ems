@@ -1201,8 +1201,7 @@ async def test_run_environment_run_failure_bounds_error_and_handles_bad_selected
 
     # Oversized SQLAlchemyError triggers rollback and bounds error_message to 2000
     recorded.clear()
-    db = MagicMock()
-    db.rollback = AsyncMock()
+    db = AsyncMock()
     run_valid = SimpleNamespace(
         id=12,
         environment_id=1,
@@ -1221,8 +1220,8 @@ async def test_run_environment_run_failure_bounds_error_and_handles_bad_selected
             AsyncMock(return_value=run_valid),
         ),
         patch.object(
-            env_mod.building_repo,
-            "get_building",
+            env_mod.environment_repo,
+            "lock_at_one_moment",
             AsyncMock(side_effect=huge_err),
         ),
         patch.object(
@@ -1278,11 +1277,11 @@ async def test_run_environment_run_fails_when_no_selected_rows_match_and_no_alia
         ),
         patch.object(
             env_mod.environment_repo,
-            "get_environment",
+            "lock_at_one_moment",
             AsyncMock(return_value=SimpleNamespace(id=1, metadata_=None)),
         ),
     ):
-        await env_mod.run_environment_run(13, MagicMock())
+        await env_mod.run_environment_run(13, AsyncMock())
 
     assert recorded[-1][0] == SimulationStatus.FAILED
     assert "No selected simulation rows matched" in (recorded[-1][1] or "")
