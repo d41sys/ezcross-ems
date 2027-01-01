@@ -421,14 +421,15 @@ impl Api {
         self.remove("Building", &format!("/buildings/{id}"))
     }
 
-    /// Makes a community, or changes `known`, and then puts `members` in it one by one and the
-    /// others out. Returns the community as far as it came, and why it came no further.
+    /// Makes a community, or changes `known`, and then puts the buildings `joins` in it one by one
+    /// and `leaves` out. Those that somebody else put in or out stay so. Returns the community as far as it came, and why it came no further.
     pub fn set_community(
         &self,
         environment: i64,
         known: Option<i64>,
         community: &Value,
-        members: &[i64],
+        joins: &[i64],
+        leaves: &[i64],
     ) -> (Option<Community>, Result<(), ApiError>) {
         let first = match known {
             Some(id) => self.call(Method::PATCH, &format!("/lecs/{id}"), Some(community)),
@@ -441,17 +442,22 @@ impl Api {
             Ok(made) => made,
             Err(why) => return (None, Err(why)),
         };
-        let done = self.fill_community(&mut now, members);
+        let done = self.fill_community(&mut now, joins, leaves);
         (Some(now), done)
     }
 
-    fn fill_community(&self, now: &mut Community, members: &[i64]) -> Result<(), ApiError> {
+    fn fill_community(
+        &self,
+        now: &mut Community,
+        joins: &[i64],
+        leaves: &[i64],
+    ) -> Result<(), ApiError> {
         let path = format!("/lecs/{}/buildings", now.id);
         let had = now.building_ids.clone();
-        for building in members.iter().filter(|id| !had.contains(id)) {
+        for building in joins.iter().filter(|id| !had.contains(id)) {
             *now = self.call(Method::POST, &path, Some(&json!({ "building_id": building })))?;
         }
-        for building in had.iter().filter(|id| !members.contains(id)) {
+        for building in leaves.iter().filter(|id| had.contains(id)) {
             *now = self.call(Method::DELETE, &format!("{path}/{building}"), None)?;
         }
         Ok(())

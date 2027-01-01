@@ -1332,11 +1332,53 @@ fn a_community_is_made_changed_and_deleted() {
     rt.type_text("9");
     rt.update(|s, _| s.close_question());
 
+    // Its own experiments go with it, and those of its buildings stay.
+    for (building, community) in [(None, Some(1)), (Some(1), None), (None, Some(2))] {
+        backend.lock().unwrap().experiments.push(json!({ "id": 1, "name": "One",
+            "building_id": building, "lec_id": community, "status": "COMPLETED",
+            "horizon_hours": 24, "created_at": "2026-12-05T10:00:00" }));
+    }
     press(&mut rt, "delete-community-1");
+    until(&mut rt, |s| runs_lost(s).is_some());
+    assert_eq!(runs_lost(rt.state()), Some(1));
     answered(&mut rt);
     assert_eq!(communities(rt.state()), [("South".into(), vec![2])]);
     assert_eq!(backend.lock().unwrap().communities.len(), 1);
     assert_eq!(editor(rt.state()).site.buildings.len(), 2);
+}
+
+#[test]
+fn a_community_keeps_what_was_changed_elsewhere() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, _| {
+        s.edit(|e| e.panel.listed = true);
+        s.ask_about_community(None);
+        s.type_name("North");
+        s.pick_member(1);
+    });
+    answered(&mut rt);
+    let members = |ids: &[i64]| backend.lock().unwrap().communities[0]["building_ids"] = json!(ids);
+
+    // The second house was put in by somebody else.
+    members(&[1, 2]);
+    press(&mut rt, "community-1");
+    rt.update(|s, _| s.type_name("South"));
+    answered(&mut rt);
+    assert_eq!(communities(rt.state()), [("South".into(), vec![1, 2])]);
+
+    // And the first one was taken out.
+    members(&[2]);
+    press(&mut rt, "community-1");
+    press(&mut rt, "member-2");
+    answered(&mut rt);
+    assert_eq!(communities(rt.state()), [("South".into(), vec![])]);
+
+    // A site without buildings may still have a community.
+    rt.update(|s, _| s.edit(|e| e.site.buildings.clear()));
+    press(&mut rt, "delete-community-1");
+    until(&mut rt, App::can_do);
+    answered(&mut rt);
+    assert!(communities(rt.state()).is_empty());
 }
 
 #[test]

@@ -70,7 +70,7 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
             col().child(name_field(q, name, cx)),
             Button::new("do-it", "Save"),
         ),
-        Task::Community { id, name, capacity, members } => (
+        Task::Community { id, name, capacity, members, .. } => (
             ui::Dialog {
                 key: "community",
                 name: if id.is_some() { "Energy community" } else { "New energy community" },
@@ -83,7 +83,12 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                 .gap(PART + 4.0)
                 .child(name_field(q, name, cx))
                 .child(capacity_field(q, capacity, cx))
-                .children(s.editor.as_ref().map(|e| members_list(q, e, *id, members, cx))),
+                .children(
+                    s.editor
+                        .as_ref()
+                        .filter(|e| !e.site.buildings.is_empty())
+                        .map(|e| members_list(q, e, *id, members, cx)),
+                ),
             match id {
                 Some(_) => Button::new("do-it", "Save"),
                 None => Button::new("do-it", "Create community").icon(Builtin::Plus),
@@ -99,16 +104,17 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                 Target::Building(_) => {
                     ("Delete building?", "Building", "Its uploaded profiles are deleted too.")
                 }
-                Target::Community(_) => ("Delete community?", "Energy community", ""),
+                Target::Community(_) => (
+                    "Delete community?",
+                    "Energy community",
+                    "Its buildings stay in the environment.",
+                ),
             };
             let first = (lost && matches!(target, Target::Building(_)))
                 .then_some("The diagram isn't saved. Save it first, then delete the building.");
-            let words = match (first, target) {
-                (Some(first), _) => first.into(),
-                (_, Target::Community(_)) => {
-                    "Its buildings stay, and so do their experiments.".into()
-                }
-                _ => format!("{} {rest}", experiments(runs)),
+            let words = match first {
+                Some(first) => first.into(),
+                None => format!("{} {rest}", experiments(runs)),
             };
             let named = col()
                 .w_full()

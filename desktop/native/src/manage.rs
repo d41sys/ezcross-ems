@@ -43,12 +43,13 @@ pub enum Task {
         /// What its transformer can carry, in kW.
         capacity: NumberModel,
         members: Vec<i64>,
+        /// The members when it was asked: only what the person changed of them is sent.
+        before: Vec<i64>,
     },
     Delete {
         target: Target,
         name: String,
-        /// The experiments that go with it: none with a community. `Failed` when they can not
-        /// be counted.
+        /// The experiments that go with it. `Failed` when they can not be counted.
         runs: Loaded<usize>,
     },
 }
@@ -134,11 +135,13 @@ impl App {
         self.keep_draft();
         let Some(e) = &self.editor else { return };
         let known = e.site.communities.iter().find(|c| Some(c.id) == id);
+        let members = known.map(|c| c.building_ids.clone()).unwrap_or_default();
         let task = Task::Community {
             id: known.map(|c| c.id),
             name: known.map(|c| c.name.clone()).unwrap_or_default(),
             capacity: NumberModel::new(known.map_or(NEW_CAPACITY, |c| c.transformer_capacity_kw)),
-            members: known.map(|c| c.building_ids.clone()).unwrap_or_default(),
+            before: members.clone(),
+            members,
         };
         self.ask_person(task);
     }
@@ -170,8 +173,7 @@ impl App {
             },
             Target::Community(id) => {
                 let Some(c) = e.site.communities.iter().find(|c| c.id == id) else { return };
-                let name = c.name.clone();
-                return self.ask_person(Task::Delete { target, name, runs: Loaded::Ready(0) });
+                (e.id, c.name.clone())
             }
         };
         self.ask_person(Task::Delete { target, name, runs: Loaded::Loading });
@@ -184,7 +186,10 @@ impl App {
                         Target::Building(id) => {
                             all.iter().filter(|x| x.building_id == Some(id)).count()
                         }
-                        _ => all.len(),
+                        Target::Community(id) => {
+                            all.iter().filter(|x| x.lec_id == Some(id)).count()
+                        }
+                        Target::Environment => all.len(),
                     }),
                     Err(ApiError::SignedOut) => return s.session_ended(a),
                     Err(why) => Loaded::Failed(why.to_string()),
@@ -306,12 +311,16 @@ impl App {
                     },
                 );
             }
-            (Task::Community { id, name, capacity, members }, Some(environment)) => {
-                let (id, members) = (*id, members.clone());
+            (Task::Community { id, name, capacity, members, before }, Some(environment)) => {
+                let id = *id;
+                let not_in = |these: &[i64], those: &[i64]| -> Vec<i64> {
+                    these.iter().filter(|id| !those.contains(id)).copied().collect()
+                };
+                let (joins, leaves) = (not_in(members, before), not_in(before, members));
                 let body = json!({ "name": name.trim(),
                     "transformer_capacity_kw": capacity.value() });
                 self.work(
-                    move |api| api.set_community(environment, id, &body, &members),
+                    move |api| api.set_community(environment, id, &body, &joins, &leaves),
                     |s, a, (now, answer)| {
                         if let (Some(now), Some(e)) = (now, &mut s.editor) {
                             // It is there even when a building is refused: it is not made twice.

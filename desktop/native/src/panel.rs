@@ -91,14 +91,21 @@ fn list_head(words: &str, n: usize, button: El<App>, cx: &Cx) -> El<App> {
 
 /// The buildings of the site, and the communities they are in.
 fn site(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
-    if e.site.buildings.is_empty() {
-        return col().pad(SIDE).child(ui::prose("None yet. Add one on the map.", cx));
+    let empty = e.site.buildings.is_empty();
+    let all = if empty {
+        col().pad(SIDE).child(ui::prose("None yet. Add one on the map.", cx))
+    } else {
+        buildings(e, canvas, cx)
+    };
+    // A new community needs a building. One that is there can still be changed and deleted.
+    if empty && e.site.communities.is_empty() {
+        return all;
     }
     let add = ui::tool("add-community", "New community", Builtin::Plus, cx, |b| {
-        b.on_press(|s: &mut App, _| s.ask_about_community(None))
+        b.disabled(empty).on_press(|s: &mut App, _| s.ask_about_community(None))
     });
     col()
-        .child(buildings(e, canvas, cx))
+        .child(all)
         .child(ui::across(cx))
         .child(list_head("Communities", e.site.communities.len(), add, cx))
         .child(ui::across(cx))
