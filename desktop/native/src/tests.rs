@@ -797,12 +797,34 @@ fn work_that_waits_for_the_next_session_is_not_dropped_without_asking() {
         s.password = "demo1234".into();
         s.sign_in(a);
         assert!(!s.signing_in, "somebody else can't save it");
+        s.password = "wrong".into();
+        s.do_it(a);
+    });
+    until(&mut rt, |s| !s.signing_in);
+    assert!(rt.state().unsaved(), "nobody is in, and the edit is there");
+
+    rt.update(|s, a| {
+        s.password = "demo1234".into();
+        s.sign_in(a);
         s.do_it(a);
     });
     until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
     assert_eq!(rt.state().screen, Screen::Environments);
     assert_eq!(backend.lock().unwrap().writes, 0);
     assert!(rt.update(|s, a| s.may_leave(a, Leave::Close)), "nothing is left to lose");
+}
+
+#[test]
+fn what_was_being_typed_when_the_session_ended_is_kept_by_the_next_one() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, a| {
+        s.typed(1, Field::Name, "Town hall".into());
+        s.session_ended(a);
+        assert!(s.unsaved());
+        s.password = "demo1234".into();
+        s.sign_in(a);
+    });
+    until(&mut rt, |_| backend.lock().unwrap().buildings[0]["name"] == "Town hall");
 }
 
 #[test]
@@ -1149,6 +1171,11 @@ fn a_copy_is_made_from_the_list_and_opened() {
 #[test]
 fn a_copy_whose_answer_is_lost_may_have_been_made() {
     let (backend, mut rt) = start();
+    backend.lock().unwrap().silent = true;
+    rt.update(|s, a| s.sign_in(a));
+    until(&mut rt, |s| !s.signing_in);
+    let why = rt.state().sign_in_error.clone().unwrap();
+    assert!(why.contains("can't be reached"), "a sign-in makes nothing: {why}");
     rt.update(|s, a| s.sign_in(a));
     until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
     backend.lock().unwrap().silent = true;
@@ -1163,6 +1190,24 @@ fn a_copy_whose_answer_is_lost_may_have_been_made() {
         Listing::Ready(list) => list[0].name == "Copy of Street",
         _ => false,
     });
+}
+
+#[test]
+fn a_copy_does_not_keep_the_person_waiting() {
+    let (_, mut rt) = start();
+    rt.update(|s, a| s.sign_in(a));
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    rt.update(|s, a| {
+        s.copy_environment(7, "Street");
+        s.do_it(a);
+        assert!(s.question.as_ref().unwrap().sending);
+        assert!(s.may_leave(a, Leave::Close));
+        s.close_question();
+        assert!(s.question.is_none());
+    });
+    until(&mut rt, |s| matches!(&s.list, Listing::Ready(list) if list.len() == 2));
+    assert_eq!(rt.state().screen, Screen::Environments, "nobody waits for it to be opened");
+    assert_eq!(rt.state().opening, None);
 }
 
 #[test]

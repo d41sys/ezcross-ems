@@ -157,7 +157,7 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
         }
     };
     let cancel = Button::new("close-question", "Cancel")
-        .disabled(q.sending)
+        .disabled(q.holds())
         .on_press(|s: &mut App, _| s.close_question());
     let go = go.loading(q.sending).disabled(!s.can_do()).on_press(App::do_it);
     let body = col().gap(PART + 4.0).child(body).children(refused);

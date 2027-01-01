@@ -24,7 +24,7 @@ pub enum ApiError {
     /// The backend said no, and why.
     Refused(String),
     Unreachable,
-    /// It was asked, and may have done it, but its answer did not come.
+    /// It was asked to make something, and its answer did not come.
     NoAnswer,
 }
 
@@ -36,7 +36,9 @@ impl fmt::Display for ApiError {
             ApiError::Unreachable => {
                 f.write_str("The server can't be reached. Check that the backend is running.")
             }
-            ApiError::NoAnswer => f.write_str("The server gave no answer. Try again."),
+            ApiError::NoAnswer => f.write_str(
+                "The server gave no answer. It may have been made: look before you try again.",
+            ),
         }
     }
 }
@@ -275,10 +277,11 @@ fn read<T: DeserializeOwned>(answer: &str) -> Result<T, ApiError> {
         .map_err(|e| ApiError::Refused(format!("The server's answer can't be read: {e}.")))
 }
 
-/// Whether the server never heard what was asked, or heard it and did not answer.
-fn not_heard(why: ureq::Error) -> ApiError {
+/// Whether the server may have made what it was asked for, or can not have.
+fn not_heard(made: bool, why: ureq::Error) -> ApiError {
     use ureq::{Error, Timeout};
     match why {
+        _ if !made => ApiError::Unreachable,
         Error::HostNotFound
         | Error::ConnectionFailed
         | Error::Timeout(Timeout::Resolve | Timeout::Connect) => ApiError::Unreachable,
@@ -319,6 +322,8 @@ impl Api {
         path: &str,
         body: Option<&Value>,
     ) -> Result<String, ApiError> {
+        // All that is posted makes something, but for the sign-in.
+        let made = method == Method::POST && !path.starts_with("/auth/");
         let mut request = Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.base))
@@ -329,9 +334,9 @@ impl Api {
         let body = body.map(Value::to_string).unwrap_or_default();
         let request = request.body(body).map_err(|e| ApiError::Refused(e.to_string()))?;
         let request = self.agent.configure_request(request).timeout_global(Some(patience)).build();
-        let mut answer = self.agent.run(request).map_err(not_heard)?;
+        let mut answer = self.agent.run(request).map_err(|why| not_heard(made, why))?;
         let status = answer.status();
-        let text = answer.body_mut().read_to_string().map_err(not_heard)?;
+        let text = answer.body_mut().read_to_string().map_err(|why| not_heard(made, why))?;
         if status == StatusCode::UNAUTHORIZED {
             return Err(ApiError::SignedOut);
         }

@@ -5,7 +5,7 @@ use serde_json::json;
 use weft::prelude::*;
 use weft_kit::{NumberModel, Toast, Tone};
 
-use crate::api::{ApiError, Community};
+use crate::api::{ApiError, Community, Environment};
 use crate::app::{App, Editor, Leave, Listing, Loaded, Save};
 
 /// The backend lists no more experiments than this, so that many is not a count.
@@ -66,6 +66,14 @@ pub struct Question {
     pub error: Option<String>,
     /// Where the person goes once it is done.
     pub leaving: Option<Leave>,
+}
+
+impl Question {
+    /// It is being answered, and the person waits for that. A copy can take minutes and goes on
+    /// without them.
+    pub fn holds(&self) -> bool {
+        self.sending && !matches!(self.task, Task::Copy { .. })
+    }
 }
 
 fn cut(words: &str, most: usize) -> String {
@@ -232,9 +240,8 @@ impl App {
         }
     }
 
-    /// One that is being answered by the backend stays.
     pub fn close_question(&mut self) {
-        self.question.take_if(|q| !q.sending);
+        self.question.take_if(|q| !q.holds());
     }
 
     /// Whether what is asked can be done as it is filled in now.
@@ -278,6 +285,7 @@ impl App {
                 self.work(
                     move |api| api.add_environment(&body),
                     |s, a, answer| {
+                        s.look_again(&answer);
                         s.done(a, answer, |s, _, made| {
                             let id = made.id;
                             if let Listing::Ready(list) = &mut s.list {
@@ -290,10 +298,18 @@ impl App {
             }
             (Task::Copy { source, name }, open) => {
                 let (source, name) = (*source, name.trim().to_string());
+                let copy = name.clone();
                 self.work(
-                    move |api| api.copy_environment(source, &name),
+                    move |api| api.copy_environment(source, &copy),
                     move |s, a, answer| {
-                        let lost = matches!(answer, Err(ApiError::NoAnswer));
+                        s.look_again(&answer);
+                        let asked = s.question.as_ref().is_some_and(|q| {
+                            q.sending
+                                && matches!(q.task, Task::Copy { source: of, .. } if of == source)
+                        });
+                        if !asked {
+                            return s.copied(a, &name, answer);
+                        }
                         s.done(a, answer, |s, a, made| {
                             let id = made.id;
                             // The original is closed first: nothing can be changed in it while
@@ -305,16 +321,6 @@ impl App {
                             }
                             s.open(id);
                         });
-                        if let Some(q) = s.question.as_mut().filter(|_| lost) {
-                            q.error = Some(
-                                "The server gave no answer. The copy may have been made: look in \
-                                 the list before you make another."
-                                    .into(),
-                            );
-                            if s.editor.is_none() {
-                                s.load();
-                            }
-                        }
                     },
                 );
             }
@@ -391,13 +397,35 @@ impl App {
             }
             (Task::Discard { to }, _) => {
                 let to = *to;
-                (self.question, self.editor) = (None, None);
+                self.question = None;
                 match to {
                     Some(to) => self.leave(a, to),
-                    None => self.sign_in(a),
+                    None => self.send_sign_in(),
                 }
             }
             (_, None) => self.question = None,
+        }
+    }
+
+    /// Says what came of a copy that the person did not wait for.
+    fn copied(&mut self, a: &mut Act, name: &str, answer: Result<Environment, ApiError>) {
+        let said = match answer {
+            Ok(made) => {
+                if let Listing::Ready(list) = &mut self.list {
+                    list.push(made);
+                }
+                Toast::new(Tone::Success, format!("{name} is in the list.")).title("Copy made")
+            }
+            Err(ApiError::SignedOut) => return self.session_ended(a),
+            Err(why) => Toast::new(Tone::Danger, why.to_string()).title(name),
+        };
+        self.toasts.push(said);
+    }
+
+    /// Reads the list again when what was asked for may be in it.
+    fn look_again<T>(&mut self, answer: &Result<T, ApiError>) {
+        if self.editor.is_none() && matches!(answer, Err(ApiError::NoAnswer)) {
+            self.load();
         }
     }
 

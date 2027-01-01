@@ -351,8 +351,8 @@ impl App {
         if self.signing_in {
             return;
         }
-        let (email, password) = (self.email.trim().to_string(), self.password.clone());
-        if email.is_empty() || password.is_empty() {
+        let email = self.email.trim();
+        if email.is_empty() || self.password.is_empty() {
             self.fail_sign_in("Enter your email and password.", true);
             return;
         }
@@ -361,6 +361,12 @@ impl App {
             self.ask_to_discard(None);
             return;
         }
+        self.send_sign_in();
+    }
+
+    /// Asks for a session. The work of somebody else is dropped once there is one.
+    pub fn send_sign_in(&mut self) {
+        let (email, password) = (self.email.trim().to_string(), self.password.clone());
         self.signing_in = true;
         self.sign_in_error = None;
         self.work(
@@ -422,6 +428,7 @@ impl App {
             // The next session saves the diagram. Where the person was going is forgotten: the app
             // would close by itself once they are in again.
             e.stay();
+            e.take_draft();
             a.cancel_after("save");
             if e.save == Save::Saving {
                 e.save = Save::Waiting;
@@ -810,7 +817,7 @@ impl App {
     /// Whether the person can go `to` now. When the diagram is not saved it is saved first, and
     /// they go there once it is. What they said in a dialog is answered first too.
     pub fn may_leave(&mut self, a: &mut Act, to: Leave) -> bool {
-        if let Some(q) = self.question.as_mut().filter(|q| q.sending) {
+        if let Some(q) = self.question.as_mut().filter(|q| q.holds()) {
             q.leaving = Some(to);
             return false;
         }
