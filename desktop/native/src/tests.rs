@@ -25,6 +25,8 @@ struct Backend {
     addresses: Vec<(i64, String)>,
     /// The status of every answer, when they are all refusals.
     refuses: Option<u16>,
+    /// How often it refused.
+    refused: usize,
     writes: usize,
     experiments: Vec<Value>,
     /// How often the experiments were asked for.
@@ -47,6 +49,7 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         };
     }
     if let Some(status) = b.refuses {
+        b.refused += 1;
         return (status, json!({ "detail": "Not now." }));
     }
     let path = path.split('?').next().unwrap();
@@ -219,6 +222,7 @@ fn start() -> (Shared, Runtime<App>) {
         assets: Vec::new(),
         addresses: Vec::new(),
         refuses: None,
+        refused: 0,
         writes: 0,
         experiments: Vec::new(),
         lists: 0,
@@ -675,13 +679,54 @@ fn an_edit_outlives_the_session_it_was_made_in() {
     move_house(&mut rt, 40.0);
     until(&mut rt, |s| s.screen == Screen::SignIn);
     assert!(rt.state().sign_in_error.as_ref().unwrap().contains("ended"));
+    the_move_is_saved_by_the_next_session(&backend, &mut rt);
+}
+
+fn the_move_is_saved_by_the_next_session(backend: &Shared, rt: &mut Runtime<App>) {
     backend.lock().unwrap().refuses = None;
     rt.update(|s, a| {
         s.password = "demo1234".into();
         s.sign_in(a);
     });
-    until(&mut rt, |s| s.screen == Screen::Diagram && *save_of(s) == Save::Saved);
-    assert_eq!(canvas(&backend)["nodePositions"]["building-1"]["x"], 100.0);
+    until(rt, |s| s.screen == Screen::Diagram && *save_of(s) == Save::Saved);
+    assert_eq!(canvas(backend)["nodePositions"]["building-1"]["x"], 100.0);
+}
+
+#[test]
+fn an_edit_outlives_a_session_that_ends_while_it_is_being_saved() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(401);
+    move_house(&mut rt, 40.0);
+    // Something else that was asked is answered before the save.
+    rt.update(|s, a| {
+        s.save(false);
+        s.session_ended(a);
+    });
+    until(&mut rt, |_| backend.lock().unwrap().refused == 1);
+    the_move_is_saved_by_the_next_session(&backend, &mut rt);
+}
+
+#[test]
+fn a_person_who_was_leaving_when_the_session_ended_stays_after_the_next_sign_in() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(401);
+    move_house(&mut rt, 40.0);
+    rt.update(|s, a| s.leave_when_saved(a, Leave::Environments));
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+    the_move_is_saved_by_the_next_session(&backend, &mut rt);
+}
+
+#[test]
+fn an_edit_is_not_sent_between_two_sessions() {
+    let (backend, mut rt) = opened();
+    move_house(&mut rt, 40.0);
+    rt.update(|s, a| s.session_ended(a));
+    for _ in 0..300 {
+        rt.advance(0.016);
+        rt.frame();
+    }
+    assert_eq!(*save_of(rt.state()), Save::Waiting, "the time to save it came");
+    the_move_is_saved_by_the_next_session(&backend, &mut rt);
 }
 
 /// Shows the experiments, and waits for the list of them.
