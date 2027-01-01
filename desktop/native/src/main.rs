@@ -49,10 +49,14 @@ fn setup(rt: &mut Runtime<App>) {
     rt.set_themes(ui::theme(Scheme::Light), ui::theme(Scheme::Dark));
     // The bar of the app is that of the window, as in the Electron app.
     let window = rt.window_options().clone().full_size_content();
-    rt.set_window_options(window.traffic_lights(14.0, 13.0).min_size(760.0, 520.0));
+    // weft counts the second from where macOS puts the buttons: this is 13 px from the top, the
+    // middle of the bar.
+    rt.set_window_options(window.traffic_lights(14.0, 22.0).min_size(760.0, 520.0));
     rt.on_credential(App::credential);
-    rt.on_close_request(|s, a| s.may_leave(a, app::Leave::Close));
-    rt.on_quit(|s, a, why| why != weft::QuitReason::User || s.may_leave(a, app::Leave::Quit));
+    rt.on_close_request(|s, a| s.may_leave(a, app::Leave::Close) && s.end());
+    rt.on_quit(|s, a, why| {
+        (why != weft::QuitReason::User || s.may_leave(a, app::Leave::Quit)) && s.end()
+    });
     let stage = rt.state().stage.clone();
     rt.use_media_backend(Box::new(stage));
     let link = rt.proxy();

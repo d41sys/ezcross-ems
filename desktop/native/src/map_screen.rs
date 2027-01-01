@@ -18,6 +18,8 @@ const WORDS: f32 = 8.0;
 const FIND_WIDTH: f32 = 300.0;
 /// The least room in which the credits are in one line with the buttons at its start.
 const CREDITS_BESIDE: f32 = 460.0;
+/// Where they are over those buttons, from the bottom of the canvas.
+const UPPER_CREDITS: f32 = GAP + CONTROL + 4.0 + GAP;
 const NAME_HEIGHT: f32 = 22.0;
 /// With more buildings than this, only the chosen one is named.
 const NAME_ALL_UP_TO: usize = 10;
@@ -293,6 +295,11 @@ fn action(e: &Editor, m: &SiteMap, cx: &Cx) -> Option<El<App>> {
     )
 }
 
+/// How far from the bottom of the canvas the credits end.
+pub fn foot(free: Rect) -> f32 {
+    if free.w >= CREDITS_BESIDE { GAP + CONTROL } else { UPPER_CREDITS + CONTROL + 18.0 }
+}
+
 /// The map over a canvas of this size. In `free` nothing else floats.
 pub fn map(e: &Editor, canvas: Size, free: Rect, cx: &Cx) -> El<App> {
     let t = cx.theme();
@@ -368,7 +375,7 @@ pub fn map(e: &Editor, canvas: Size, free: Rect, cx: &Cx) -> El<App> {
     });
     // Beside what chooses between diagram and map, or over it.
     let beside = free.w >= CREDITS_BESIDE;
-    let bottom = GAP - 1.0 + if beside { 0.0 } else { CONTROL + 4.0 + GAP };
+    let bottom = if beside { GAP } else { UPPER_CREDITS } - 1.0;
     let head = col()
         .absolute()
         .left(free.x - 1.0)

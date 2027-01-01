@@ -1042,7 +1042,7 @@ impl media::Backend for Stage {
         let map = self.0.borrow().upgrade().ok_or(MediaError::Unsupported)?;
         // A frame that was drawn for an earlier showing is gone with it.
         map.borrow_mut().map.trigger_repaint();
-        Ok(Box::new(Film(map)))
+        Ok(Box::new(Film(Rc::downgrade(&map))))
     }
 
     fn open_audio(&self, _: &media::Source) -> Result<Box<dyn media::AudioPlayer>, MediaError> {
@@ -1064,12 +1064,15 @@ impl media::Backend for Stage {
 
 /// The film has ended while the map sleeps, so weft asks for nothing until it is played again.
 /// Its position is the version of what a view reads, so a view that asked for the state of the
-/// film is run again when that changed.
-struct Film(Rc<RefCell<SiteMap>>);
+/// film is run again when that changed. weft keeps a film until after the app has ended, when a map
+/// can no longer be let go of, so the map is the editor's alone.
+struct Film(Weak<RefCell<SiteMap>>);
 
 impl VideoDecoder for Film {
     fn play(&mut self, _: f64) {
-        self.0.borrow().asleep.store(false, Ordering::Release);
+        if let Some(map) = self.0.upgrade() {
+            map.borrow().asleep.store(false, Ordering::Release);
+        }
     }
 
     fn pause(&mut self, _: f64) {}
@@ -1081,7 +1084,10 @@ impl VideoDecoder for Film {
     fn set_muted(&mut self, _: bool) {}
 
     fn poll(&mut self, _: f64) -> Poll {
-        let map = self.0.borrow();
+        let Some(map) = self.0.upgrade() else {
+            return Poll { ended: true, ..Default::default() };
+        };
+        let map = map.borrow();
         Poll {
             position: map.version as f64,
             size: Some(map.extent.pixels()),
@@ -1092,7 +1098,8 @@ impl VideoDecoder for Film {
     }
 
     fn frame(&mut self) -> Option<Frame> {
-        let mut map = self.0.borrow_mut();
+        let map = self.0.upgrade()?;
+        let mut map = map.borrow_mut();
         if map.asleep() { None } else { map.next() }
     }
 

@@ -790,6 +790,12 @@ impl App {
         false
     }
 
+    /// The app ends now. The map has to go before the process does, or it aborts.
+    pub fn end(&mut self) -> bool {
+        self.editor = None;
+        true
+    }
+
     /// Goes where the person was going, once there is nothing left to save.
     pub fn go_on(&mut self, a: &mut Act) {
         let Some(e) = &mut self.editor else { return };

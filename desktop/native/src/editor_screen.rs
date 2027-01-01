@@ -174,11 +174,23 @@ fn trouble(e: &Editor, canvas: Size, cx: &Cx) -> Option<El<App>> {
         .secondary_action("Replace with mine", |s: &mut App, _| s.save(true)),
         _ => return None,
     };
-    let room = free(e, canvas);
+    // At the foot: what the person works with is at the top of all three.
+    let beside = free(e, canvas);
+    let bottom = match e.tab {
+        Tab::Diagram => SECOND,
+        Tab::Map => map_screen::foot(beside) + GAP,
+        Tab::Experiments => GAP,
+    };
+    // Over the panel where its words and two buttons have no room beside it.
+    let room = if e.tab == Tab::Experiments || beside.w < 440.0 {
+        Rect::new(LEFT, 0.0, canvas.w - LEFT - GAP, canvas.h)
+    } else {
+        beside
+    };
     let width = room.w.min(560.0);
     Some(
         el().absolute()
-            .top(SECOND)
+            .bottom(bottom)
             .left(room.x + (room.w - width) * 0.5)
             .w(width)
             .radius(cx.theme().radii.medium)
