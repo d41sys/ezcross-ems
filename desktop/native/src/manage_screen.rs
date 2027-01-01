@@ -1,9 +1,13 @@
-//! The dialogs of `manage`: a new environment, a copy, another name, and whether to delete something.
+//! The dialogs of `manage`: a new environment, a copy, another name, a community, and whether to
+//! delete something.
 
+use weft::Nav;
 use weft::prelude::*;
-use weft_kit::{Banner, Button, InputSize, TextInput, Textarea, Tone};
+use weft_kit::{
+    Banner, Button, InputSize, NumberInput, NumberModel, OptionRow, TextInput, Textarea, Tone,
+};
 
-use crate::app::{App, Loaded, Save};
+use crate::app::{App, Editor, Loaded, Save};
 use crate::icons::art;
 use crate::manage::{Question, Target, Task};
 use crate::ui::{self, NEAR, PART};
@@ -66,6 +70,30 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
             col().child(name_field(q, name, cx)),
             Button::new("do-it", "Save"),
         ),
+        Task::Community { id, name, capacity, members, .. } => (
+            ui::Dialog {
+                key: "community",
+                name: if id.is_some() { "Energy community" } else { "New energy community" },
+                about: "Buildings that share one transformer and one local tariff.",
+                glyph: "users",
+                danger: false,
+                first: "environment-name:input",
+            },
+            col()
+                .gap(PART + 4.0)
+                .child(name_field(q, name, cx))
+                .child(capacity_field(q, capacity, cx))
+                .children(
+                    s.editor
+                        .as_ref()
+                        .filter(|e| !e.site.buildings.is_empty())
+                        .map(|e| members_list(q, e, *id, members, cx)),
+                ),
+            match id {
+                Some(_) => Button::new("do-it", "Save"),
+                None => Button::new("do-it", "Create community").icon(Builtin::Plus),
+            },
+        ),
         Task::Delete { target, name, runs } => {
             let (title, what, rest) = match target {
                 Target::Environment => (
@@ -76,10 +104,18 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                 Target::Building(_) => {
                     ("Delete building?", "Building", "Its uploaded profiles are deleted too.")
                 }
+                Target::Community(_) => (
+                    "Delete community?",
+                    "Energy community",
+                    "Its buildings stay in the environment.",
+                ),
             };
             let first = (lost && matches!(target, Target::Building(_)))
                 .then_some("The diagram isn't saved. Save it first, then delete the building.");
-            let words = first.map_or_else(|| format!("{} {rest}", experiments(runs)), String::from);
+            let words = match first {
+                Some(first) => first.into(),
+                None => format!("{} {rest}", experiments(runs)),
+            };
             let named = col()
                 .w_full()
                 .pad_xy(PART, NEAR)
@@ -127,13 +163,82 @@ fn name_field(q: &Question, name: &str, cx: &Cx) -> El<App> {
     let input = ui::field("environment-name", cx.theme().text.xs.size, cx, |cx| {
         TextInput::new("environment-name", "Name", name)
             .size(InputSize::Small)
-            .placeholder("e.g. Eindhoven North")
+            .placeholder(match q.task {
+                Task::Community { .. } => "e.g. Dommelstraat",
+                _ => "e.g. Eindhoven North",
+            })
             .disabled(q.sending)
             .on_change(|s: &mut App, _, v| s.type_name(&v))
             .on_submit(App::do_it)
             .build(cx)
     });
     ui::labelled("Name", input, cx)
+}
+
+fn capacity_field(q: &Question, capacity: &NumberModel, cx: &Cx) -> El<App> {
+    let input = ui::field("community-capacity", cx.theme().text.xs.size, cx, |cx| {
+        NumberInput::new("community-capacity", "Transformer capacity")
+            .size(InputSize::Small)
+            .range(1.0, 1_000_000.0)
+            .step(50.0)
+            .decimals(0)
+            .unit("kW")
+            .disabled(q.sending)
+            .bind(capacity, |s: &mut App| match &mut s.question {
+                Some(Question { task: Task::Community { capacity, .. }, .. }) => capacity,
+                _ => unreachable!("the field is of a question about a community"),
+            })
+            .build(cx)
+    });
+    ui::labelled("Transformer capacity", input, cx)
+}
+
+/// The box of a line that is pressed as a whole: weft's checkbox takes no line round it.
+fn tick(on: bool, cx: &Cx) -> El<App> {
+    let c = &cx.theme().colors;
+    let (fill, line) = if on { (c.accent, c.accent) } else { (c.raised, c.line_strong) };
+    let mark = on.then(|| icon(art("check")).size(10.0).color(c.on_accent).el());
+    el().size(14.0, 14.0).radius(4.0).fill(fill).border(1.0, line).center().children(mark)
+}
+
+/// The buildings of the site, to put in community `id` or take out. One that is in another
+/// community says so: it moves.
+fn members_list(q: &Question, e: &Editor, id: Option<i64>, members: &[i64], cx: &Cx) -> El<App> {
+    let t = cx.theme();
+    let all = &e.site.buildings;
+    let rows = all.iter().map(|b| {
+        let building = b.id;
+        let within = members.contains(&building);
+        let mut line = OptionRow::new(format!("member-{building}"), b.name.clone())
+            .role(Role::Checkbox)
+            .lead(tick(within, cx))
+            .disabled(q.sending)
+            .focusable(true)
+            .on_press(move |s: &mut App, _| s.pick_member(building));
+        if let Some(other) = e.community_of(building).filter(|c| Some(c.id) != id) {
+            line = line.hint(format!("In {}", other.name));
+        }
+        line.build(cx).checked(within)
+    });
+    let head = row()
+        .w_full()
+        .child(ui::label("Buildings", cx).grow(1.0))
+        .child(ui::note(format!("{} of {}", members.len(), all.len()), cx));
+    let list = col()
+        .key("members")
+        .role(Role::Group)
+        .label("Buildings")
+        .w_full()
+        .max_h(188.0)
+        .scroll_y()
+        .pad(4.0)
+        .gap(2.0)
+        .radius(t.radii.small + 4.0)
+        .fill(t.colors.sunken)
+        .hover_group()
+        .arrow_nav(Nav::Vertical)
+        .children(rows);
+    col().w_full().gap(6.0).child(head).child(list)
 }
 
 fn about_field(q: &Question, about: &str, cx: &Cx) -> El<App> {

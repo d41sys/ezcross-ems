@@ -28,6 +28,9 @@ struct Backend {
     /// How often it refused.
     refused: usize,
     writes: usize,
+    communities: Vec<Value>,
+    /// The building that no community may have.
+    barred: Option<i64>,
     experiments: Vec<Value>,
     /// How often the experiments were asked for.
     lists: usize,
@@ -89,6 +92,9 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         b.assets[at].as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
         return (200, b.assets[at].clone());
     }
+    if let Some(rest) = path.strip_prefix("/api/v1/lecs/") {
+        return community(b, method, rest, body);
+    }
     match (method, path.as_str()) {
         ("GET", "/api/v1/environments") => {
             (200, b.about.iter().map(|_| environment(&b.metadata)).collect())
@@ -144,7 +150,14 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
             b.assets.push(asset.clone());
             (201, asset)
         }
-        ("GET", "/api/v1/environments/7/lecs") => (200, json!([])),
+        ("GET", "/api/v1/environments/7/lecs") => (200, b.communities.clone().into()),
+        ("POST", "/api/v1/environments/7/lecs") => {
+            let mut community = body.clone();
+            community["id"] = (b.communities.len() + 1).into();
+            community["building_ids"] = json!([]);
+            b.communities.push(community.clone());
+            (201, community)
+        }
         ("GET", "/api/v1/environments/7/simulations") => {
             b.lists += 1;
             let all: Vec<Value> = b.experiments.iter().rev().cloned().collect();
@@ -182,6 +195,35 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         }
         _ => (404, json!({ "detail": format!("no {method} {path}") })),
     }
+}
+
+/// What is asked of one community: `3`, `3/buildings` or `3/buildings/1`.
+fn community(b: &mut Backend, method: &str, rest: &str, body: &Value) -> (u16, Value) {
+    let mut ids = rest.split('/').filter_map(|part| part.parse::<i64>().ok());
+    let (id, building) = (ids.next().unwrap(), ids.next());
+    let at = b.communities.iter().position(|c| c["id"] == id).unwrap();
+    let out = |c: &mut Value, id: i64| {
+        c["building_ids"].as_array_mut().unwrap().retain(|of| *of != id);
+    };
+    match (method, building) {
+        ("PATCH", _) => {
+            b.communities[at].as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
+        }
+        ("POST", _) => {
+            let building = body["building_id"].as_i64().unwrap();
+            if b.barred == Some(building) {
+                return (404, json!({ "detail": "Building not found" }));
+            }
+            b.communities.iter_mut().for_each(|c| out(c, building));
+            b.communities[at]["building_ids"].as_array_mut().unwrap().push(building.into());
+        }
+        (_, Some(building)) => out(&mut b.communities[at], building),
+        _ => {
+            b.communities.remove(at);
+            return (204, Value::Null);
+        }
+    }
+    (200, b.communities[at].clone())
 }
 
 fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
@@ -232,6 +274,8 @@ fn start() -> (Shared, Runtime<App>) {
         refuses: None,
         refused: 0,
         writes: 0,
+        communities: Vec::new(),
+        barred: None,
         experiments: Vec::new(),
         lists: 0,
     }));
@@ -1228,4 +1272,133 @@ fn a_building_that_can_not_be_deleted_stays() {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(!rt.state().can_do());
+}
+
+fn answered(rt: &mut Runtime<App>) {
+    rt.update(|s, a| {
+        assert!(s.can_do());
+        s.do_it(a);
+    });
+    until(rt, |s| s.question.as_ref().is_none_or(|q| !q.sending));
+}
+
+/// The name of each community and the houses in it, as the app shows them.
+fn communities(s: &App) -> Vec<(String, Vec<i64>)> {
+    let all = editor(s).site.communities.iter();
+    all.map(|c| (c.name.clone(), c.building_ids.clone())).collect()
+}
+
+#[test]
+fn a_community_is_made_changed_and_deleted() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, _| s.edit(|e| e.panel.listed = true));
+    press(&mut rt, "add-community");
+    rt.update(|s, _| {
+        s.type_name(" North ");
+        assert!(!s.can_do(), "a new one has a building");
+    });
+    press(&mut rt, "member-1");
+    press(&mut rt, "member-2");
+    answered(&mut rt);
+    assert!(rt.state().question.is_none());
+    assert_eq!(communities(rt.state()), [("North".into(), vec![1, 2])]);
+
+    // A house is in one community: the second takes it from the first.
+    press(&mut rt, "add-community");
+    rt.update(|s, _| s.type_name("South"));
+    press(&mut rt, "member-2");
+    answered(&mut rt);
+    assert_eq!(communities(rt.state()), [("North".into(), vec![1]), ("South".into(), vec![2])]);
+
+    press(&mut rt, "community-1");
+    press(&mut rt, "member-1");
+    rt.update(|s, _| {
+        let Some(Task::Community { capacity, .. }) = s.question.as_mut().map(|q| &mut q.task)
+        else {
+            panic!("the community is asked about");
+        };
+        assert_eq!(capacity.value(), 500.0);
+        capacity.set(250.0);
+    });
+    answered(&mut rt);
+    let kept = json!({ "id": 1, "name": "North", "transformer_capacity_kw": 250.0,
+        "building_ids": [] });
+    assert_eq!(backend.lock().unwrap().communities[0], kept);
+
+    // A number that is half typed goes with the dialog.
+    press(&mut rt, "community-1");
+    rt.update(|_, a| a.focus("community-capacity:field"));
+    rt.frame();
+    rt.type_text("9");
+    rt.update(|s, _| s.close_question());
+
+    // Its own experiments go with it, and those of its buildings stay.
+    for (building, community) in [(None, Some(1)), (Some(1), None), (None, Some(2))] {
+        backend.lock().unwrap().experiments.push(json!({ "id": 1, "name": "One",
+            "building_id": building, "lec_id": community, "status": "COMPLETED",
+            "horizon_hours": 24, "created_at": "2026-12-05T10:00:00" }));
+    }
+    press(&mut rt, "delete-community-1");
+    until(&mut rt, |s| runs_lost(s).is_some());
+    assert_eq!(runs_lost(rt.state()), Some(1));
+    answered(&mut rt);
+    assert_eq!(communities(rt.state()), [("South".into(), vec![2])]);
+    assert_eq!(backend.lock().unwrap().communities.len(), 1);
+    assert_eq!(editor(rt.state()).site.buildings.len(), 2);
+}
+
+#[test]
+fn a_community_keeps_what_was_changed_elsewhere() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, _| {
+        s.edit(|e| e.panel.listed = true);
+        s.ask_about_community(None);
+        s.type_name("North");
+        s.pick_member(1);
+    });
+    answered(&mut rt);
+    let members = |ids: &[i64]| backend.lock().unwrap().communities[0]["building_ids"] = json!(ids);
+
+    // The second house was put in by somebody else.
+    members(&[1, 2]);
+    press(&mut rt, "community-1");
+    rt.update(|s, _| s.type_name("South"));
+    answered(&mut rt);
+    assert_eq!(communities(rt.state()), [("South".into(), vec![1, 2])]);
+
+    // And the first one was taken out.
+    members(&[2]);
+    press(&mut rt, "community-1");
+    press(&mut rt, "member-2");
+    answered(&mut rt);
+    assert_eq!(communities(rt.state()), [("South".into(), vec![])]);
+
+    // A site without buildings may still have a community.
+    rt.update(|s, _| s.edit(|e| e.site.buildings.clear()));
+    press(&mut rt, "delete-community-1");
+    until(&mut rt, App::can_do);
+    answered(&mut rt);
+    assert!(communities(rt.state()).is_empty());
+}
+
+#[test]
+fn a_community_that_is_half_made_is_not_made_twice() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().barred = Some(2);
+    rt.update(|s, _| {
+        s.ask_about_community(None);
+        s.type_name("North");
+        s.pick_member(1);
+        s.pick_member(2);
+    });
+    answered(&mut rt);
+    let why = rt.state().question.as_ref().unwrap().error.as_deref();
+    assert_eq!(why, Some("Building not found"));
+    assert_eq!(communities(rt.state()), [("North".into(), vec![1])]);
+
+    backend.lock().unwrap().barred = None;
+    answered(&mut rt);
+    assert!(rt.state().question.is_none());
+    assert_eq!(communities(rt.state()), [("North".into(), vec![1, 2])]);
+    assert_eq!(backend.lock().unwrap().communities.len(), 1);
 }

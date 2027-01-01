@@ -215,9 +215,9 @@ impl Editor {
     }
 
     /// The buildings of the site are other ones, or elsewhere: the map is told.
-    pub fn show_buildings(&self) {
+    pub fn show_site(&self) {
         if let MapSlot::Open(map) = &self.map {
-            map.borrow_mut().take_in(self.site.buildings.clone());
+            map.borrow_mut().take_in(self.site.clone());
         }
     }
 }
@@ -666,7 +666,7 @@ impl App {
             Ok(building) => {
                 let id = building.id;
                 then(e, building);
-                e.show_buildings();
+                e.show_site();
                 self.find_address(id, at);
                 self.go_on(a);
             }

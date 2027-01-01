@@ -1,17 +1,19 @@
-//! Making, copying, naming, publishing and deleting. The person is asked in a dialog, which stays until the
-//! backend has answered.
+//! Making, copying, naming, publishing and deleting, of environments and of the communities in one.
+//! The person is asked in a dialog, which stays until the backend has answered.
 
 use serde_json::json;
 use weft::prelude::*;
-use weft_kit::{Toast, Tone};
+use weft_kit::{NumberModel, Toast, Tone};
 
-use crate::api::ApiError;
+use crate::api::{ApiError, Community};
 use crate::app::{App, Editor, Leave, Listing, Loaded, Save};
 
 /// The backend lists no more experiments than this, so that many is not a count.
 const MOST_LISTED: usize = 1000;
 const LONGEST_NAME: usize = 200;
 const LONGEST_ABOUT: usize = 2000;
+/// What the web app gives the transformer of a new community, in kW.
+const NEW_CAPACITY: f64 = 500.0;
 
 /// What is to be deleted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +21,7 @@ pub enum Target {
     /// The one that is open.
     Environment,
     Building(i64),
+    Community(i64),
 }
 
 pub enum Task {
@@ -32,6 +35,16 @@ pub enum Task {
     },
     Rename {
         name: String,
+    },
+    Community {
+        /// The one that is changed, or the new one once the backend has made it.
+        id: Option<i64>,
+        name: String,
+        /// What its transformer can carry, in kW.
+        capacity: NumberModel,
+        members: Vec<i64>,
+        /// The members when it was asked: only what the person changed of them is sent.
+        before: Vec<i64>,
     },
     Delete {
         target: Target,
@@ -59,9 +72,29 @@ impl Editor {
         self.status == "PUBLISHED"
     }
 
+    pub fn community_of(&self, building: i64) -> Option<&Community> {
+        self.site.communities.iter().find(|c| c.building_ids.contains(&building))
+    }
+
+    /// Shows a community as the backend has it now. Its buildings are in no other one.
+    fn take_community(&mut self, now: Community) {
+        let all = &mut self.site.communities;
+        for other in all.iter_mut() {
+            other.building_ids.retain(|id| !now.building_ids.contains(id));
+        }
+        match all.iter_mut().find(|c| c.id == now.id) {
+            Some(known) => *known = now,
+            None => all.push(now),
+        }
+        self.show_site();
+    }
+
     /// Takes a building that the backend has no more off the site. The diagram has to be saved.
     fn forget(&mut self, building: i64) {
         self.site.buildings.retain(|b| b.id != building);
+        for community in &mut self.site.communities {
+            community.building_ids.retain(|id| *id != building);
+        }
         // What it had stays with the environment.
         for asset in self.assets.iter_mut().filter(|a| a.building_id == Some(building)) {
             asset.building_id = None;
@@ -69,7 +102,7 @@ impl Editor {
         self.panel.addresses.remove(&building);
         self.find.found = None;
         self.diagram.board.selection.clear();
-        self.show_buildings();
+        self.show_site();
         self.outdated = true;
         self.admit();
     }
@@ -97,6 +130,34 @@ impl App {
         }
     }
 
+    /// Asks what a community is: a new one, or the one that is changed.
+    pub fn ask_about_community(&mut self, id: Option<i64>) {
+        self.keep_draft();
+        let Some(e) = &self.editor else { return };
+        let known = e.site.communities.iter().find(|c| Some(c.id) == id);
+        let members = known.map(|c| c.building_ids.clone()).unwrap_or_default();
+        let task = Task::Community {
+            id: known.map(|c| c.id),
+            name: known.map(|c| c.name.clone()).unwrap_or_default(),
+            capacity: NumberModel::new(known.map_or(NEW_CAPACITY, |c| c.transformer_capacity_kw)),
+            before: members.clone(),
+            members,
+        };
+        self.ask_person(task);
+    }
+
+    /// Puts a building in the community that is asked about, or takes it out.
+    pub fn pick_member(&mut self, building: i64) {
+        if let Some(Question { task: Task::Community { members, .. }, sending: false, .. }) =
+            &mut self.question
+        {
+            match members.iter().position(|id| *id == building) {
+                Some(at) => drop(members.remove(at)),
+                None => members.push(building),
+            }
+        }
+    }
+
     /// Asks before something is deleted, and counts the experiments that go with it.
     pub fn ask_to_delete(&mut self, target: Target) {
         if let Target::Building(id) = target {
@@ -110,6 +171,10 @@ impl App {
                 Some(b) => (e.id, b.name.clone()),
                 None => return,
             },
+            Target::Community(id) => {
+                let Some(c) = e.site.communities.iter().find(|c| c.id == id) else { return };
+                (e.id, c.name.clone())
+            }
         };
         self.ask_person(Task::Delete { target, name, runs: Loaded::Loading });
         self.work(
@@ -118,10 +183,13 @@ impl App {
                 let count = match answer {
                     Ok(all) if all.len() >= MOST_LISTED => Loaded::Failed("Too many.".into()),
                     Ok(all) => Loaded::Ready(match target {
-                        Target::Environment => all.len(),
                         Target::Building(id) => {
                             all.iter().filter(|x| x.building_id == Some(id)).count()
                         }
+                        Target::Community(id) => {
+                            all.iter().filter(|x| x.lec_id == Some(id)).count()
+                        }
+                        Target::Environment => all.len(),
                     }),
                     Err(ApiError::SignedOut) => return s.session_ended(a),
                     Err(why) => Loaded::Failed(why.to_string()),
@@ -137,12 +205,15 @@ impl App {
         );
     }
 
-    /// The person types a name: of a new environment, of a copy, or of the one that is open.
+    /// The person types a name: of an environment or of a community.
     pub fn type_name(&mut self, words: &str) {
-        let task = self.question.as_mut().map(|q| &mut q.task);
-        if let Some(Task::New { name, .. } | Task::Copy { name, .. } | Task::Rename { name }) = task
-        {
-            *name = cut(words, LONGEST_NAME);
+        let Some(q) = &mut self.question else { return };
+        match &mut q.task {
+            Task::New { name, .. }
+            | Task::Copy { name, .. }
+            | Task::Rename { name }
+            | Task::Community { name, .. } => *name = cut(words, LONGEST_NAME),
+            Task::Delete { .. } => {}
         }
     }
 
@@ -169,8 +240,12 @@ impl App {
             Task::Rename { name } => {
                 !name.trim().is_empty() && open.is_some_and(|e| e.name != name.trim())
             }
+            // One that is there may be left without buildings.
+            Task::Community { id, name, members, .. } => {
+                !name.trim().is_empty() && (id.is_some() || !members.is_empty())
+            }
             Task::Delete { runs: Loaded::Loading, .. } => false,
-            Task::Delete { target: Target::Environment, .. } => true,
+            Task::Delete { target: Target::Environment | Target::Community(_), .. } => true,
             // What is changed of it is kept first: the diagram is read anew without it.
             Task::Delete { .. } => open.is_some_and(saved),
         }
@@ -232,6 +307,43 @@ impl App {
                             if let Some(e) = &mut s.editor {
                                 e.name = name;
                             }
+                        });
+                    },
+                );
+            }
+            (Task::Community { id, name, capacity, members, before }, Some(environment)) => {
+                let id = *id;
+                let not_in = |these: &[i64], those: &[i64]| -> Vec<i64> {
+                    these.iter().filter(|id| !those.contains(id)).copied().collect()
+                };
+                let (joins, leaves) = (not_in(members, before), not_in(before, members));
+                let body = json!({ "name": name.trim(),
+                    "transformer_capacity_kw": capacity.value() });
+                self.work(
+                    move |api| api.set_community(environment, id, &body, &joins, &leaves),
+                    |s, a, (now, answer)| {
+                        if let (Some(now), Some(e)) = (now, &mut s.editor) {
+                            // It is there even when a building is refused: it is not made twice.
+                            if let Some(Question { task: Task::Community { id, .. }, .. }) =
+                                &mut s.question
+                            {
+                                *id = Some(now.id);
+                            }
+                            e.take_community(now);
+                        }
+                        s.done(a, answer, |_, _, ()| {});
+                    },
+                );
+            }
+            (Task::Delete { target: Target::Community(id), .. }, Some(_)) => {
+                let id = *id;
+                self.work(
+                    move |api| api.remove_community(id),
+                    move |s, a, answer| {
+                        s.done(a, answer, |s, _, ()| {
+                            let Some(e) = &mut s.editor else { return };
+                            e.site.communities.retain(|c| c.id != id);
+                            e.show_site();
                         });
                     },
                 );

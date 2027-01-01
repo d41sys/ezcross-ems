@@ -77,9 +77,12 @@ pub struct Building {
     pub longitude: Option<f64>,
 }
 
-/// An energy community, and who is in it.
-#[derive(Clone, Debug, Deserialize)]
+/// An energy community, and the buildings in it. A building is in one at most.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Community {
+    pub id: i64,
+    pub name: String,
+    pub transformer_capacity_kw: f64,
     pub building_ids: Vec<i64>,
 }
 
@@ -413,6 +416,53 @@ impl Api {
     /// Deletes a building with its experiments and its profiles.
     pub fn remove_building(&self, id: i64) -> Result<(), ApiError> {
         self.remove("Building", &format!("/buildings/{id}"))
+    }
+
+    /// Makes a community, or changes `known`, and then puts the buildings `joins` in it one by one
+    /// and `leaves` out. Those that somebody else put in or out stay so. Returns the community as far as it came, and why it came no further.
+    pub fn set_community(
+        &self,
+        environment: i64,
+        known: Option<i64>,
+        community: &Value,
+        joins: &[i64],
+        leaves: &[i64],
+    ) -> (Option<Community>, Result<(), ApiError>) {
+        let first = match known {
+            Some(id) => self.call(Method::PATCH, &format!("/lecs/{id}"), Some(community)),
+            None => {
+                let path = format!("/environments/{environment}/lecs");
+                self.call(Method::POST, &path, Some(community))
+            }
+        };
+        let mut now: Community = match first {
+            Ok(made) => made,
+            Err(why) => return (None, Err(why)),
+        };
+        let done = self.fill_community(&mut now, joins, leaves);
+        (Some(now), done)
+    }
+
+    fn fill_community(
+        &self,
+        now: &mut Community,
+        joins: &[i64],
+        leaves: &[i64],
+    ) -> Result<(), ApiError> {
+        let path = format!("/lecs/{}/buildings", now.id);
+        let had = now.building_ids.clone();
+        for building in joins.iter().filter(|id| !had.contains(id)) {
+            *now = self.call(Method::POST, &path, Some(&json!({ "building_id": building })))?;
+        }
+        for building in leaves.iter().filter(|id| had.contains(id)) {
+            *now = self.call(Method::DELETE, &format!("{path}/{building}"), None)?;
+        }
+        Ok(())
+    }
+
+    /// Deletes a community. Its buildings stay.
+    pub fn remove_community(&self, id: i64) -> Result<(), ApiError> {
+        self.remove("LEC", &format!("/lecs/{id}"))
     }
 
     /// The street address of a building; empty when it has none.
