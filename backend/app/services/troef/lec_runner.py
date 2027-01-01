@@ -16,6 +16,7 @@ from app.repositories import building as building_repo
 from app.repositories import building_timeseries as timeseries_repo
 from app.repositories import environment as environment_repo
 from app.repositories import lec as lec_repo
+from app.services.asset_parameters import shares_as_fractions
 from app.services.calculations.demand_electricity import generate_electricity_profile
 from app.services.calculations.forecast_pv import forecast_pv
 from app.services.calculations.troef_lec_kpis import compute_lec_kpis
@@ -34,17 +35,17 @@ from app.services.config_service import ConfigService
 TROEF_LEC_ALGORITHM = "TROEF LEC Model"
 _DEFAULT_HORIZON = 8760
 # What the battery form shows for a setting that is stored nowhere
-# (BESS_INSPECTOR_DEFAULTS in building-detail-dialog.tsx). Percentages are 0-100.
+# (BESS_INSPECTOR_DEFAULTS in building-detail-dialog.tsx), with the states of charge
+# and the efficiencies as fractions.
 _DEFAULT_STORAGE_KWH = 40.0
 _BATTERY_DEFAULTS = {
     "cycle_limit_per_day": 1.0,
-    "battery_use": 100.0,
-    "initial_soc": 50.0,
-    "soc_max": 95.0,
-    "soc_min": 10.0,
+    "battery_use_pct": 100.0,
+    "initial_soc": 0.50,
+    "soc_max": 0.95,
+    "soc_min": 0.10,
     "ramp_rate_kw": 0.0,
-    "charge_efficiency": 95.0,
-    "discharge_efficiency": 95.0,
+    "efficiency": 0.95,
 }
 _MIN_SIM_YEAR = 1900
 _MAX_SIM_YEAR = 2200
@@ -248,34 +249,39 @@ def _topology_from_map(
 
 def _battery_fields(asset: Asset, params: dict[str, Any]) -> dict[str, float]:
     """Topology fields of one battery: stored settings, asset columns, form defaults."""
+    params = shares_as_fractions(params)
 
     def read(key: str, default: float) -> float:
         return _require_non_negative(
             params.get(f"assets.{key}"), default, field_name=key
         )
 
-    def percent(key: str, default: float) -> float:
+    def share(key: str, default: float) -> float:
         value = read(key, default)
-        if value > 100.0:
-            raise ValueError(f"{key} must be at most 100 %, got {value:g} %")
-        # The solver reads anything up to 1 as a fraction, so 1 % has to be 0.01.
-        return value / 100.0
+        if value > 1.0:
+            raise ValueError(f"{key} must be at most 100 %, got {value:.0%}")
+        return value
 
     efficiency = (
-        asset.efficiency * 100.0
+        asset.efficiency
         if asset.efficiency is not None
-        else _BATTERY_DEFAULTS["charge_efficiency"]
+        else _BATTERY_DEFAULTS["efficiency"]
     )
-    soc_min = percent("soc_min", _BATTERY_DEFAULTS["soc_min"])
-    soc_max = percent("soc_max", _BATTERY_DEFAULTS["soc_max"])
-    soc_ini = percent("initial_soc", _BATTERY_DEFAULTS["initial_soc"])
+    battery_use_pct = read("battery_use", _BATTERY_DEFAULTS["battery_use_pct"])
+    if battery_use_pct > 100.0:
+        raise ValueError(
+            f"battery_use must be at most 100 %, got {battery_use_pct:g} %"
+        )
+    soc_min = share("soc_min", _BATTERY_DEFAULTS["soc_min"])
+    soc_max = share("soc_max", _BATTERY_DEFAULTS["soc_max"])
+    soc_ini = share("initial_soc", _BATTERY_DEFAULTS["initial_soc"])
     if not soc_min <= soc_ini <= soc_max:
         raise ValueError(
             f"initial SoC {soc_ini:.0%} must be between SoC min {soc_min:.0%} "
             f"and SoC max {soc_max:.0%}"
         )
-    eff_ch = percent("charge_efficiency", efficiency)
-    eff_dis = percent("discharge_efficiency", efficiency)
+    eff_ch = share("charge_efficiency", efficiency)
+    eff_dis = share("discharge_efficiency", efficiency)
     if eff_ch <= 0.0 or eff_dis <= 0.0:
         raise ValueError("charge and discharge efficiency must be above 0 %")
     return {
@@ -290,7 +296,8 @@ def _battery_fields(asset: Asset, params: dict[str, Any]) -> dict[str, float]:
             else _DEFAULT_STORAGE_KWH,
         ),
         "e_cycle": read("cycle_limit_per_day", _BATTERY_DEFAULTS["cycle_limit_per_day"])
-        * percent("battery_use", _BATTERY_DEFAULTS["battery_use"]),
+        * battery_use_pct
+        / 100.0,
         "pess_ramp_kw": read("ramp_rate_kw", _BATTERY_DEFAULTS["ramp_rate_kw"]),
         "eff_ch_pct": eff_ch,
         "eff_dis_pct": eff_dis,

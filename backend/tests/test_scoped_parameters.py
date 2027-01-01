@@ -143,6 +143,44 @@ async def test_lec_parameters_put_is_additive(client: AsyncClient) -> None:
     assert params["lec.tariff_zone"] == "NL-2"
 
 
+async def test_lec_has_one_transformer_capacity(client: AsyncClient) -> None:
+    headers = await _register(client, "lec-params-capacity@example.com")
+    env_id = await _make_env(client, headers)
+    lec = f"/api/v1/lecs/{await _make_lec(client, headers, env_id)}"
+
+    async def capacities() -> tuple[Any, Any]:
+        column = (await client.get(lec, headers=headers)).json()
+        saved = (await client.get(f"{lec}/parameters", headers=headers)).json()
+        return (
+            column["transformer_capacity_kw"],
+            saved["parameters"].get("lec.transformer_kw"),
+        )
+
+    async def save(value: Any) -> int:
+        body = {"parameters": {"lec.transformer_kw": value, "lec.type": "REC"}}
+        return (
+            await client.put(f"{lec}/parameters", json=body, headers=headers)
+        ).status_code
+
+    # A change of the community does not add a parameter that was never saved.
+    body = {"transformer_capacity_kw": 300.0}
+    await client.patch(lec, json=body, headers=headers)
+    assert await capacities() == (300.0, None)
+
+    assert await save(480) == 200
+    assert await capacities() == (480.0, 480)
+
+    body = {"transformer_capacity_kw": 250.0}
+    await client.patch(lec, json=body, headers=headers)
+    assert await capacities() == (250.0, 250.0)
+    await client.patch(lec, json={"name": "Renamed"}, headers=headers)
+    assert await capacities() == (250.0, 250.0)
+
+    for refused in (0, -5, "480", None, True):
+        assert await save(refused) == 422
+    assert await capacities() == (250.0, 250.0)
+
+
 async def test_lec_parameters_foreign_user_404(client: AsyncClient) -> None:
     owner = await _register(client, "lec-params-owner@example.com")
     env_id = await _make_env(client, owner)

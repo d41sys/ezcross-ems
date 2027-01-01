@@ -15,7 +15,11 @@ from app.schemas.lec import (
     LECUpdate,
 )
 from app.services import lec_service
-from app.services.lec_service import LECBuildingNotFoundError, LECNotFoundError
+from app.services.lec_service import (
+    LECBuildingNotFoundError,
+    LECNotFoundError,
+    LECParameterError,
+)
 
 router = APIRouter(tags=["lecs"])
 
@@ -160,6 +164,8 @@ async def update_lec_parameters_endpoint(
         return await lec_service.update_lec_parameters(
             db, lec_id, current_user.id, payload
         )
+    except LECParameterError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except (LECNotFoundError, LECBuildingNotFoundError) as exc:
         raise _to_not_found(exc) from exc
 

@@ -219,6 +219,67 @@ async def test_battery_percentages_of_one_or_less_stay_percentages(
     assert set(result["series"]["soc"]) == {0.5}
 
 
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"assets.soc_min": 0.1, "assets.soc_max": 0.9, "assets.initial_soc": 0.5},
+        {"assets.initial_soc": 0.5, "assets.charge_efficiency": 0.95},
+    ],
+)
+async def test_battery_fractions_are_not_read_as_percentages(
+    community: Community, params: dict[str, Any]
+) -> None:
+    for building in (community.a, community.b):
+        community.profile(building, ProfileKind.DEMAND, 2025, [10.0] * HOURS)
+    community.profile(community.a, ProfileKind.PV, 2025, NOON_PV)
+    community.profile(community.b, ProfileKind.PV, 2025, [0.0] * HOURS)
+    await community.battery(community.a, params={"assets.battery_rate": 3, **params})
+
+    result = await community.run()
+
+    hidden, soc = result["hidden_fields"], result["series"]["soc"]
+    assert hidden["soc_min"] == 0.1
+    assert hidden["soc_max"] == params.get("assets.soc_max", 0.95)
+    assert (soc[12], soc[13]) == pytest.approx((0.385, 0.10))
+
+
+async def test_larger_battery_counts_for_more_of_the_state_of_charge(
+    community: Community,
+) -> None:
+    for building in (community.a, community.b):
+        community.profile(building, ProfileKind.DEMAND, 2025, [10.0] * HOURS)
+    still = {"assets.cycle_limit_per_day": 0}
+    await community.battery(community.a, params=still, storage_kwh=10.0)
+    await community.battery(
+        community.b,
+        params=still
+        | {"assets.soc_min": 20, "assets.soc_max": 80, "assets.initial_soc": 30},
+        storage_kwh=30.0,
+    )
+
+    result = await community.run()
+
+    hidden = result["hidden_fields"]
+    assert set(result["series"]["soc"]) == {0.35}
+    assert (hidden["soc_min"], hidden["soc_max"]) == (0.175, 0.8375)
+
+
+async def test_transformer_limits_what_the_community_trades(
+    community: Community,
+) -> None:
+    for building in (community.a, community.b):
+        community.profile(building, ProfileKind.DEMAND, 2025, [10.0] * HOURS)
+    community.profile(community.a, ProfileKind.PV, 2025, NOON_PV)
+    community.profile(community.b, ProfileKind.PV, 2025, NOON_PV)
+    # Without the limit 20 kW is bought at night and 10 kW is sold at noon.
+    community.lec.transformer_capacity_kw = 5.0
+
+    series = (await community.run())["series"]
+
+    assert series["grid_import"][0] == pytest.approx(5.0)
+    assert series["grid_export"][12] == pytest.approx(5.0)
+
+
 async def test_run_stops_and_names_the_building_without_the_year(
     community: Community,
 ) -> None:
