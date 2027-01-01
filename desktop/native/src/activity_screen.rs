@@ -16,7 +16,7 @@ use crate::ui::{self, CONTROL, GAP, Mark, NEAR, PART, Tint};
 pub fn activity(s: &App, cx: &Cx) -> El<App> {
     let x = &s.activity;
     let again = Button::new("read-again", "Refresh")
-        .icon(art("history"))
+        .icon(Builtin::Refresh)
         .loading(x.reading)
         .on_press(|s: &mut App, _| s.read_activity());
     let about = "Every change to your environments, runs, schedules and datasets, newest first.";
@@ -62,7 +62,7 @@ fn nothing(x: &Activity, cx: &Cx) -> El<App> {
             .build(cx);
     }
     EmptyState::new("log-empty", "No activity yet")
-        .icon(art("history"))
+        .icon(Builtin::Clock)
         .message("What you make, change and run is listed here.")
         .build(cx)
 }

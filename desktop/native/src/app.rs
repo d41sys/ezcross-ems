@@ -241,6 +241,8 @@ pub struct App {
     /// How often signing in failed: a field shakes when it grows.
     pub failures: u64,
     pub list: Listing,
+    /// How often the list was asked for. Only the last answer counts.
+    loads: u64,
     /// What is looked for among the environments.
     pub query: String,
     pub kinds: Kinds,
@@ -287,6 +289,7 @@ impl App {
             fields_wrong: false,
             failures: 0,
             list: Listing::Loading,
+            loads: 0,
             query: String::new(),
             kinds: Kinds::All,
             activity: Activity::default(),
@@ -462,9 +465,12 @@ impl App {
 
     pub fn load(&mut self) {
         self.list = Listing::Loading;
-        self.work(Api::environments, |s, a, answer| match answer {
-            Ok(list) => s.list = Listing::Ready(list),
+        self.loads += 1;
+        let load = self.loads;
+        self.work(Api::environments, move |s, a, answer| match answer {
             Err(ApiError::SignedOut) => s.session_ended(a),
+            _ if s.loads != load => {}
+            Ok(list) => s.list = Listing::Ready(list),
             Err(why) => s.list = Listing::Failed(why.to_string()),
         });
     }

@@ -306,6 +306,8 @@ fn start() -> (Shared, Runtime<App>) {
         barred: None,
         experiments: Vec::new(),
         lists: 0,
+        changes: Vec::new(),
+        asked: Vec::new(),
     }));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
@@ -1265,6 +1267,34 @@ fn a_copy_is_told_to_who_opened_another_environment_and_to_nobody_after_the_sess
     let made = Instant::now();
     until(&mut rt, |_| made.elapsed() > Duration::from_millis(100));
     assert!(rt.state().toasts.is_empty());
+}
+
+#[test]
+fn a_copy_is_listed_once_when_the_list_is_read_while_it_is_made() {
+    let (backend, mut rt) = opened();
+    let hold = |on| backend.lock().unwrap().holds_copies = on;
+    rt.update(|s, a| s.leave(a, Leave::Environments));
+    for known in [true, false] {
+        until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+        hold(true);
+        rt.update(|s, a| {
+            s.toasts.clear();
+            s.copy_environment(7, "Street");
+            s.do_it(a);
+            s.close_question();
+            s.list = Listing::Loading;
+        });
+        if known {
+            backend.lock().unwrap().about =
+                Some(json!({ "id": 8, "name": "Copy of Street", "status": "DRAFT" }));
+            rt.update(|s, _| s.load());
+            until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+        }
+        hold(false);
+        until(&mut rt, |s| !s.toasts.is_empty() && matches!(s.list, Listing::Ready(_)));
+        let Listing::Ready(list) = &rt.state().list else { unreachable!() };
+        assert_eq!(list.iter().map(|e| e.id).collect::<Vec<_>>(), [8]);
+    }
 }
 
 #[test]
