@@ -25,6 +25,8 @@ struct Backend {
     addresses: Vec<(i64, String)>,
     /// The status of every answer, when they are all refusals.
     refuses: Option<u16>,
+    /// It does what it is asked next, and does not answer.
+    silent: bool,
     /// How often it refused.
     refused: usize,
     writes: usize,
@@ -247,7 +249,15 @@ fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
     let mut body = vec![0; length];
     read.read_exact(&mut body).ok()?;
     let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let (status, value) = answer(&mut backend.lock().unwrap(), &method, &path, &body);
+    let (status, value) = {
+        let mut backend = backend.lock().unwrap();
+        let silent = std::mem::take(&mut backend.silent);
+        let answer = answer(&mut backend, &method, &path, &body);
+        if silent {
+            return None;
+        }
+        answer
+    };
     let text = if status == 204 { String::new() } else { value.to_string() };
     let mut stream = stream;
     write!(
@@ -272,6 +282,7 @@ fn start() -> (Shared, Runtime<App>) {
         assets: Vec::new(),
         addresses: Vec::new(),
         refuses: None,
+        silent: false,
         refused: 0,
         writes: 0,
         communities: Vec::new(),
@@ -769,6 +780,54 @@ fn a_person_who_was_leaving_when_the_session_ended_stays_after_the_next_sign_in(
 }
 
 #[test]
+fn work_that_waits_for_the_next_session_is_not_dropped_without_asking() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(401);
+    move_house(&mut rt, 40.0);
+    rt.update(|s, _| s.save(false));
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+    backend.lock().unwrap().refuses = None;
+    assert!(rt.state().unsaved());
+
+    rt.update(|s, a| {
+        assert!(!s.may_leave(a, Leave::Close), "closing would lose the edit");
+        assert!(matches!(s.question.as_ref().unwrap().task, Task::Discard { .. }));
+        s.close_question();
+        s.email = "someone@else.eu".into();
+        s.password = "demo1234".into();
+        s.sign_in(a);
+        assert!(!s.signing_in, "somebody else can't save it");
+        s.password = "wrong".into();
+        s.do_it(a);
+    });
+    until(&mut rt, |s| !s.signing_in);
+    assert!(rt.state().unsaved(), "nobody is in, and the edit is there");
+
+    rt.update(|s, a| {
+        s.password = "demo1234".into();
+        s.sign_in(a);
+        s.do_it(a);
+    });
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    assert_eq!(rt.state().screen, Screen::Environments);
+    assert_eq!(backend.lock().unwrap().writes, 0);
+    assert!(rt.update(|s, a| s.may_leave(a, Leave::Close)), "nothing is left to lose");
+}
+
+#[test]
+fn what_was_being_typed_when_the_session_ended_is_kept_by_the_next_one() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, a| {
+        s.typed(1, Field::Name, "Town hall".into());
+        s.session_ended(a);
+        assert!(s.unsaved());
+        s.password = "demo1234".into();
+        s.sign_in(a);
+    });
+    until(&mut rt, |_| backend.lock().unwrap().buildings[0]["name"] == "Town hall");
+}
+
+#[test]
 fn an_edit_is_not_sent_between_two_sessions() {
     let (backend, mut rt) = opened();
     move_house(&mut rt, 40.0);
@@ -1110,6 +1169,48 @@ fn a_copy_is_made_from_the_list_and_opened() {
 }
 
 #[test]
+fn a_copy_whose_answer_is_lost_may_have_been_made() {
+    let (backend, mut rt) = start();
+    backend.lock().unwrap().silent = true;
+    rt.update(|s, a| s.sign_in(a));
+    until(&mut rt, |s| !s.signing_in);
+    let why = rt.state().sign_in_error.clone().unwrap();
+    assert!(why.contains("can't be reached"), "a sign-in makes nothing: {why}");
+    rt.update(|s, a| s.sign_in(a));
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    backend.lock().unwrap().silent = true;
+    rt.update(|s, a| {
+        s.copy_environment(7, "Street");
+        s.do_it(a);
+    });
+    until(&mut rt, |s| s.question.as_ref().unwrap().error.is_some());
+    let why = rt.state().question.as_ref().unwrap().error.clone().unwrap();
+    assert!(why.contains("may have been made"), "{why}");
+    until(&mut rt, |s| match &s.list {
+        Listing::Ready(list) => list[0].name == "Copy of Street",
+        _ => false,
+    });
+}
+
+#[test]
+fn a_copy_does_not_keep_the_person_waiting() {
+    let (_, mut rt) = start();
+    rt.update(|s, a| s.sign_in(a));
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    rt.update(|s, a| {
+        s.copy_environment(7, "Street");
+        s.do_it(a);
+        assert!(s.question.as_ref().unwrap().sending);
+        assert!(s.may_leave(a, Leave::Close));
+        s.close_question();
+        assert!(s.question.is_none());
+    });
+    until(&mut rt, |s| matches!(&s.list, Listing::Ready(list) if list.len() == 2));
+    assert_eq!(rt.state().screen, Screen::Environments, "nobody waits for it to be opened");
+    assert_eq!(rt.state().opening, None);
+}
+
+#[test]
 fn a_copy_of_the_open_environment_waits_until_it_is_saved() {
     let (backend, mut rt) = opened();
     backend.lock().unwrap().refuses = Some(500);
@@ -1396,9 +1497,11 @@ fn a_community_that_is_half_made_is_not_made_twice() {
     assert_eq!(why, Some("Building not found"));
     assert_eq!(communities(rt.state()), [("North".into(), vec![1])]);
 
+    // The person takes the first house, which is in it by now, out again.
     backend.lock().unwrap().barred = None;
+    rt.update(|s, _| s.pick_member(1));
     answered(&mut rt);
     assert!(rt.state().question.is_none());
-    assert_eq!(communities(rt.state()), [("North".into(), vec![1, 2])]);
+    assert_eq!(communities(rt.state()), [("North".into(), vec![2])]);
     assert_eq!(backend.lock().unwrap().communities.len(), 1);
 }

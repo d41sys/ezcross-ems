@@ -72,6 +72,11 @@ fn sign_in(s: &App, cx: &Cx) -> El<App> {
         .sign_in_error
         .as_ref()
         .map(|why| Banner::new("sign-in-error", Tone::Danger, why).build(cx).shake(s.failures));
+    let why = if s.unsaved() {
+        "Your last changes are not saved yet. Sign in to save them."
+    } else {
+        "Sign in to continue to your workspace"
+    };
     let welcome = text("Welcome back")
         .role(Role::Heading)
         .font_size(t.text.xl.size)
@@ -84,13 +89,7 @@ fn sign_in(s: &App, cx: &Cx) -> El<App> {
         .gap(PART + 4.0)
         .align(Align::Center)
         .child(shell::lockup(cx))
-        .child(
-            col()
-                .align(Align::Center)
-                .gap(3.0)
-                .child(welcome)
-                .child(ui::prose("Sign in to continue to your workspace", cx)),
-        )
+        .child(col().align(Align::Center).gap(3.0).child(welcome).child(ui::prose(why, cx)))
         .children(said.map(|said| said.w_full()))
         .child(ui::labelled("Email", email, cx).w_full())
         .child(ui::labelled("Password", password, cx).w_full())

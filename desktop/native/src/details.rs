@@ -8,7 +8,7 @@ use weft::prelude::*;
 use weft_kit::{NumberEvent, Toast, Tone};
 
 use crate::api::{Api, ApiError, Asset, Building};
-use crate::app::{App, Editor, place_of};
+use crate::app::{App, Editor, Screen, place_of};
 use crate::editor_screen;
 
 /// The types of a building: what the API calls them, and what people do.
@@ -363,7 +363,7 @@ impl Editor {
     }
 
     /// Keeps what was typed. What can not be is dropped, and the field shows what was there.
-    fn take_draft(&mut self) {
+    pub fn take_draft(&mut self) {
         let Some(Draft { building, field, text }) = self.panel.draft.take() else { return };
         let words = text.trim();
         match field {
@@ -438,7 +438,8 @@ impl App {
     /// Sends the first change that waits, unless one is on its way.
     pub fn send_edits(&mut self) {
         let Some(e) = &mut self.editor else { return };
-        if e.sending {
+        // After a session ended they wait for the next one.
+        if e.sending || self.screen != Screen::Diagram {
             return;
         }
         let Some(edit) = e.edits.front().cloned() else { return };
