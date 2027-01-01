@@ -61,4 +61,11 @@ describe('EnvironmentsClient', () => {
     // One button in the header and one inline inside the empty state.
     expect(screen.getAllByRole('button', { name: /new environment/i }).length).toBeGreaterThanOrEqual(2)
   })
+
+  it('offers a copy of each environment beside its link', async () => {
+    render(<EnvironmentsClient />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Make a copy of Rotterdam LEC' }))
+    expect(screen.getByRole('textbox', { name: /name of the copy/i })).toHaveValue('Copy of Rotterdam LEC')
+  })
 })

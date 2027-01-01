@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: db09f5b72adfdf294c8d0d4859f2baf868e4e4540137b91959b8aed5b18958bd
+// Contract SHA-256: c3f85ac5aaace934e8d762f5d6ba3770006bba3341e8ef1ee4db37286223ee5a
 
-export const OPENAPI_CONTRACT_SHA256 = 'db09f5b72adfdf294c8d0d4859f2baf868e4e4540137b91959b8aed5b18958bd' as const
+export const OPENAPI_CONTRACT_SHA256 = 'c3f85ac5aaace934e8d762f5d6ba3770006bba3341e8ef1ee4db37286223ee5a' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -427,6 +427,10 @@ export interface DatasetVersionRead {
   row_count: number | null
   uploaded_by: number
   version?: number
+}
+
+export interface EnvironmentCopy {
+  name: string
 }
 
 export interface EnvironmentCreate {
@@ -1337,6 +1341,22 @@ export interface ApiOperations {
     requestBody: never
     responses: {
       200: ScenarioCompareResponse
+      422: HTTPValidationError
+    }
+  }
+  copy_environment_endpoint_api_v1_environments__environment_id__copy_post: {
+    path: '/api/v1/environments/{environment_id}/copy'
+    method: 'post'
+    parameters: {
+      path: {
+        environment_id: number
+      }
+      query: never
+      header: never
+    }
+    requestBody: EnvironmentCopy
+    responses: {
+      201: EnvironmentResponse
       422: HTTPValidationError
     }
   }
@@ -3024,6 +3044,9 @@ export interface ApiPaths {
     get: ApiOperations['get_environment_endpoint_api_v1_environments__environment_id__get']
     patch: ApiOperations['update_environment_endpoint_api_v1_environments__environment_id__patch']
     delete: ApiOperations['delete_environment_endpoint_api_v1_environments__environment_id__delete']
+  }
+  '/api/v1/environments/{environment_id}/copy': {
+    post: ApiOperations['copy_environment_endpoint_api_v1_environments__environment_id__copy_post']
   }
   '/api/v1/environments/{environment_id}/files': {
     get: ApiOperations['list_environment_files_api_v1_environments__environment_id__files_get']

@@ -254,6 +254,7 @@ export {
   DocumentsIcon,
   DownloadWorkbenchIcon,
   DriversChartIcon,
+  CopyWorkbenchIcon,
   EditWorkbenchIcon,
   EnvironmentsIcon,
   EvChargerWorkbenchIcon,

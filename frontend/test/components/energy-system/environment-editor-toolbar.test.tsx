@@ -9,6 +9,7 @@ function renderToolbar(overrides: Partial<Parameters<typeof EnvironmentEditorToo
     onCreateTemplate: vi.fn(),
     onStatusToggle: vi.fn(),
     onRename: vi.fn(),
+    onCopy: vi.fn(),
   }
   render(
     <EnvironmentEditorToolbar

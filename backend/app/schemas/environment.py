@@ -21,6 +21,12 @@ class EnvironmentCreate(BaseModel):
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
 
 
+class EnvironmentCopy(BaseModel):
+    model_config = STRICT_REQUEST_CONFIG
+
+    name: NonBlankStr = Field(min_length=1, max_length=200)
+
+
 class EnvironmentUpdate(BaseModel):
     model_config = STRICT_REQUEST_CONFIG
 

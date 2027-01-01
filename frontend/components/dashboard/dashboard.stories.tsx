@@ -11,6 +11,7 @@ import { seedWorkspaceStore } from '../workspace/__fixtures__/workspaces'
 import { ActivityClient } from './activity-client'
 import { ActivityTimeline } from './activity-feed'
 import { BuildingSimulationPanel, type SimulationScope } from './building-workspace'
+import { CopyEnvironmentDialog } from './copy-environment-dialog'
 import { CreateProjectEnvModal } from './create-project-env-modal'
 import { codexModel } from '@/components/agent/__fixtures__/model'
 import { AgentStore } from '@/lib/agent/store'
@@ -354,6 +355,25 @@ export const ActivityEmpty: Story = {
       <ActivityClient />
     </DashboardPage>
   ),
+}
+
+// ── Copy environment dialog ───────────────────────────────────────────────────
+
+const copyEnvironmentDialog = <CopyEnvironmentDialog environment={environmentsFixture[0]} token="storybook-token" onClose={() => {}} />
+
+export const CopyEnvironment: Story = {
+  parameters: { mockApi: { '/environments': environmentsFixture[1] } },
+  render: () => copyEnvironmentDialog,
+}
+
+/** The server refuses: the name stays and the reason is shown. */
+export const CopyEnvironmentRefused: Story = {
+  parameters: { mockApi: { '/environments': { status: 404, body: { detail: 'Environment not found' } } } },
+  render: () => copyEnvironmentDialog,
+  play: async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Make a copy' }))
+    await screen.findByText('Environment not found')
+  },
 }
 
 // ── New environment dialog ────────────────────────────────────────────────────

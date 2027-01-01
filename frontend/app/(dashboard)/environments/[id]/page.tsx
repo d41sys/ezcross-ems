@@ -48,6 +48,7 @@ import { NodeContextMenu, type NearbyNode } from '@/components/energy-system/nod
 import { PropertiesPanel } from '@/components/energy-system/properties-panel'
 import type { EnergyNodeKind } from '@/components/energy-system/types'
 import { BuildingSimulationPanel, type SimulationScope } from '@/components/dashboard/building-workspace'
+import { CopyEnvironmentDialog } from '@/components/dashboard/copy-environment-dialog'
 import { useHeaderState } from '@/components/layout/header-state'
 import { getLatestCompletedRunForRow } from '@/lib/simulation-runs'
 import { useEnvironmentData } from './hooks/use-environment-data'
@@ -117,6 +118,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const [chosenView, setView] = useState<CanvasView | null>(null)
   const [showCreateLecDialog, setShowCreateLecDialog] = useState(false)
   const [nodeMenu, setNodeMenu] = useState<NodeMenuState | null>(null)
+  const [copyOpen, setCopyOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
   const reduceMotion = useReducedMotion()
   const [simulationPanelHeight, setSimulationPanelHeight] = useState(216)
@@ -208,7 +210,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const { startPolling: startRunPolling } = useEnvironmentRun(token || null, env?.id ?? null, null)
 
   // ── Autosave ──────────────────────────────────────────────────────────────
-  useEnvironmentAutosave({
+  const { saveNow } = useEnvironmentAutosave({
     token,
     env,
     config,
@@ -624,6 +626,11 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
           onCompareRunsOpen={() => router.push(`/environments/${env.id}/compare`)}
           onStatusToggle={() => void mutations.handleStatusToggle()}
           onRename={() => mutations.setRenameOpen(true)}
+          onCopy={() => requestEditorAction(() => {
+            // Discarded edits go with the panel that holds them.
+            if (buildingEditorDirty) setSelectedNodeId(null)
+            setCopyOpen(true)
+          })}
           disabledRenaming={mutations.isRenaming}
           onImportMetadata={metadataPicker.open}
           onExportMetadata={mutations.handleExportMetadata}
@@ -1007,6 +1014,10 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             : handleDeleteNode(`${deleteTarget.kind === 'building' ? 'building' : 'lec'}-${deleteTarget.id}`)}
         />
       )}
+
+      {copyOpen ? (
+        <CopyEnvironmentDialog environment={env} token={token} beforeCopy={saveNow} onClose={() => setCopyOpen(false)} />
+      ) : null}
 
       <RenameEnvironmentDialog
         open={mutations.renameOpen}

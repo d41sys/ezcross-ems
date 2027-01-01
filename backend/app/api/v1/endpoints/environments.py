@@ -16,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.environment import (
+    EnvironmentCopy,
     EnvironmentCreate,
     EnvironmentDetailResponse,
     EnvironmentFileListResponse,
@@ -60,6 +61,24 @@ async def create_environment_endpoint(
     current_user: User = Depends(get_current_user),
 ) -> EnvironmentResponse:
     environment = await service.create_environment(current_user.id, payload)
+    return EnvironmentResponse.model_validate(environment)
+
+
+@router.post(
+    "/{environment_id}/copy",
+    response_model=EnvironmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def copy_environment_endpoint(
+    environment_id: int,
+    payload: EnvironmentCopy,
+    service: EnvironmentEndpointService = Depends(get_environment_endpoint_service),
+    current_user: User = Depends(get_current_user),
+) -> EnvironmentResponse:
+    """Copy an environment with its buildings, communities, assets and inputs."""
+    environment = await service.copy_environment(
+        environment_id, current_user.id, payload
+    )
     return EnvironmentResponse.model_validate(environment)
 
 

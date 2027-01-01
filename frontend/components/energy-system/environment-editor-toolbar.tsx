@@ -5,6 +5,7 @@ import {
   Badge,
   type BadgeStatus,
   Button,
+  CopyWorkbenchIcon,
   DownloadWorkbenchIcon,
   DriversChartIcon,
   DropdownMenu,
@@ -48,6 +49,7 @@ interface EnvironmentEditorToolbarProps {
   onCompareRunsOpen: () => void
   onStatusToggle: () => void
   onRename: () => void
+  onCopy: () => void
   onImportMetadata: () => void
   onExportMetadata: () => void
   onDelete: () => void
@@ -67,6 +69,7 @@ export function EnvironmentEditorToolbar({
   onCompareRunsOpen,
   onStatusToggle,
   onRename,
+  onCopy,
   onImportMetadata,
   onExportMetadata,
   onDelete,
@@ -133,6 +136,10 @@ export function EnvironmentEditorToolbar({
                 <DropdownMenuItem onClick={onRename} disabled={disabledRenaming}>
                   <EditWorkbenchIcon aria-hidden="true" />
                   Rename
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={onCopy}>
+                  <CopyWorkbenchIcon aria-hidden="true" />
+                  Make a copy
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={onImportMetadata}>
                   <UploadWorkbenchIcon aria-hidden="true" />

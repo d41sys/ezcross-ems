@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import {
   ApiError,
   updateEnvironment,
@@ -22,6 +22,12 @@ const AUTOSAVE_DEBOUNCE_MS = 450
 interface Baseline {
   nodePositions: Record<string, unknown>
   gridCanvasState: GridCanvasState
+  /** The rest of what a save writes. It does not start one: `saveNow` looks at it. */
+  settings: Pick<AutosaveArgs, 'simulationRows' | 'buildingInfo' | 'runConfig'> & { config: SystemConfig }
+}
+
+function settingsSignature({ config, simulationRows, buildingInfo, runConfig }: Baseline['settings']) {
+  return JSON.stringify([serializeCanvasState(config), serializeSimulationRows(simulationRows), buildingInfo, runConfig])
 }
 
 // Only sizes the baseline already knows: a size that first appears later is a
@@ -56,6 +62,9 @@ interface AutosaveArgs {
  * first run after hydration so loading an environment does not trigger a write.
  * Bus sizes the canvas measures after first render are folded into the baseline
  * instead of counting as an edit.
+ *
+ * `saveNow` writes everything that differs from what was loaded or last saved, also what never
+ * starts an autosave, such as an experiment row. It throws when it cannot.
  */
 export function useEnvironmentAutosave({
   token,
@@ -67,20 +76,50 @@ export function useEnvironmentAutosave({
   runConfig,
   onSaved,
   onUnauthorized,
-}: AutosaveArgs): void {
+}: AutosaveArgs): { saveNow: () => Promise<void> } {
   const baselineRef = useRef<Baseline | null>(null)
+  const saveNowRef = useRef<(() => Promise<void>) | null>(null)
 
   // Reset the baseline whenever a different environment loads.
   const envId = env?.id ?? null
   useEffect(() => {
     baselineRef.current = null
+    saveNowRef.current = null
   }, [envId])
 
   useEffect(() => {
     if (!env || !config || !gridCanvasState || !token) return
 
     const nodePositions = config.nodePositions ?? {}
-    const current: Baseline = { nodePositions, gridCanvasState }
+    const current: Baseline = {
+      nodePositions,
+      gridCanvasState,
+      settings: { config, simulationRows, buildingInfo, runConfig },
+    }
+
+    async function save() {
+      if (!env || !config || !gridCanvasState) return
+      const nextMetadata = {
+        ...(env.metadata ?? {}),
+        canvas_state: serializeCanvasState(config),
+        grid_canvas_state: serializeGridCanvasState(gridCanvasState),
+        simulation_rows: serializeSimulationRows(simulationRows),
+        building_info: buildingInfo,
+        visualization_run: runConfig,
+      }
+      const updated = await updateEnvironment(token, env.id, { metadata: nextMetadata })
+      onSaved(updated)
+      baselineRef.current = current
+    }
+
+    saveNowRef.current = async () => {
+      const known = baselineRef.current
+      if (!known) return
+      const same =
+        signatureOf(known, known) === signatureOf(known, current) &&
+        settingsSignature(known.settings) === settingsSignature(current.settings)
+      if (!same) await save()
+    }
 
     const baseline = baselineRef.current
     if (!baseline) {
@@ -101,17 +140,7 @@ export function useEnvironmentAutosave({
 
     const timeout = window.setTimeout(async () => {
       try {
-        const nextMetadata = {
-          ...(env.metadata ?? {}),
-          canvas_state: serializeCanvasState(config),
-          grid_canvas_state: serializeGridCanvasState(gridCanvasState),
-          simulation_rows: serializeSimulationRows(simulationRows),
-          building_info: buildingInfo,
-          visualization_run: runConfig,
-        }
-        const updated = await updateEnvironment(token, env.id, { metadata: nextMetadata })
-        onSaved(updated)
-        baselineRef.current = current
+        await save()
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           onUnauthorized()
@@ -121,4 +150,9 @@ export function useEnvironmentAutosave({
 
     return () => window.clearTimeout(timeout)
   }, [buildingInfo, config, env, gridCanvasState, onSaved, onUnauthorized, runConfig, simulationRows, token])
+
+  const saveNow = useCallback(async () => {
+    await saveNowRef.current?.()
+  }, [])
+  return { saveNow }
 }

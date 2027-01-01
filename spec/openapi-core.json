@@ -2763,6 +2763,21 @@
         "title": "DatasetVersionRead",
         "type": "object"
       },
+      "EnvironmentCopy": {
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "EnvironmentCopy",
+        "type": "object"
+      },
       "EnvironmentCreate": {
         "properties": {
           "country": {
@@ -10222,6 +10237,64 @@
           }
         ],
         "summary": "Update Environment Endpoint",
+        "tags": [
+          "environments"
+        ]
+      }
+    },
+    "/api/v1/environments/{environment_id}/copy": {
+      "post": {
+        "description": "Copy an environment with its buildings, communities, assets and inputs.",
+        "operationId": "copy_environment_endpoint_api_v1_environments__environment_id__copy_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "title": "Environment Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnvironmentCopy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnvironmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Copy Environment Endpoint",
         "tags": [
           "environments"
         ]

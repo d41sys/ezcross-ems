@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import os
+import shutil
 import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -387,3 +388,31 @@ def read_environment_input_file(
         ) from None
     with os.fdopen(file_fd, "rb") as handle:
         return StoredInputFile(name=name, content=handle.read())
+
+
+def copy_environment_input_files(source: Environment, copy_id: int) -> dict[str, str]:
+    """Give the environment ``copy_id`` its own copy of every file of ``source``.
+
+    Returns where the copy keeps each file, by the stored name of the original. A file
+    that is gone from the disk is gone for the copy too, and a run of it says so.
+    """
+    locations: dict[str, str] = {}
+    for category in _STORED_SUFFIXES:
+        filename = _stored_filename(copy_id, category)
+        locations[_stored_filename(source.id, category)] = str(
+            _STORAGE_ROOT / str(copy_id) / filename
+        )
+        try:
+            stored = read_environment_input_file(source, category)
+        except ValueError:
+            continue
+        if stored is not None:
+            _write_file_atomically(
+                environment_id=copy_id, filename=filename, content=stored.content
+            )
+    return locations
+
+
+def delete_environment_input_files(environment_id: int) -> None:
+    """Delete the files of an environment that was never saved."""
+    shutil.rmtree(_STORAGE_ROOT / str(environment_id), ignore_errors=True)

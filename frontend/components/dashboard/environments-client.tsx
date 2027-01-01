@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useSession } from 'next-auth/react'
 
+import { CopyEnvironmentDialog } from '@/components/dashboard/copy-environment-dialog'
 import { CreateProjectEnvModal } from '@/components/dashboard/create-project-env-modal'
 import {
   Alert,
@@ -13,6 +14,7 @@ import {
   Card,
   CheckWorkbenchIcon,
   CommunityEnvIcon,
+  CopyWorkbenchIcon,
   EmptyState,
   EnvironmentsIcon,
   Input,
@@ -25,6 +27,10 @@ import {
   Text,
   ToggleGroup,
   ToggleGroupItem,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
   type PageHeaderStat,
   type WorkbenchIcon,
 } from '@/components/ui'
@@ -46,8 +52,9 @@ const TYPES: Record<Environment['environment_type'], { label: string; icon: Work
 /**
  * One environment: what it is, what it says about itself, then three labelled facts.
  * The whole card is the link; hover darkens its hairline and pressing washes it, with no shadow and no moving arrow.
+ * The copy button lies over the card's corner: a link cannot hold a button.
  */
-function EnvironmentCard({ env }: { env: Environment }) {
+function EnvironmentCard({ env, onCopy }: { env: Environment; onCopy: () => void }) {
   const type = TYPES[env.environment_type]
   const isPublished = env.status === 'PUBLISHED'
   const simulations = Array.isArray(env.metadata?.simulation_rows) ? env.metadata.simulation_rows.length : 0
@@ -58,52 +65,68 @@ function EnvironmentCard({ env }: { env: Environment }) {
   ]
 
   return (
-    <Link
-      href={`/environments/${env.id}`}
-      animation="none"
-      aria-label={`${env.name} environment, ${type.label}, ${isPublished ? 'published' : 'draft'}`}
-      className="group/env flex h-full rounded-xl text-(--text-default)"
-    >
-      <Card
-        rounded="xl"
-        className="flex w-full flex-col gap-3 border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none transition-[border-color,background-color] duration-150 group-hover/env:border-(--border-strong)"
+    <div className="relative h-full">
+      <Link
+        href={`/environments/${env.id}`}
+        animation="none"
+        aria-label={`${env.name} environment, ${type.label}, ${isPublished ? 'published' : 'draft'}`}
+        className="group/env flex h-full rounded-xl text-(--text-default)"
       >
-        {/* Name, type, description and facts share one left edge. Each type has its own tone; the status keeps its lifecycle tone and dot. */}
-        <div className="flex min-w-0 items-start justify-between gap-2.5">
-          <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-            <div className="flex max-w-full items-center gap-1.5">
-              <Text size="sm" weight="semibold" leading="snug" truncate className="max-w-full">
-                {env.name}
-              </Text>
-              <ArrowUpRightWorkbenchIcon
-                aria-hidden="true"
-                className="size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-opacity duration-150 group-hover/env:opacity-100 group-focus-visible/env:opacity-100 motion-reduce:transition-none"
-              />
+        <Card
+          rounded="xl"
+          className="flex w-full flex-col gap-3 border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none transition-[border-color,background-color] duration-150 group-hover/env:border-(--border-strong)"
+        >
+          {/* Name, type, description and facts share one left edge. Each type has its own tone; the status keeps its lifecycle tone and dot. */}
+          <div className="flex min-w-0 items-start justify-between gap-2.5 pr-7.5">
+            <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+              <div className="flex max-w-full items-center gap-1.5">
+                <Text size="sm" weight="semibold" leading="snug" truncate className="max-w-full">
+                  {env.name}
+                </Text>
+                <ArrowUpRightWorkbenchIcon
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-opacity duration-150 group-hover/env:opacity-100 group-focus-visible/env:opacity-100 motion-reduce:transition-none"
+                />
+              </div>
+              <Badge variant={type.tone} icon={type.icon} size="xs">
+                {type.label}
+              </Badge>
             </div>
-            <Badge variant={type.tone} icon={type.icon} size="xs">
-              {type.label}
-            </Badge>
+            <Badge status={isPublished ? 'published' : 'draft'} size="xs" />
           </div>
-          <Badge status={isPublished ? 'published' : 'draft'} size="xs" />
-        </div>
-        {/* Two lines kept for the description, so every card's facts sit on one line across the row. */}
-        <Text variant="small" leading="relaxed" className="line-clamp-2 min-h-[2lh] flex-1">
-          {env.description}
-        </Text>
-        <dl className="grid grid-cols-3 gap-3 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) px-3 py-2">
-          {facts.map((fact) => (
-            <div key={fact.label} className="flex min-w-0 flex-col gap-0.5">
-              <Text as="dt" variant="caption">
-                {fact.label}
-              </Text>
-              <Text as="dd" size="sm" weight="medium" className="truncate tabular-nums">
-                {fact.value}
-              </Text>
-            </div>
-          ))}
-        </dl>
-      </Card>
-    </Link>
+          {/* Two lines kept for the description, so every card's facts sit on one line across the row. */}
+          <Text variant="small" leading="relaxed" className="line-clamp-2 min-h-[2lh] flex-1">
+            {env.description}
+          </Text>
+          <dl className="grid grid-cols-3 gap-3 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) px-3 py-2">
+            {facts.map((fact) => (
+              <div key={fact.label} className="flex min-w-0 flex-col gap-0.5">
+                <Text as="dt" variant="caption">
+                  {fact.label}
+                </Text>
+                <Text as="dd" size="sm" weight="medium" className="truncate tabular-nums">
+                  {fact.value}
+                </Text>
+              </div>
+            ))}
+          </dl>
+        </Card>
+      </Link>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="bare"
+            aria-label={`Make a copy of ${env.name}`}
+            className="absolute top-2.5 right-2.5 size-7 rounded-sm text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
+            onClick={onCopy}
+          >
+            <CopyWorkbenchIcon aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Make a copy</TooltipContent>
+      </Tooltip>
+    </div>
   )
 }
 
@@ -111,9 +134,11 @@ function EnvironmentCard({ env }: { env: Environment }) {
 function EnvironmentList({
   environments,
   onCreate,
+  onCopy,
 }: {
   environments: Environment[]
   onCreate: () => void
+  onCopy: (env: Environment) => void
 }) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<KindFilter>('ALL')
@@ -204,13 +229,15 @@ function EnvironmentList({
             }}
           />
         ) : (
-          <div className={CARDS} role="list" aria-label="Environment list" data-testid="dashboard-inner-panel">
-            {visible.map((env) => (
-              <div key={env.id} role="listitem" className="min-w-0">
-                <EnvironmentCard env={env} />
-              </div>
-            ))}
-          </div>
+          <TooltipProvider delayDuration={200}>
+            <div className={CARDS} role="list" aria-label="Environment list" data-testid="dashboard-inner-panel">
+              {visible.map((env) => (
+                <div key={env.id} role="listitem" className="min-w-0">
+                  <EnvironmentCard env={env} onCopy={() => onCopy(env)} />
+                </div>
+              ))}
+            </div>
+          </TooltipProvider>
         )}
       </div>
     </section>
@@ -256,7 +283,7 @@ function CardsSkeleton() {
             key={index}
             className="flex flex-col gap-3 rounded-xl border border-(--border-subtle) bg-(--surface-bg) p-3.5"
           >
-            <div className="flex items-start justify-between gap-2.5">
+            <div className="flex items-start justify-between gap-2.5 pr-7.5">
               <div className="flex flex-col gap-1.5">
                 <Skeleton className="h-4 w-32 rounded" />
                 <Skeleton className="h-5 w-24 rounded-full" />
@@ -303,6 +330,7 @@ export function EnvironmentsClient() {
   const [environments, setEnvironments] = useState<Environment[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [showModal, setShowModal] = useState(false)
+  const [copying, setCopying] = useState<Environment | null>(null)
 
   useEffect(() => {
     if (!token) return
@@ -347,11 +375,12 @@ export function EnvironmentsClient() {
         {loading ? (
           <CardsSkeleton />
         ) : error ? null : (
-          <EnvironmentList environments={list} onCreate={() => setShowModal(true)} />
+          <EnvironmentList environments={list} onCreate={() => setShowModal(true)} onCopy={setCopying} />
         )}
       </Page>
 
       {showModal ? <CreateProjectEnvModal onClose={() => setShowModal(false)} token={token} /> : null}
+      {copying && token ? <CopyEnvironmentDialog environment={copying} token={token} onClose={() => setCopying(null)} /> : null}
     </>
   )
 }

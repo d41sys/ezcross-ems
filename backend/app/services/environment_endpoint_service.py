@@ -8,6 +8,7 @@ direct SQLAlchemy usage.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import io
 import logging
@@ -23,8 +24,10 @@ from app.core.database import get_db
 from app.models.environment import Environment
 from app.models.environment_run import EnvironmentRun
 from app.repositories import environment as environment_repo
+from app.repositories import environment_copy as environment_copy_repo
 from app.repositories import environment_run as environment_run_repo
 from app.schemas.environment import (
+    EnvironmentCopy,
     EnvironmentCreate,
     EnvironmentFileUploadResponse,
     EnvironmentUpdate,
@@ -33,8 +36,11 @@ from app.schemas.environment_run import BatteryFlowsResponse, EnvironmentRunCrea
 from app.services import environment_run_runner
 from app.services.calculations.battery_flows import split_battery_flows
 from app.services.calculations.outdoor_temperature import generate_temperature_profile
+from app.services.environment_copy import renumber_metadata
 from app.services.environment_file_storage import (
     StoredUploadKind,
+    copy_environment_input_files,
+    delete_environment_input_files,
     store_environment_input_file,
 )
 from app.services.troef.building_inputs import map_metadata_to_runtime_input
@@ -294,6 +300,44 @@ class EnvironmentEndpointService:
         )
         await invalidate("environment_summary")
         return updated
+
+    async def copy_environment(
+        self,
+        environment_id: int,
+        user_id: int,
+        payload: EnvironmentCopy,
+    ) -> Environment:
+        """Copy an environment with its site and inputs, or leave nothing behind."""
+        # Uploads take the same lock, so the files match the metadata that lists them.
+        source = await environment_repo.get_environment(
+            self._db, environment_id, user_id=user_id, for_update=True
+        )
+        if source is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Environment not found",
+            )
+        environment, buildings, lecs = await environment_copy_repo.copy_environment(
+            self._db, source, name=payload.name
+        )
+        copy_id = environment.id
+        saved = False
+        try:
+            files = await asyncio.to_thread(
+                copy_environment_input_files, source, copy_id
+            )
+            if source.metadata_ is not None:
+                environment.metadata_ = renumber_metadata(
+                    source.metadata_, buildings=buildings, lecs=lecs, files=files
+                )
+            await self._db.commit()
+            saved = True
+        finally:
+            if not saved:
+                await asyncio.to_thread(delete_environment_input_files, copy_id)
+        await self._db.refresh(environment)
+        await invalidate("environment_summary")
+        return environment
 
     async def delete_environment(
         self,

@@ -29,6 +29,7 @@ import { Chart2Icon } from '@solar-icons/react/linear/chart-2'
 import { ChatRoundDotsIcon } from '@solar-icons/react/linear/chat-round-dots'
 import { CheckIcon } from '@solar-icons/react/linear/check'
 import { CloseIcon } from '@solar-icons/react/linear/close'
+import { CopyIcon } from '@solar-icons/react/linear/copy'
 import { CpuBoltIcon } from '@solar-icons/react/linear/cpu-bolt'
 import { DangerTriangleIcon } from '@solar-icons/react/linear/danger-triangle'
 import { DatabaseIcon } from '@solar-icons/react/linear/database'
@@ -165,6 +166,7 @@ export const NetworkViewIcon = BranchingPathsUpIcon
 export const ComponentsPaletteIcon = Widget2Icon
 export const TemplatesWorkbenchIcon = BookmarkSquareMinimalisticIcon
 export const EditWorkbenchIcon = Pen2Icon
+export const CopyWorkbenchIcon = CopyIcon
 export const UploadWorkbenchIcon = UploadMinimalisticIcon
 export const DownloadWorkbenchIcon = DownloadMinimalisticIcon
 export const PublishWorkbenchIcon = SendSquareIcon
