@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use weft::prelude::*;
 
 use crate::app::{App, Editor, Leave, Listing, Save, Screen};
-use crate::details::{Field, KINDS};
+use crate::details::{Address, Field, KINDS};
 use crate::places::Geocoder;
 
 /// The app's backend, and the geocoder.
@@ -456,6 +456,22 @@ fn a_change_outlives_the_session_it_was_made_in() {
     let b = backend.lock().unwrap();
     assert_eq!(b.buildings[0]["name"], "Town hall");
     assert_eq!(b.buildings[0]["floor_area_m2"], 85.0);
+}
+
+#[test]
+fn a_building_that_is_looked_at_asks_for_no_more_frames() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().addresses.push((1, "Dommelstraat 12".into()));
+    rt.update(|s, _| s.choose(Some(1)));
+    until(&mut rt, |s| {
+        let address = editor(s).panel.addresses.get(&1);
+        matches!(address, Some(Address::Known(a)) if a == "Dommelstraat 12")
+    });
+    for _ in 0..120 {
+        rt.advance(0.016);
+        rt.frame();
+    }
+    assert!(!rt.is_animating());
 }
 
 #[test]
