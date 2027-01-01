@@ -6,7 +6,7 @@
 use weft::{Icon, named_icon, provide_icons};
 
 /// The name of each here, and what is in its 24 by 24 box.
-const ART: [(&str, &str); 48] = [
+const ART: [(&str, &str); 52] = [
     (
         "home",
         "<path d='M7.88403 3.86687L5.88403 5.10813C3.98695 6.28551 3.0384 6.87421 2.5192 7.82274C2 8.77128 2 9.91549 2 12.2039V13.725C2 17.6258 2 19.5763 3.17157 20.7881C4.34315 22 6.22876 22 10 22H14C17.7712 22 19.6569 22 20.8284 20.7881C22 19.5763 22 17.6258 22 13.725V12.2039C22 9.91549 22 8.77128 21.4808 7.82274C20.9616 6.87421 20.0131 6.28551 18.116 5.10812L16.116 3.86687C14.1106 2.62229 13.1079 2 12 2C10.8921 2 9.88939 2.62229 7.88403 3.86687Z' stroke-linecap='round' stroke='currentColor'/><path d='M12 15L12 18' stroke-linecap='round' stroke='currentColor'/>",
@@ -195,6 +195,22 @@ const ART: [(&str, &str); 48] = [
     (
         "send",
         "<path d='M17 12L10 12M13 9L10 12L13 15' stroke-linecap='round' stroke-linejoin='round' stroke='currentColor'/><path d='M7 16V8' stroke-linecap='round' stroke='currentColor'/><path d='M12 22C7.28595 22 4.92893 22 3.46447 20.5355C2 19.0711 2 16.714 2 12C2 7.28595 2 4.92893 3.46447 3.46447C4.92893 2 7.28595 2 12 2C16.714 2 19.0711 2 20.5355 3.46447C22 4.92893 22 7.28595 22 12C22 16.714 22 19.0711 20.5355 20.5355C19.0711 22 16.714 22 12 22Z' stroke-linecap='round' stroke='currentColor'/>",
+    ),
+    (
+        "history",
+        "<path d='M12 8V12L14.5 14.5' stroke-linecap='round' stroke-linejoin='round' stroke='currentColor'/><path d='M4.33776 6.87058L5.60414 5.6042C9.10115 2.10719 14.7996 2.13582 18.3319 5.66816C21.8642 9.2005 21.8929 14.8989 18.3959 18.3959C14.8988 21.8929 9.20044 21.8643 5.6681 18.332C3.57589 16.2397 2.71285 13.3876 3.08355 10.6831M4.32497 4.32503L4.33776 6.87058L6.88331 6.88337' stroke-linecap='round' stroke-linejoin='round' stroke='currentColor'/>",
+    ),
+    (
+        "calendar",
+        "<circle cx='16.5' cy='16.25' r='1.5' stroke-linecap='round' stroke='currentColor'/><path d='M10 21.75H14C17.7712 21.75 19.6569 21.75 20.8284 20.5784C22 19.4069 22 17.5212 22 13.75V11.75C22 7.97876 22 6.09315 20.8284 4.92157C19.6569 3.75 17.7712 3.75 14 3.75H10C6.22876 3.75 4.34315 3.75 3.17157 4.92157C2 6.09315 2 7.97876 2 11.75V13.75C2 17.5212 2 19.4069 3.17157 20.5784C4.34315 21.75 6.22876 21.75 10 21.75Z' stroke-linecap='round' stroke='currentColor'/><path d='M2.03516 8.75H21.965' stroke-linecap='round' stroke='currentColor'/><path d='M7 3.78496V2.25' stroke-linecap='round' stroke='currentColor'/><path d='M17 3.78496V2.25' stroke-linecap='round' stroke='currentColor'/>",
+    ),
+    (
+        "database",
+        "<path d='M4 18V6' stroke-linecap='round' stroke='currentColor'/><path d='M20 6V18' stroke-linecap='round' stroke='currentColor'/><path d='M4 6C4 8.20914 7.58172 10 12 10C16.4183 10 20 8.20914 20 6C20 3.79086 16.4183 2 12 2C7.58172 2 4 3.79086 4 6Z' stroke-linecap='round' stroke='currentColor'/><path d='M20 12C20 14.2091 16.4183 16 12 16C7.58172 16 4 14.2091 4 12' stroke-linecap='round' stroke='currentColor'/><path d='M20 18C20 20.2091 16.4183 22 12 22C7.58172 22 4 20.2091 4 18' stroke-linecap='round' stroke='currentColor'/>",
+    ),
+    (
+        "graph-up",
+        "<path d='M22 10.5V12C22 16.714 22 19.0711 20.5355 20.5355C19.0711 22 16.714 22 12 22C7.28595 22 4.92893 22 3.46447 20.5355C2 19.0711 2 16.714 2 12C2 7.28595 2 4.92893 3.46447 3.46447C4.92893 2 7.28595 2 12 2H13.5' stroke-linecap='round' stroke='currentColor'/><circle cx='19' cy='5' r='3' stroke-linecap='round' stroke='currentColor'/><path d='M7 14L9.29289 11.7071C9.68342 11.3166 10.3166 11.3166 10.7071 11.7071L12.2929 13.2929C12.6834 13.6834 13.3166 13.6834 13.7071 13.2929L17 10M14.5 10H17V12.5' stroke-linecap='round' stroke-linejoin='round' stroke='currentColor'/>",
     ),
 ];
 

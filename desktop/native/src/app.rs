@@ -9,6 +9,7 @@ use weft::prelude::*;
 use weft::{CredentialAnswer, CredentialKind, Proxy};
 use weft_kit::{ContextMenuModel, Toast, Toasts, Tone};
 
+use crate::activity::Activity;
 use crate::api::{Api, ApiError, Asset, Building, Environment, Opened, SaveError};
 use crate::details::{Address, Edit, Panel};
 use crate::diagram::{Diagram, Refusal, building_of};
@@ -29,6 +30,7 @@ pub enum Screen {
     Starting,
     SignIn,
     Environments,
+    Activity,
     Diagram,
 }
 
@@ -65,6 +67,7 @@ pub enum Save {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leave {
     Environments,
+    Activity,
     SignIn,
     Close,
     Quit,
@@ -238,9 +241,12 @@ pub struct App {
     /// How often signing in failed: a field shakes when it grows.
     pub failures: u64,
     pub list: Listing,
+    /// How often the list was asked for. Only the last answer counts.
+    loads: u64,
     /// What is looked for among the environments.
     pub query: String,
     pub kinds: Kinds,
+    pub activity: Activity,
     /// The menu of the person who is signed in is open.
     pub account: bool,
     /// The environment that is being opened.
@@ -283,8 +289,10 @@ impl App {
             fields_wrong: false,
             failures: 0,
             list: Listing::Loading,
+            loads: 0,
             query: String::new(),
             kinds: Kinds::All,
+            activity: Activity::default(),
             account: false,
             opening: None,
             editor: None,
@@ -457,25 +465,37 @@ impl App {
 
     pub fn load(&mut self) {
         self.list = Listing::Loading;
-        self.work(Api::environments, |s, a, answer| match answer {
-            Ok(list) => s.list = Listing::Ready(list),
+        self.loads += 1;
+        let load = self.loads;
+        self.work(Api::environments, move |s, a, answer| match answer {
             Err(ApiError::SignedOut) => s.session_ended(a),
+            _ if s.loads != load => {}
+            Ok(list) => s.list = Listing::Ready(list),
             Err(why) => s.list = Listing::Failed(why.to_string()),
         });
     }
 
     pub fn open(&mut self, id: i64) {
+        self.open_at(id, None);
+    }
+
+    /// Opens an environment, and an experiment in it.
+    pub fn open_at(&mut self, id: i64, experiment: Option<i64>) {
         if self.opening.is_some() {
             return;
         }
         self.opening = Some(id);
         self.work(
             move |api| api.open(id),
-            |s, a, answer| match answer {
+            move |s, a, answer| match answer {
                 Ok(opened) => {
                     s.go(Screen::Diagram);
                     s.editor = Some(Editor::new(opened));
                     a.focus("diagram");
+                    if let Some(experiment) = experiment {
+                        s.show_experiments();
+                        s.choose_experiment(experiment);
+                    }
                 }
                 Err(ApiError::SignedOut) => s.session_ended(a),
                 Err(why) => {
@@ -904,6 +924,10 @@ impl App {
             Leave::Environments => {
                 self.go(Screen::Environments);
                 self.load();
+            }
+            Leave::Activity => {
+                self.go(Screen::Activity);
+                self.show_activity();
             }
             Leave::SignIn => {
                 a.credential_delete("session", SERVICE, &self.backend);
