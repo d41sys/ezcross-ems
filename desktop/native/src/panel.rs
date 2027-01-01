@@ -15,6 +15,7 @@ use crate::details::{Address, Field, KINDS, Kind, Limits, Panel, TYPES, kind_of,
 use crate::editor_screen::SECOND;
 use crate::icons::art;
 use crate::manage::Target;
+use crate::map::community_colour;
 use crate::symbols::tint_of;
 use crate::ui::{self, CARD, GAP, Mark, NEAR, PART, Tint};
 
@@ -45,7 +46,13 @@ pub fn panel(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
         Some(b) => {
             (format!("details-{}", b.id), b.name.as_str(), head(e, b, cx), details(e, b, cx))
         }
-        None => ("buildings-list".into(), "Buildings", list_head(e, cx), buildings(e, canvas, cx)),
+        None => {
+            let close = ui::tool("close-panel", "Close", Builtin::Close, cx, |b| {
+                b.on_press(|s: &mut App, _| s.edit(|e| e.panel.listed = false))
+            });
+            let head = list_head("Buildings", e.site.buildings.len(), close, cx);
+            ("buildings-list".into(), "Buildings", head, site(e, canvas, cx))
+        }
     };
     let t = cx.theme();
     let high = canvas.h - SECOND - GAP;
@@ -67,10 +74,8 @@ pub fn panel(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
         .child(col().key("panel").w_full().shrink(1.0).scroll_y().child(body.w_full().shrink(0.0)))
 }
 
-fn list_head(e: &Editor, cx: &Cx) -> El<App> {
-    let close = ui::tool("close-panel", "Close", Builtin::Close, cx, |b| {
-        b.on_press(|s: &mut App, _| s.edit(|e| e.panel.listed = false))
-    });
+/// The name of a list and how many are in it, with a button at the end.
+fn list_head(words: &str, n: usize, button: El<App>, cx: &Cx) -> El<App> {
     row()
         .w_full()
         .shrink(0.0)
@@ -78,17 +83,67 @@ fn list_head(e: &Editor, cx: &Cx) -> El<App> {
         .pad_start(SIDE)
         .gap(NEAR)
         .align(Align::Center)
-        .child(ui::name("Buildings", cx).role(Role::Heading))
-        .child(ui::count(e.site.buildings.len(), cx))
+        .child(ui::name(words, cx).role(Role::Heading))
+        .child(ui::count(n, cx))
         .child(el().grow(1.0))
-        .child(close)
+        .child(button)
+}
+
+/// The buildings of the site, and the communities they are in.
+fn site(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
+    if e.site.buildings.is_empty() {
+        return col().pad(SIDE).child(ui::prose("None yet. Add one on the map.", cx));
+    }
+    let add = ui::tool("add-community", "New community", Builtin::Plus, cx, |b| {
+        b.on_press(|s: &mut App, _| s.ask_about_community(None))
+    });
+    col()
+        .child(buildings(e, canvas, cx))
+        .child(ui::across(cx))
+        .child(list_head("Communities", e.site.communities.len(), add, cx))
+        .child(ui::across(cx))
+        .child(communities(e, cx))
+}
+
+fn communities(e: &Editor, cx: &Cx) -> El<App> {
+    let all = &e.site.communities;
+    if all.is_empty() {
+        let words = "None yet. A community is some buildings behind one transformer.";
+        return col().pad(SIDE).child(ui::note(words, cx));
+    }
+    let dark = cx.theme().scheme.is_dark();
+    let list = all.iter().enumerate().map(|(at, c)| {
+        let id = c.id;
+        let buildings = match c.building_ids.len() {
+            1 => "1 building".into(),
+            n => format!("{n} buildings"),
+        };
+        let power = cx.number(c.transformer_capacity_kw, 0);
+        let dot = el().size(8.0, 8.0).radius(4.0).fill(Color::hex(community_colour(at, dark)));
+        let line = OptionRow::new(format!("community-{id}"), c.name.clone())
+            .role(Role::Button)
+            .lead(dot)
+            .description(format!("{buildings} · {power} kW"))
+            .focusable(true)
+            .on_press(move |s: &mut App, _| s.ask_about_community(Some(id)))
+            .build(cx);
+        let bin = ui::tool(
+            format!("delete-community-{id}"),
+            &format!("Delete {}", c.name),
+            Builtin::Trash,
+            cx,
+            |b| b.on_press(move |s: &mut App, _| s.ask_to_delete(Target::Community(id))),
+        );
+        row().w_full().gap(2.0).align(Align::Center).child(line.w(0.0).grow(1.0)).child(bin)
+    });
+    let inset = CARD - cx.theme().radii.small - 1.0;
+    // The bins stand under the button of the head.
+    let list = col().pad(inset).pad_end(NEAR).gap(2.0).hover_group().children(list);
+    list.arrow_nav(Nav::Vertical)
 }
 
 fn buildings(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
     let all = &e.site.buildings;
-    if all.is_empty() {
-        return col().pad(SIDE).child(ui::prose("None yet. Add one on the map.", cx));
-    }
     let list = all.iter().map(|b| {
         let id = b.id;
         let about = match b.floor_area_m2 {

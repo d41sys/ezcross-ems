@@ -206,7 +206,7 @@ impl Edit {
                     let (latitude, longitude) = (b.latitude, b.longitude);
                     *b = Building { latitude, longitude, ..before };
                 }
-                e.show_buildings();
+                e.show_site();
             }
             Edit::Address { id, before, .. } => {
                 e.panel.addresses.insert(id, Address::Known(before));
@@ -263,7 +263,7 @@ impl Editor {
         let changes = Map::from_iter([(key.to_string(), value)]);
         self.keep(Edit::Building { id, changes, before });
         if drawn {
-            self.show_buildings();
+            self.show_site();
             self.outdated = true;
             self.admit();
         }

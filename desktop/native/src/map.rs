@@ -197,11 +197,16 @@ fn picked_colour(dark: bool) -> u32 {
     wash(site_colour(true, None, dark), city_colour(dark), 0.5)
 }
 
+/// The colour of community number `index` of an environment.
+pub fn community_colour(index: usize, dark: bool) -> u32 {
+    COMMUNITIES[index % COMMUNITIES.len()][usize::from(dark)]
+}
+
 fn site_colour(chosen: bool, community: Option<usize>, dark: bool) -> u32 {
     let ground = if dark { 0xd2d2d6 } else { 0xf5f5f7 };
     match community {
         _ if chosen => [0x0d7a42, 0x30bf74][usize::from(dark)],
-        Some(i) => wash(COMMUNITIES[i % COMMUNITIES.len()][usize::from(dark)], ground, 0.45),
+        Some(i) => wash(community_colour(i, dark), ground, 0.45),
         None => wash(0x141416, ground, if dark { 0.1 } else { 0.28 }),
     }
 }
@@ -409,12 +414,12 @@ impl SiteMap {
 
     /// The buildings of the site are these now. The one that is picked became one of them, or
     /// took one in: its shape is kept.
-    pub fn take_in(&mut self, buildings: Vec<Building>) {
+    pub fn take_in(&mut self, site: Site) {
         let known = std::mem::take(&mut self.known);
         let picked = self.picked.take().map(|s| Shape::clone(&s));
         self.known = merge(known, picked.into_iter().collect(), MAX_KNOWN_SHAPES);
-        (self.placed, self.city) = arrange(&buildings, &self.known);
-        self.site = Arc::new(Site { buildings, ..Site::clone(&self.site) });
+        (self.placed, self.city) = arrange(&site.buildings, &self.known);
+        self.site = Arc::new(site);
         (self.city_changed, self.site_changed) = (true, true);
         if self.asking.take().is_some() {
             // Its answer is of the buildings there were. The same is asked again.
