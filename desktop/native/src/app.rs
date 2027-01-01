@@ -414,6 +414,11 @@ impl App {
             (e.writing, e.find.asking, e.sending) = (false, false, false);
             e.panel.ask_again();
             e.experiments.ask_again();
+            // The next session saves the diagram.
+            a.cancel_after("save");
+            if e.save == Save::Saving {
+                e.save = Save::Waiting;
+            }
         }
         self.show_sign_in(a);
     }
@@ -782,10 +787,7 @@ impl App {
                         }
                     }
                     Err(SaveError::Changed) => e.save = Save::Changed,
-                    Err(SaveError::Api(ApiError::SignedOut)) => {
-                        e.save = Save::Waiting;
-                        s.session_ended(a);
-                    }
+                    Err(SaveError::Api(ApiError::SignedOut)) => s.session_ended(a),
                     Err(SaveError::Api(why)) => e.save = Save::Failed(why.to_string()),
                 }
             },
