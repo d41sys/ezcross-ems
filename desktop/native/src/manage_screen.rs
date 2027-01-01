@@ -43,15 +43,15 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                 danger: false,
                 first: "environment-name:input",
             },
-            col().gap(PART).child(name_field(q, name, cx)).child(ui::prose(
-                if lost {
-                    "The diagram isn't saved. Save it first, then make the copy."
-                } else {
+            col().gap(6.0).child(name_field(q, name, cx)).child(if lost {
+                ui::prose("The diagram isn't saved. Save it first, then make the copy.", cx)
+            } else {
+                ui::note(
                     "Copies the site, its parameters, files and run settings. Experiments, scenarios, \
-                     results, alerts and schedules stay with the original."
-                },
-                cx,
-            )),
+                     results, alerts and schedules stay with the original.",
+                    cx,
+                )
+            }),
             Button::new("do-it", "Make a copy").icon(art("copy")),
         ),
         Task::Rename { name } => (
