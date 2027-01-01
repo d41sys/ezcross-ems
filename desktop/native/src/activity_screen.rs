@@ -272,7 +272,7 @@ fn line(s: &App, clock: &str, change: &Change, cx: &Cx) -> El<App> {
     let Some(to) = to else { return line };
     let id = change.id.clone();
     ui::pressable(line.hover_fill(ui::wash(t)).animate(Motion::ease(0.12)), &change.object_name, cx)
-        .on_press(move |s: &mut App| s.open_change(&id, to))
+        .on_press_with(move |s: &mut App, a| s.open_change(a, &id, to))
 }
 
 fn pages(x: &Activity, log: &Log, cx: &Cx) -> El<App> {

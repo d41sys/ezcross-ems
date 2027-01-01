@@ -11,6 +11,7 @@ use weft_kit::{
 use crate::activity_screen::activity;
 use crate::api::Environment;
 use crate::app::{App, Kinds, Listing, Screen};
+use crate::datasets_screen::datasets;
 use crate::editor_screen::editor;
 use crate::icons::art;
 use crate::manage_screen;
@@ -23,6 +24,7 @@ pub fn view(s: &App, cx: &Cx) -> El<App> {
         Screen::SignIn => sign_in(s, cx),
         Screen::Environments => shell::window(s, environments(s, cx), cx),
         Screen::Activity => shell::window(s, activity(s, cx), cx),
+        Screen::Datasets => shell::window(s, datasets(s, cx), cx),
         Screen::Diagram => match &s.editor {
             Some(e) => shell::window(s, editor(e, cx), cx),
             None => el(),

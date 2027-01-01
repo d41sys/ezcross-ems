@@ -11,6 +11,7 @@ use weft_kit::{ContextMenuModel, Toast, Toasts, Tone};
 
 use crate::activity::Activity;
 use crate::api::{Api, ApiError, Asset, Building, Environment, Opened, SaveError};
+use crate::datasets::Datasets;
 use crate::details::{Address, Edit, Panel};
 use crate::diagram::{Diagram, Refusal, building_of};
 use crate::experiments::Experiments;
@@ -31,6 +32,7 @@ pub enum Screen {
     SignIn,
     Environments,
     Activity,
+    Datasets,
     Diagram,
 }
 
@@ -68,6 +70,7 @@ pub enum Save {
 pub enum Leave {
     Environments,
     Activity,
+    Datasets,
     SignIn,
     Close,
     Quit,
@@ -249,6 +252,7 @@ pub struct App {
     pub query: String,
     pub kinds: Kinds,
     pub activity: Activity,
+    pub datasets: Datasets,
     /// The menu of the person who is signed in is open.
     pub account: bool,
     /// The environment that is being opened.
@@ -296,6 +300,7 @@ impl App {
             query: String::new(),
             kinds: Kinds::All,
             activity: Activity::default(),
+            datasets: Datasets::default(),
             account: false,
             opening: None,
             editor: None,
@@ -953,6 +958,10 @@ impl App {
             Leave::Activity => {
                 self.go(Screen::Activity);
                 self.show_activity();
+            }
+            Leave::Datasets => {
+                self.go(Screen::Datasets);
+                self.show_datasets();
             }
             Leave::SignIn => {
                 a.credential_delete("session", SERVICE, &self.backend);

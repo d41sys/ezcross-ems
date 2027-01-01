@@ -89,13 +89,21 @@ impl Log {
     }
 }
 
-/// The environment that a change leads to, and the experiment in it. The other things have no
-/// screen here.
-pub fn leads_to(change: &Change) -> Option<(i64, Option<i64>)> {
-    let environment = change.environment_id?;
+/// What a change leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// An environment, and the experiment in it.
+    Environment(i64, Option<i64>),
+    Dataset(i64),
+}
+
+/// Where the thing that changed is shown. Forecasts, optimisations and schedules have no screen
+/// here.
+pub fn leads_to(change: &Change) -> Option<Way> {
     match change.object_type.as_str() {
-        "environment" => Some((environment, None)),
-        "simulation" => Some((environment, Some(change.object_id))),
+        "environment" => Some(Way::Environment(change.environment_id?, None)),
+        "simulation" => Some(Way::Environment(change.environment_id?, Some(change.object_id))),
+        "dataset" => Some(Way::Dataset(change.object_id)),
         _ => None,
     }
 }
@@ -163,10 +171,16 @@ impl App {
         self.read_activity();
     }
 
-    pub fn open_change(&mut self, id: &str, to: (i64, Option<i64>)) {
-        if self.opening.is_none() {
-            self.activity.opening = Some(id.into());
-            self.open_at(to.0, to.1);
+    pub fn open_change(&mut self, a: &mut Act, id: &str, to: Way) {
+        if self.opening.is_some() {
+            return;
+        }
+        match to {
+            Way::Dataset(dataset) => self.open_dataset(a, dataset),
+            Way::Environment(environment, experiment) => {
+                self.activity.opening = Some(id.into());
+                self.open_at(environment, experiment);
+            }
         }
     }
 }
