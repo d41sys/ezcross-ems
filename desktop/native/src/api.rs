@@ -86,6 +86,113 @@ pub struct Asset {
     pub efficiency: Option<f64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Status {
+    Pending,
+    Running,
+    Completed,
+    Failed,
+}
+
+impl Status {
+    pub fn under_way(self) -> bool {
+        matches!(self, Status::Pending | Status::Running)
+    }
+}
+
+/// A simulation of a building, or of a community.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Experiment {
+    pub id: i64,
+    pub name: String,
+    pub building_name: Option<String>,
+    pub status: Status,
+    pub horizon_hours: usize,
+    pub pv_factor: Option<f64>,
+    pub bess_factor: Option<f64>,
+    pub power_contract_kw: Option<f64>,
+    pub kpis: Option<Value>,
+    pub error_message: Option<String>,
+    pub created_at: String,
+}
+
+/// What a building took and gave, hour by hour in kW or day by day in kWh. All of them are as
+/// long.
+#[derive(Debug, Default, PartialEq)]
+pub struct Series {
+    pub demand: Vec<f64>,
+    pub solar: Vec<f64>,
+    pub from_grid: Vec<f64>,
+    /// Below zero.
+    pub to_grid: Vec<f64>,
+    /// The kWh in the battery at each hour. Days have none.
+    pub charge: Vec<f64>,
+}
+
+/// What came of an experiment. It has no hours when only the totals were kept.
+#[derive(Debug, Default, PartialEq)]
+pub struct Results {
+    pub hours: Series,
+    pub days: Series,
+    /// The demand in kWh that nothing supplied.
+    pub unmet: f64,
+}
+
+#[derive(Deserialize)]
+struct Hour {
+    pv_kw: f64,
+    battery_charge_kw: f64,
+    battery_discharge_kw: f64,
+    grid_import_kw: f64,
+    grid_export_kw: f64,
+    battery_soc: f64,
+}
+
+#[derive(Deserialize)]
+struct Forecast {
+    #[serde(default)]
+    demand: Vec<f64>,
+}
+
+#[derive(Deserialize)]
+struct Detail {
+    dispatch: Option<Vec<Hour>>,
+    forecast_data: Option<Forecast>,
+}
+
+impl From<Detail> for Results {
+    fn from(detail: Detail) -> Results {
+        let hours = detail.dispatch.unwrap_or_default();
+        let demand = detail.forecast_data.map(|f| f.demand).unwrap_or_default();
+        if hours.len() != demand.len() {
+            return Results::default();
+        }
+        let of = |what: fn(&Hour) -> f64| hours.iter().map(what).collect::<Vec<f64>>();
+        let supply = of(|h| {
+            h.pv_kw + h.grid_import_kw - h.grid_export_kw + h.battery_discharge_kw
+                - h.battery_charge_kw
+        });
+        let unmet = demand.iter().zip(&supply).map(|(need, has)| (need - has).max(0.0)).sum();
+        let hours = Series {
+            solar: of(|h| h.pv_kw),
+            from_grid: of(|h| h.grid_import_kw),
+            to_grid: of(|h| -h.grid_export_kw),
+            charge: of(|h| h.battery_soc),
+            demand,
+        };
+        let days = |of: &[f64]| of.chunks(24).map(|day| day.iter().sum()).collect();
+        let days = Series {
+            demand: days(&hours.demand),
+            solar: days(&hours.solar),
+            from_grid: days(&hours.from_grid),
+            to_grid: days(&hours.to_grid),
+            charge: Vec::new(),
+        };
+        Results { hours, days, unmet }
+    }
+}
+
 /// What an environment's diagram and map are made from.
 pub struct Opened {
     pub environment: Environment,
@@ -274,6 +381,26 @@ impl Api {
         self.ask(Method::DELETE, &format!("/assets/{id}"), None).map(drop)
     }
 
+    /// The experiments of an environment, the newest first. This list has no pages.
+    pub fn experiments(&self, environment: i64) -> Result<Vec<Experiment>, ApiError> {
+        self.call(Method::GET, &format!("/environments/{environment}/simulations"), None)
+    }
+
+    /// Starts an experiment and returns its id. It is done later.
+    pub fn run_experiment(&self, environment: i64, experiment: &Value) -> Result<i64, ApiError> {
+        #[derive(Deserialize)]
+        struct Started {
+            id: i64,
+        }
+        let path = format!("/environments/{environment}/simulations");
+        self.call(Method::POST, &path, Some(experiment)).map(|s: Started| s.id)
+    }
+
+    pub fn results(&self, experiment: i64) -> Result<Results, ApiError> {
+        let path = format!("/simulations/{experiment}/detail");
+        self.call(Method::GET, &path, None).map(Detail::into)
+    }
+
     /// Replaces the diagram of environment `id` by `next`, and tells whether each building of
     /// `connections` is on the network. The rest of the metadata is read first and sent back as
     /// it is, for the backend replaces all of it. `known` is the diagram as this app last saw
@@ -316,5 +443,24 @@ mod tests {
         assert_eq!(say(r#"{"detail":"Not yours"}"#), "Not yours");
         assert_eq!(say(r#"{"detail":[{"msg":"Too long"},{"msg":"No"}]}"#), "Too long. No");
         assert_eq!(say("<html>"), "The server answered with an error (422).");
+    }
+
+    #[test]
+    fn demand_that_nothing_supplied_is_counted() {
+        let hour = |pv: f64, charge: f64, discharge: f64, import: f64, export: f64| {
+            json!({ "hour": 0, "pv_kw": pv, "battery_charge_kw": charge,
+                "battery_discharge_kw": discharge, "grid_import_kw": import,
+                "grid_export_kw": export, "battery_soc": 5.0 })
+        };
+        let detail = json!({
+            "dispatch": [hour(0.0, 0.0, 2.0, 10.0, 0.0), hour(9.0, 1.0, 0.0, 0.0, 3.0)],
+            "forecast_data": { "demand": [15.0, 5.0] } });
+        let results: Results = serde_json::from_value::<Detail>(detail).unwrap().into();
+        assert_eq!((results.unmet, results.hours.to_grid), (3.0, vec![0.0, -3.0]));
+        assert_eq!((results.days.demand, results.days.from_grid), (vec![20.0], vec![10.0]));
+
+        let old = json!({ "dispatch": null, "forecast_data": null });
+        let old: Results = serde_json::from_value::<Detail>(old).unwrap().into();
+        assert_eq!(old, Results::default());
     }
 }
