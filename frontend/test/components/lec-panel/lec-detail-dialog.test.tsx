@@ -46,15 +46,15 @@ describe('LecDetailDialog', () => {
     expect(await screen.findByLabelText('Transformer capacity')).toHaveValue(250)
   })
 
-  it('takes a stored capacity of 0 for one that was never set, and saves only what was changed', async () => {
+  it('shows the capacity of the community, not an older parameter, and saves only what was changed', async () => {
     vi.spyOn(envApi, 'getLecParameters').mockResolvedValue({
-      parameters: { 'lec.transformer_kw': 0, 'lec.type': 'REC', 'lec.tariff_zone': 'NL-1' },
+      parameters: { 'lec.transformer_kw': 100, 'lec.type': 'REC', 'lec.tariff_zone': 'NL-1' },
     })
     vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])
     const save = vi
       .spyOn(envApi, 'setLecParameters')
       .mockRejectedValueOnce(new Error('Transformer capacity must be more than 0 kW'))
-      .mockResolvedValue({ parameters: { 'lec.transformer_kw': 0, 'lec.type': 'REC', 'lec.tariff_zone': 'NL-2' } })
+      .mockResolvedValue({ parameters: { 'lec.type': 'REC', 'lec.tariff_zone': 'NL-2' } })
 
     render(<LecDetailDialog lec={lec} envId={7} token="token" onClose={() => {}} />)
     await userEvent.click(screen.getByRole('tab', { name: /parameters/i }))

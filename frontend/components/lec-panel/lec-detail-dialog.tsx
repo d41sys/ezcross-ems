@@ -91,16 +91,15 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
   const [buildingDraft, setBuildingDraft] = useState({ name: '', floorArea: '100' })
   const { selectedBuildingId, setSelectedBuildingId } = useEnvironmentEditorStore()
   const params = { ...storedParams, ...paramChanges }
-  // A capacity of 0 was stored by older versions when none was set.
-  const storedCapacity = Number(storedParams?.['lec.transformer_kw'])
-  const capacity = paramChanges['lec.transformer_kw'] ?? (storedCapacity > 0 ? storedCapacity : lec.transformer_capacity_kw)
+  const capacity = params['lec.transformer_kw'] ?? lec.transformer_capacity_kw
   const changeParam = (key: string, value: unknown) => setParamChanges((changes) => ({ ...changes, [key]: value }))
 
   useEffect(() => {
     let cancelled = false
     getLecParameters(token, lec.id)
       .then((r) => {
-        if (!cancelled) setStoredParams(r.parameters)
+        // The community itself holds the capacity runs use; the parameter can be an older one.
+        if (!cancelled) setStoredParams({ ...r.parameters, 'lec.transformer_kw': undefined })
       })
       .catch(() => {
         if (!cancelled) setParamsFailed(true)

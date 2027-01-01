@@ -182,6 +182,15 @@ async def test_untouched_battery_runs_with_the_form_defaults(
     await community.battery(community.a, storage_kwh=None)
     await community.battery(None, name="Spare")
     community.lec.transformer_capacity_kw = 250.0
+    # An older value of the web form, which runs do not use.
+    community.db.add(
+        ConfigParameter(
+            scope="lec",
+            scope_id=community.lec.id,
+            key="lec.transformer_kw",
+            value_json=100,
+        )
+    )
 
     result = await community.run()
 
