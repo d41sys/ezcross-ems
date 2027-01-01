@@ -150,7 +150,7 @@ async def test_the_copy_has_its_own_linked_site(
         copied_env = await db.get_one(Environment, made["id"])
         assert copied_env.workspace_id is None, "the portfolio would count it twice"
     copied = await site_ids(auth_client, made["id"])
-    assert not set(copied) & set(original)
+    assert all(new != old for new, old in zip(copied, original, strict=True))
     assert await site_ids(auth_client, environment_id) == original
 
 

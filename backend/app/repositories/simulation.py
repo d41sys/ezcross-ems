@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -96,6 +96,20 @@ async def list_environment_simulations(
         .limit(MAX_LIMIT)
     )
     return [row._tuple() for row in result.all()]
+
+
+async def count_simulations_by_environment(
+    db: AsyncSession, environment_ids: Sequence[int]
+) -> dict[int, int]:
+    """How many simulations each environment has. One without any is left out."""
+    result = await db.execute(
+        select(Scenario.environment_id, func.count(Simulation.id))
+        .join(Strategy, Strategy.scenario_id == Scenario.id)
+        .join(Simulation, Simulation.strategy_id == Strategy.id)
+        .where(Scenario.environment_id.in_(environment_ids))
+        .group_by(Scenario.environment_id)
+    )
+    return {environment_id: count for environment_id, count in result.all()}
 
 
 async def get_simulation(

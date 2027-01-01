@@ -233,9 +233,13 @@ async def test_env_service_list_and_create() -> None:
             "app.services.environment_endpoint_service.environment_repo.count_environments",
             new=AsyncMock(return_value=1),
         ) as mock_count,
+        patch(
+            "app.services.environment_endpoint_service.simulation_repo.count_simulations_by_environment",
+            new=AsyncMock(return_value={env.id: 3}),
+        ),
     ):
         items, total = await service.list_environments(1, skip=5, limit=10)
-        assert items == [env]
+        assert [(item.id, item.experiment_count) for item in items] == [(env.id, 3)]
         assert total == 1
         mock_get_envs.assert_awaited_once_with(db, 1, skip=5, limit=10)
         mock_count.assert_awaited_once_with(db, 1)
@@ -753,7 +757,7 @@ async def test_http_endpoints_wiring_and_headers() -> None:
     environments_endpoint, simulations_endpoint, deps_module = _load_endpoint_modules()
     env_mod = _load_env_service_module()
     sim_mod = _load_sim_service_module()
-    enums_mod, _, _, _ = _load_domain_modules()
+    enums_mod, env_schema_mod, _, _ = _load_domain_modules()
 
     app = FastAPI()
     app.include_router(environments_endpoint.router, prefix="/api/v1")
@@ -766,7 +770,8 @@ async def test_http_endpoints_wiring_and_headers() -> None:
     )
 
     env_service = MagicMock(spec=env_mod.EnvironmentEndpointService)
-    env_service.list_environments = AsyncMock(return_value=([env], 1))
+    item = env_schema_mod.EnvironmentListItem.from_environment(env, 2)
+    env_service.list_environments = AsyncMock(return_value=([item], 1))
     env_service.export_environment_run_xlsx = AsyncMock(
         return_value=(
             env_mod.build_environment_run_workbook_bytes({"k": 1}),
@@ -797,7 +802,7 @@ async def test_http_endpoints_wiring_and_headers() -> None:
         list_resp = await client.get("/api/v1/environments?skip=0&limit=10")
         assert list_resp.status_code == 200
         assert list_resp.headers["x-total-count"] == "1"
-        assert len(list_resp.json()) == 1
+        assert [e["experiment_count"] for e in list_resp.json()] == [2]
 
         export_resp = await client.get(
             "/api/v1/environments/10/runs/77/export?format=xlsx"

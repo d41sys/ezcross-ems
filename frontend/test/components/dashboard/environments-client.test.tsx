@@ -62,6 +62,17 @@ describe('EnvironmentsClient', () => {
     expect(screen.getAllByRole('button', { name: /new environment/i }).length).toBeGreaterThanOrEqual(2)
   })
 
+  it('shows how many experiments an environment has, and not how many editor rows', async () => {
+    vi.mocked(getEnvironments).mockResolvedValueOnce([
+      { ...environment(7, 'Busy', 'BUILDING'), experiment_count: 3 },
+      { ...environment(9, 'Quiet', 'LEC'), experiment_count: 0, metadata: { simulation_rows: [{ id: '1' }] } },
+    ])
+    render(<EnvironmentsClient />)
+
+    expect(await screen.findByRole('link', { name: /busy environment/i })).toHaveTextContent('Experiments3')
+    expect(screen.getByRole('link', { name: /quiet environment/i })).toHaveTextContent('ExperimentsNone')
+  })
+
   it('offers a copy of each environment beside its link', async () => {
     render(<EnvironmentsClient />)
 

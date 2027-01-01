@@ -17,6 +17,8 @@ export interface Environment {
   latitude: number | null
   longitude: number | null
   metadata: EnvironmentMetadata | null
+  /** Only the list of environments has it. A new one has no experiments. */
+  experiment_count?: number
   created_at: string
   updated_at: string
 }

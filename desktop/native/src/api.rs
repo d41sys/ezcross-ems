@@ -47,6 +47,9 @@ pub struct Environment {
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
     pub metadata: Option<Value>,
+    /// Only the list of environments says it. A new one has none.
+    #[serde(default)]
+    pub experiment_count: usize,
 }
 
 impl Environment {
@@ -57,12 +60,6 @@ impl Environment {
     /// It is of an energy community, and not of a building.
     pub fn community(&self) -> bool {
         self.environment_type == "LEC"
-    }
-
-    /// How many experiments were run in it.
-    pub fn experiments(&self) -> usize {
-        let rows = self.metadata.as_ref().and_then(|m| m.get("simulation_rows")?.as_array());
-        rows.map_or(0, Vec::len)
     }
 }
 
