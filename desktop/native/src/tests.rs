@@ -1651,13 +1651,13 @@ fn the_log_is_read_by_page_and_by_what_is_chosen() {
     rt.update(|s, a| s.leave_when_saved(a, Leave::Activity));
     log_read(&mut rt);
     assert_eq!(asked(), "skip=0&limit=25");
-    press(&mut rt, "older");
+    rt.update(|s, _| s.turn_to(1));
     log_read(&mut rt);
     assert_eq!(asked(), "skip=25&limit=25");
 
     // The page that is asked for is gone with what was on it.
     backend.lock().unwrap().changes.truncate(20);
-    press(&mut rt, "older");
+    rt.update(|s, _| s.turn_to(2));
     log_read(&mut rt);
     assert_eq!(rt.state().activity.page, 0);
 
