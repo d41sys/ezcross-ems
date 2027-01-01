@@ -1,5 +1,6 @@
 //! The activity log: what changed, who did it and where, by day.
 
+use weft::Size;
 use weft::motion::Motion;
 use weft::prelude::*;
 use weft_kit::{Button, EmptyState, InputSize, Select, Spinner, TextInput};
@@ -11,7 +12,7 @@ use crate::experiments_screen::instead;
 use crate::icons::art;
 use crate::screens::{MONTHS, plain};
 use crate::shell;
-use crate::ui::{self, CONTROL, GAP, Mark, NEAR, PART, Tint};
+use crate::ui::{self, GAP, Mark, NEAR, PART, Tint};
 
 pub fn activity(s: &App, cx: &Cx) -> El<App> {
     let x = &s.activity;
@@ -48,7 +49,8 @@ pub fn activity(s: &App, cx: &Cx) -> El<App> {
         .children(below.into_iter().flat_map(|below| [ui::across(cx), below]));
     let room = shell::room(cx);
     // Another page begins at its top.
-    ui::frame(room, cx).child(ui::page(&format!("activity-{}", x.page), room, [head, list]))
+    let inside = Size::new(room.w - 2.0, room.h - 2.0);
+    ui::frame(room, cx).child(ui::page(&format!("activity-{}", x.page), inside, [head, list]))
 }
 
 fn nothing(x: &Activity, cx: &Cx) -> El<App> {
@@ -263,7 +265,7 @@ fn line(s: &App, clock: &str, change: &Change, cx: &Cx) -> El<App> {
         .pad_xy(PART + 4.0, 0.0)
         .gap(PART)
         .align(Align::Center)
-        .child(ui::tile(art(glyph), CONTROL, 14.0, ui::quiet(t)))
+        .child(icon(art(glyph)).size(16.0).color(t.colors.text_body).el().shrink(0.0))
         .child(words)
         .child(ui::note(clock, cx).shrink(0.0))
         .child(row().size(14.0, 14.0).shrink(0.0).center().child(end));
