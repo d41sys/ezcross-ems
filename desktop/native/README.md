@@ -6,7 +6,8 @@ Electron app in `../electron` stays the one people use
 
 It signs in, lists the environments, and opens, edits and saves the network diagram of one. It
 shows the same site on a map with its buildings raised, where buildings are found, placed, moved
-and added. The rest (what a building is like, simulation, archive, agent) is in the web app only.
+and added. A panel beside both says what a building is and which energy assets it has, and changes
+them. The rest (profiles, simulation, archive, agent) is in the web app only.
 
 It runs on macOS only: the map is drawn with Metal.
 
@@ -20,6 +21,9 @@ cargo test                                   # no backend needed
   `frontend/components/energy-system/flow-builders.ts`: change both together.
 - What the app does not know in that object, and the rest of the metadata, it writes back as it
   was. It writes nothing when the diagram was changed elsewhere since it was opened, and asks.
+- `src/details.rs` keeps what is changed in the panel: at once on the screen, then one request at a
+  time in the order it was made. What the backend refuses is taken back, with what came after it.
+  The sizes an asset starts with are those of `building-detail-dialog.tsx`: change both together.
 - The session is kept in the system's credential store.
 - `src/map.rs` is the map: [MapLibre in Rust](https://crates.io/crates/mln-rs), without a browser.
   weft shows it as a video whose frames the map draws. The video ends when nothing moves and

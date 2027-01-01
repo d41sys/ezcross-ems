@@ -8,13 +8,15 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use weft::prelude::*;
 
-use crate::app::{App, Leave, Listing, Save, Screen};
+use crate::app::{App, Editor, Leave, Listing, Save, Screen};
+use crate::details::{Field, KINDS};
 use crate::places::Geocoder;
 
 /// The app's backend, and the geocoder.
 struct Backend {
     metadata: Value,
     buildings: Vec<Value>,
+    assets: Vec<Value>,
     /// The street address that each building was given.
     addresses: Vec<(i64, String)>,
     /// The status of every answer, when they are all refusals.
@@ -52,6 +54,20 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         b.addresses.push((id, address.into()));
         return (200, body.clone());
     }
+    if let ("GET", Some(id)) = (method, building("/parameters")) {
+        let known = b.addresses.iter().rev().find(|(of, _)| *of == id);
+        let all = known.map_or(json!({}), |(_, a)| json!({ "identity.address": a }));
+        return (200, json!({ "parameters": all }));
+    }
+    let asset = path.strip_prefix("/api/v1/assets/").and_then(|id| id.parse::<i64>().ok());
+    if let Some(at) = asset.and_then(|id| b.assets.iter().position(|a| a["id"] == id)) {
+        if method == "DELETE" {
+            b.assets.remove(at);
+            return (204, Value::Null);
+        }
+        b.assets[at].as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
+        return (200, b.assets[at].clone());
+    }
     match (method, path) {
         ("GET", "/api/v1/environments") => (200, json!([environment(&b.metadata)])),
         ("GET", "/api/v1/environments/7") => (200, environment(&b.metadata)),
@@ -75,7 +91,13 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
             200,
             json!([{ "display_name": "House of Arts, Eindhoven", "lat": "51.4", "lon": "5.4" }]),
         ),
-        ("GET", "/api/v1/environments/7/assets") => (200, json!([])),
+        ("GET", "/api/v1/environments/7/assets") => (200, b.assets.clone().into()),
+        ("POST", "/api/v1/environments/7/assets") => {
+            let mut asset = body.clone();
+            asset["id"] = (b.assets.len() + 1).into();
+            b.assets.push(asset.clone());
+            (201, asset)
+        }
         ("GET", "/api/v1/environments/7/lecs") => (200, json!([])),
         _ => (404, json!({ "detail": format!("no {method} {path}") })),
     }
@@ -103,7 +125,7 @@ fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
     read.read_exact(&mut body).ok()?;
     let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let (status, value) = answer(&mut backend.lock().unwrap(), &method, &path, &body);
-    let text = value.to_string();
+    let text = if status == 204 { String::new() } else { value.to_string() };
     let mut stream = stream;
     write!(
         stream,
@@ -123,6 +145,7 @@ fn start() -> (Shared, Runtime<App>) {
         metadata: json!({ "notes": "kept", "grid_canvas_state": {
             "version": 1, "layoutVersion": 3, "annotations": [1] } }),
         buildings: vec![house(1, true), house(2, false)],
+        assets: Vec::new(),
         addresses: Vec::new(),
         refuses: None,
         writes: 0,
@@ -331,6 +354,142 @@ fn a_place_that_is_refused_is_said_and_keeps_the_person_there() {
     assert_eq!(rt.state().screen, Screen::Diagram);
     assert!(!rt.state().toasts.is_empty());
     assert_eq!(rt.state().editor.as_ref().unwrap().site.buildings[0].latitude, None);
+}
+
+fn editor(s: &App) -> &Editor {
+    s.editor.as_ref().unwrap()
+}
+
+/// Types in a field of the first house, and goes on.
+fn type_in(rt: &mut Runtime<App>, field: Field, text: &str) {
+    rt.update(|s, _| {
+        s.typed(1, field, text.into());
+        s.keep_draft();
+    });
+}
+
+fn name_on_diagram(s: &App) -> &str {
+    &editor(s).diagram.parts["building-1"].label
+}
+
+#[test]
+fn what_a_building_is_can_be_changed() {
+    let (backend, mut rt) = opened();
+    type_in(&mut rt, Field::Name, "  Town hall ");
+    type_in(&mut rt, Field::Area, "85,5");
+    type_in(&mut rt, Field::Floors, "900");
+    type_in(&mut rt, Field::Built, "not a year");
+    rt.update(|s, _| s.edit(|e| e.set_type(1, 1)));
+    assert_eq!(name_on_diagram(rt.state()), "Town hall", "it shows before it is kept");
+    until(&mut rt, |s| !editor(s).busy());
+    type_in(&mut rt, Field::Name, "   ");
+    assert!(!editor(rt.state()).busy(), "a building keeps its name");
+
+    let b = backend.lock().unwrap();
+    let house = &b.buildings[0];
+    assert_eq!((&house["name"], &house["building_type"]), (&json!("Town hall"), &json!("OFFICE")));
+    assert_eq!((&house["floor_area_m2"], &house["num_floors"]), (&json!(85.5), &json!(200)));
+    assert_eq!(house.get("construction_year"), None);
+    assert_eq!(b.writes, 0, "the diagram is not written for it");
+}
+
+#[test]
+fn a_change_of_a_building_loses_nothing_of_a_diagram_that_is_being_edited() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(503);
+    move_house(&mut rt, 40.0);
+    until(&mut rt, |s| matches!(save_of(s), Save::Failed(_)));
+    backend.lock().unwrap().refuses = None;
+    type_in(&mut rt, Field::Name, "Town hall");
+    until(&mut rt, |s| !editor(s).busy());
+    assert_eq!(name_on_diagram(rt.state()), "House 1");
+    rt.update(|s, _| s.save(false));
+    until(&mut rt, |s| *save_of(s) == Save::Saved);
+    assert_eq!(name_on_diagram(rt.state()), "Town hall");
+    assert_eq!(canvas(&backend)["nodePositions"]["building-1"]["x"], 100.0);
+}
+
+#[test]
+fn a_change_that_is_refused_is_taken_back_with_what_came_after() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(422);
+    rt.update(|s, a| {
+        for (field, text) in [(Field::Name, "A"), (Field::Name, "B"), (Field::Area, "10")] {
+            s.typed(1, field, text.into());
+            s.keep_draft();
+        }
+        s.leave_when_saved(a, Leave::Environments);
+    });
+    until(&mut rt, |s| !editor(s).busy());
+    let house = &editor(rt.state()).site.buildings[0];
+    assert_eq!((house.name.as_str(), house.floor_area_m2), ("House 1", None));
+    assert_eq!(name_on_diagram(rt.state()), "House 1");
+    assert_eq!(rt.state().screen, Screen::Diagram);
+    assert!(!rt.state().toasts.is_empty());
+}
+
+#[test]
+fn what_is_still_being_typed_is_kept_before_the_person_leaves() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, a| {
+        s.typed(1, Field::Name, "Town hall".into());
+        s.leave_when_saved(a, Leave::Environments);
+    });
+    assert_eq!(rt.state().screen, Screen::Diagram);
+    until(&mut rt, |s| s.screen == Screen::Environments);
+    assert_eq!(backend.lock().unwrap().buildings[0]["name"], "Town hall");
+}
+
+#[test]
+fn a_change_outlives_the_session_it_was_made_in() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(401);
+    type_in(&mut rt, Field::Name, "Town hall");
+    type_in(&mut rt, Field::Area, "85");
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+    backend.lock().unwrap().refuses = None;
+    rt.update(|s, a| {
+        s.password = "demo1234".into();
+        s.sign_in(a);
+    });
+    until(&mut rt, |s| s.screen == Screen::Diagram && !editor(s).busy());
+    let b = backend.lock().unwrap();
+    assert_eq!(b.buildings[0]["name"], "Town hall");
+    assert_eq!(b.buildings[0]["floor_area_m2"], 85.0);
+}
+
+#[test]
+fn assets_are_added_sized_and_removed() {
+    let (backend, mut rt) = opened();
+    let badges = |s: &App| editor(s).diagram.parts["building-1"].badges.clone();
+    let pump = KINDS.iter().find(|k| k.asset_type == "HEAT_PUMP").unwrap();
+    rt.update(|s, _| s.edit(|e| e.add_asset(1, pump)));
+    until(&mut rt, |s| !editor(s).busy());
+    let id = editor(rt.state()).assets[0].id;
+    assert_eq!(badges(rt.state()), ["HP"]);
+    assert_eq!(editor(rt.state()).number(1, Field::Efficiency(id)), Some(3.5));
+
+    type_in(&mut rt, Field::Power(id), "8");
+    type_in(&mut rt, Field::Efficiency(id), "4.2");
+    until(&mut rt, |s| !editor(s).busy());
+    {
+        let b = backend.lock().unwrap();
+        let kept = &b.assets[0];
+        assert_eq!((&kept["capacity_kw"], &kept["efficiency"]), (&json!(8.0), &json!(0.42)));
+        assert_eq!((&kept["building_id"], &kept["name"]), (&json!(1), &json!("Heat pump")));
+    }
+
+    // One that can not be removed comes back.
+    backend.lock().unwrap().refuses = Some(503);
+    rt.update(|s, _| s.edit(|e| e.remove_asset(id)));
+    assert!(badges(rt.state()).is_empty());
+    until(&mut rt, |s| !editor(s).busy());
+    assert_eq!(badges(rt.state()), ["HP"]);
+    backend.lock().unwrap().refuses = None;
+    rt.update(|s, _| s.edit(|e| e.remove_asset(id)));
+    until(&mut rt, |s| !editor(s).busy());
+    assert!(backend.lock().unwrap().assets.is_empty());
+    assert!(badges(rt.state()).is_empty());
 }
 
 #[test]
