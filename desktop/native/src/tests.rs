@@ -1870,7 +1870,7 @@ fn a_dataset_is_looked_at_and_is_deleted_when_nothing_uses_it() {
 }
 
 #[test]
-fn a_dataset_whose_deletion_was_not_answered_is_looked_for_again() {
+fn a_dataset_whose_deletion_was_not_answered_can_be_deleted_again() {
     let (backend, mut rt) = opened();
     backend.lock().unwrap().datasets = vec![file(1, "old.csv")];
     rt.update(|s, a| s.open_dataset(a, 1));
@@ -1880,7 +1880,10 @@ fn a_dataset_whose_deletion_was_not_answered_is_looked_for_again() {
     backend.lock().unwrap().silent = true;
     answered(&mut rt);
     assert!(rt.state().question.as_ref().unwrap().error.is_some());
-    until(&mut rt, |s| names(s).is_empty());
+    // The backend has it no more by now.
+    answered(&mut rt);
+    assert!(rt.state().question.is_none());
+    assert!(names(rt.state()).is_empty());
 }
 
 #[test]

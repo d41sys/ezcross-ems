@@ -424,13 +424,7 @@ impl App {
                 let id = *id;
                 self.work(
                     move |api| api.remove_dataset(id),
-                    move |s, a, answer| {
-                        let lost = matches!(answer, Err(ApiError::NoAnswer));
-                        s.done(a, answer, |s, _, ()| s.datasets.forget(id));
-                        if lost {
-                            s.read_datasets();
-                        }
-                    },
+                    move |s, a, answer| s.done(a, answer, |s, _, ()| s.datasets.forget(id)),
                 );
             }
             (Task::Discard { to }, _) => {
