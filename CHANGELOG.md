@@ -21,6 +21,7 @@
 
 ### Bug Fixes
 
+* **experiments:** comparing experiments marks the lowest sMAPE, WAPE, grid import, peak import and bill as the best, where it marked the highest. A value that a run did not report is left out of the savings instead of counted as 0, and a change from 0 no longer reads as infinite. The comparison of algorithms starts on a year that has both profiles and names what is missing. (#606)
 * **map:** detailed buildings of the Netherlands load again. 3DBAG moved its service and renamed the heights in its release of December 2026. (#560)
 * **communities:** run an experiment for an energy community made in the app. The run uses the year of the experiment, each building's own battery and the community's transformer limit, unless a network table is saved. It stops and names a building whose demand is stored for other years only, or that has more than one battery. The form fills in the newest year all buildings share, and the result lists the data it used. State of charge no longer shows above 100%, also in earlier community runs. A community has one transformer capacity, wherever it is changed.
 * **simulations:** create an experiment from an environment's Simulations page again. The form asks for a name, a building and the grid limit, the list follows the run until it ends, and a refused request leaves nothing behind. New endpoints: `POST` and `GET /environments/{id}/simulations`.

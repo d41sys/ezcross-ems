@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { AlertTriangle, BarChart3, CheckCircle2 } from '@/components/ui/solar-icons'
 
@@ -9,6 +9,7 @@ import {
   type ComparisonKpiColumn,
   type ComparisonKpiRow,
 } from '@/components/charts/comparison-kpi-table'
+import { missingProfiles, startYear } from '@/components/charts/comparison-profiles'
 import { HourlyDispatchChart } from '@/components/charts/hourly-dispatch-chart'
 import { useComparisonDispatch, useComparisons, useComparisonStatus } from '@/hooks/use-comparison'
 import {
@@ -122,7 +123,8 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
   const [environment, setEnvironment] = useState<Environment | null>(null)
   const [buildings, setBuildings] = useState<Building[]>([])
   const [selectedBuildingId, setSelectedBuildingId] = useState<number | null>(null)
-  const [profiles, setProfiles] = useState<BuildingProfileSummary[]>([])
+  /** What is stored for one building (`null`: it could not be loaded), with that building's id. */
+  const [stored, setStored] = useState<{ buildingId: number; profiles: BuildingProfileSummary[] | null } | null>(null)
   const [form, setForm] = useState<ComparisonCreate>(DEFAULT_FORM)
   const [selectedComparisonId, setSelectedComparisonId] = useState<number | null>(null)
   const [baselineIndex, setBaselineIndex] = useState(0)
@@ -132,13 +134,18 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
   const [uploadingKind, setUploadingKind] = useState<BuildingProfileKind | null>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
 
+  const showProfiles = (buildingId: number, profiles: BuildingProfileSummary[]) => {
+    setStored({ buildingId, profiles })
+    setForm((current) => ({ ...current, year: startYear(profiles, current.year) }))
+  }
+
   const handleUploadProfile = async (kind: BuildingProfileKind, file: File) => {
     if (!token || !selectedBuildingId) return
     setUploadingKind(kind)
     setUploadError(null)
     try {
       await (kind === 'demand' ? uploadDemandProfile : uploadPvProfile)(token, selectedBuildingId, file)
-      setProfiles(await getBuildingProfiles(token, selectedBuildingId))
+      showProfiles(selectedBuildingId, await getBuildingProfiles(token, selectedBuildingId))
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : `Failed to upload ${kind} profile`)
     } finally {
@@ -180,10 +187,10 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
     let cancelled = false
     void getBuildingProfiles(token, selectedBuildingId)
       .then((next) => {
-        if (!cancelled) setProfiles(next)
+        if (!cancelled) showProfiles(selectedBuildingId, next)
       })
       .catch(() => {
-        if (!cancelled) setProfiles([])
+        if (!cancelled) setStored({ buildingId: selectedBuildingId, profiles: null })
       })
     return () => {
       cancelled = true
@@ -199,10 +206,10 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
     comparison?.status === 'COMPLETED',
   )
 
-  const canRun = useMemo(
-    () => profiles.some((profile) => profile.kind === 'demand') && profiles.some((profile) => profile.kind === 'pv'),
-    [profiles],
-  )
+  /** `undefined` while the selected building's profiles are loading, `null` when that failed. */
+  const profiles = stored?.buildingId === selectedBuildingId ? stored?.profiles : undefined
+  const missing = profiles ? missingProfiles(profiles, form.year) : null
+  const canRun = missing === ''
 
   const handleRun = async () => {
     if (!selectedBuildingId) return
@@ -337,11 +344,19 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
 
             <div className="flex flex-wrap items-stretch gap-3">
               <Alert
-                variant={canRun ? 'success' : 'warning'}
+                variant={canRun ? 'success' : profiles === undefined ? 'neutral' : 'warning'}
                 size="compact"
                 className="min-w-0 flex-[1_1_16rem] items-center"
                 icon={canRun ? <CheckCircle2 aria-hidden="true" /> : <AlertTriangle aria-hidden="true" />}
-                description={canRun ? 'Demand + PV profiles ready' : 'Upload both demand and PV profiles first'}
+                description={
+                  canRun
+                    ? `Demand + PV profiles ready for ${form.year}`
+                    : missing || (selectedBuildingId === null
+                      ? error ? 'The buildings could not be loaded' : 'Add a building to this environment first'
+                      : profiles === null
+                        ? 'The profiles of this building could not be loaded. Try again in a moment.'
+                        : 'Checking the profiles…')
+                }
               />
               <Button
                 type="button"
@@ -383,7 +398,7 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               {PROFILE_UPLOADS.map(({ kind, label, badge }) => {
-                const profile = profiles.find((item) => item.kind === kind)
+                const uploaded = (profiles ?? []).filter((item) => item.kind === kind)
                 return (
                   <div
                     key={kind}
@@ -391,12 +406,18 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
                   >
                     <div className="flex min-w-0 flex-col gap-1">
                       <Text size="sm" weight="semibold" className="whitespace-nowrap">{label}</Text>
-                      {profile ? (
-                        <Badge variant={badge} size="sm" mono className="w-fit">
-                          {profile.year} · {profile.row_count}h
-                        </Badge>
+                      {uploaded.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {uploaded.map((profile) => (
+                            <Badge key={profile.year} variant={badge} size="sm" mono>
+                              {profile.year} · {profile.row_count}h
+                            </Badge>
+                          ))}
+                        </div>
                       ) : (
-                        <Text size="xs" tone="muted">Not uploaded</Text>
+                        <Text size="xs" tone="muted">
+                          {profiles === undefined ? 'Checking…' : profiles === null ? 'Could not be loaded' : 'Not uploaded'}
+                        </Text>
                       )}
                     </div>
                     <FileUpload
@@ -407,7 +428,7 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
                       buttonSize="sm"
                       icon={uploadingKind === kind ? <Spinner variant="ring" size="xs" /> : undefined}
                     >
-                      {profile ? 'Replace' : 'Upload'}
+                      {uploaded.length > 0 ? 'Replace' : 'Upload'}
                     </FileUpload>
                   </div>
                 )

@@ -8,14 +8,22 @@ import {
   Button, Card, CardContent, CardDescription, CardHeader, CardTitle, EmptyState, Text,
   Alert, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Badge,
 } from '@/components/ui'
+import { computeBaselineDelta } from '@/components/charts/comparison-kpi-table'
 import { getExperiment, type Experiment } from '@/lib/api/experiments'
 
 const METRIC_LABELS: Record<string, string> = {
-  mae: 'MAE', rmse: 'RMSE', mape: 'MAPE %', r2: 'R²',
+  mae: 'MAE', rmse: 'RMSE', mape: 'MAPE %', smape: 'sMAPE %', wape: 'WAPE %', r2: 'R²',
   pinball: 'Pinball', crps: 'CRPS', coverage: 'Coverage %',
   cost_saving: 'Cost saving', peak_reduction: 'Peak red. %',
   self_suff: 'Self-suff. %', self_consumption: 'Self-cons. %',
 }
+
+/** The best value of these is the lowest one, of all others the highest. */
+const LOWER_IS_BETTER = new Set([
+  'mae', 'rmse', 'mape', 'smape', 'wape', 'wql', 'pinball', 'crps',
+  'grid_import', 'grid_import_kwh', 'peak_import', 'peak_import_kw', 'pv_curtailed', 'co2',
+  'bill_baseline', 'bill_baseline_eur', 'prosumer_bill', 'prosumer_bill_eur',
+])
 
 function MetricBadge({
   value,
@@ -96,9 +104,6 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
     return [...keys]
   }, [experiments])
 
-  // For lower-is-better metrics, best = min; for higher-is-better, best = max.
-  const LOWER_IS_BETTER = useMemo(() => new Set(['mae', 'rmse', 'mape', 'pinball', 'crps']), [])
-
   const bestIndex = useCallback((key: string): number => {
     const vals = experiments.map(e => e.results?.metrics[key])
     const nums = vals.map(v => (typeof v === 'number' ? v : null))
@@ -106,7 +111,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
     const fn = LOWER_IS_BETTER.has(key) ? Math.min : Math.max
     const best = fn(...(nums.filter((n): n is number => n !== null)))
     return nums.findIndex(n => n === best)
-  }, [experiments, LOWER_IS_BETTER])
+  }, [experiments])
 
   const tableData = useMemo(() => ({
     headers: [
@@ -137,23 +142,13 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
             return <Text key={i} tone="soft">—</Text>
           }
 
-          // Calculate delta from best value
-          let delta: string | undefined
-          if (bestVal !== null && bestIdx !== i) {
-            const diff = LOWER_IS_BETTER.has(key)
-              ? ((val - bestVal) / bestVal) * 100  // % worse (positive = worse)
-              : ((bestVal - val) / bestVal) * 100  // % worse (positive = worse)
+          const delta = computeBaselineDelta(val, bestVal, LOWER_IS_BETTER.has(key) ? 'lower' : 'higher', undefined, 4)
 
-            if (Math.abs(diff) > 0.1) {
-              delta = diff > 0 ? `+${diff.toFixed(1)}%` : `${diff.toFixed(1)}%`
-            }
-          }
-
-          return <MetricBadge key={i} value={val} best={bestIdx === i} delta={delta} />
+          return <MetricBadge key={i} value={val} best={bestIdx === i} delta={delta?.formatted} />
         }),
       ];
     }),
-  }), [experiments, metricKeys, bestIndex, LOWER_IS_BETTER])
+  }), [experiments, metricKeys, bestIndex])
 
   function exportToCSV() {
     // Build CSV header
@@ -269,7 +264,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
                 Metrics comparison
               </CardTitle>
               <CardDescription>
-                Bold = best value for that metric. Lower-is-better: MAE, RMSE, MAPE, Pinball, CRPS. Higher-is-better: R², Coverage, Self-sufficiency.
+                ★ = best value for that metric. Lower is better for forecast errors, grid and peak import, curtailment, CO₂ and bills; higher is better for all others.
               </CardDescription>
             </CardHeader>
             <CardContent>
