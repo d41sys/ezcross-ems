@@ -5,6 +5,7 @@ use weft::{Path, Rect, TextAlign, path};
 
 use crate::app::App;
 use crate::diagram::{Part, Symbol};
+use crate::ui::{Hue, Tint, chosen};
 
 /// The two rings of a transformer, or the square of the grid with its hatching.
 fn drawing(symbol: Symbol, ink: Color, quiet: Color, page: Color, width: f32) -> El<App> {
@@ -38,26 +39,30 @@ fn drawing(symbol: Symbol, ink: Color, quiet: Color, page: Color, width: f32) ->
     )
 }
 
-/// The green of what is chosen: `--accent-text` of the web. The accent itself is a fill, too dark
-/// to read on a dark page.
-fn chosen_ink(t: &Theme) -> Color {
-    if t.scheme.is_dark() { Color::hex(0x30bf74) } else { t.colors.accent }
+/// The picture of a kind of asset, and its colours: `CHIP_COLORS` of the web's `building-node.tsx`.
+pub fn tint_of(asset_type: &str, t: &Theme) -> (&'static str, Hue) {
+    let (glyph, [light, dark], tint) = match asset_type {
+        "SOLAR_PV" | "SOLAR_THERMAL" | "PV" => ("sun", [0xf2a60d, 0xf2c94c], Tint::Warning),
+        "BATTERY" | "BESS" => ("battery", [0x2563eb, 0x3b82f6], Tint::Info),
+        "HEAT_PUMP" | "HP" => ("thermometer", [0xdc2626, 0xf87171], Tint::Danger),
+        "BOILER" | "CHP" | "Boiler" => ("flame", [0xea580c, 0xfb923c], Tint::Danger),
+        "EV_CHARGER" | "EV" => ("car", [0x7c3aed, 0xa78bfa], Tint::Violet),
+        _ => ("zap", [0x8e8e96, 0x8e8e93], Tint::Plain),
+    };
+    let base = Color::hex(if t.scheme.is_dark() { dark } else { light });
+    let fill = t.colors.raised.lerp(base, 0.18);
+    (glyph, Hue { fill, ..tint.hue(t) })
 }
 
-fn building(part: &Part, chosen: bool, cx: &Cx) -> El<App> {
+fn building(part: &Part, on: bool, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let c = &t.colors;
     // The badges sit as far from the tile's edge below as at its sides, and their corners are
     // concentric with it, its line of 1 px included.
     let inset = t.radii.small;
-    let green = chosen_ink(t);
+    let green = chosen(t);
     let badge = |name: &&'static str| {
-        let tint = match *name {
-            "PV" => c.warning,
-            "BESS" => c.accent,
-            "HP" | "Boiler" => c.danger,
-            _ => c.text_faint,
-        };
+        let (_, hue) = tint_of(name, t);
         row()
             .w_full()
             .h(24.0)
@@ -65,8 +70,8 @@ fn building(part: &Part, chosen: bool, cx: &Cx) -> El<App> {
             .align(Align::Center)
             .justify(Justify::Center)
             .radius(inset)
-            .fill(c.raised.lerp(tint, 0.2))
-            .child(text(*name).font_size(13.0).weight(t.text.weight.medium).color(c.text_strong))
+            .fill(hue.fill)
+            .child(text(*name).font_size(13.0).weight(t.text.weight.medium).color(hue.ink))
     };
     let tile = col()
         .w_full()
@@ -75,30 +80,34 @@ fn building(part: &Part, chosen: bool, cx: &Cx) -> El<App> {
         .gap(4.0)
         .pad(inset)
         .radius(inset * 2.0 + 1.0)
-        .fill(if chosen { c.raised.lerp(green, 0.14) } else { c.raised })
-        .border(1.0, if chosen { green } else { c.line })
+        // Not the clear green of a list: lines pass under it.
+        .fill(if on { c.raised.lerp(Color { a: 1.0, ..green.ink }, 0.09) } else { c.raised })
+        .border(1.0, if on { green.line } else { c.line })
         .child(
-            icon(Builtin::Building).size(28.0).color(if chosen { green } else { c.text_body }).el(),
+            icon(Builtin::Building)
+                .size(28.0)
+                .color(if on { green.ink } else { c.text_strong })
+                .el(),
         )
         .children(part.badges.iter().map(badge));
     col().align(Align::Center).gap(inset).child(tile).child(
         text(part.label.clone())
             .max_lines(2)
             .text_align(TextAlign::Center)
-            .font_size(t.text.sm.size)
+            .font_size(t.text.xs.size)
             .weight(t.text.weight.medium)
-            .color(c.text_body),
+            .color(if on { green.ink } else { c.text_body }),
     )
 }
 
-pub fn symbol(part: &Part, chosen: bool, cx: &Cx) -> El<App> {
+pub fn symbol(part: &Part, on: bool, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let c = &t.colors;
-    let ink = if chosen { chosen_ink(t) } else { c.text_muted };
+    let ink = if on { chosen(t).ink } else { c.text_muted };
     match part.symbol {
         Symbol::Bus => el().radius(1.0).fill(ink),
         Symbol::Tap => el().radius(8.0).fill(c.raised).border(3.0, ink),
-        Symbol::Building => building(part, chosen, cx),
-        s => drawing(s, ink, c.line_strong, c.raised, if chosen { 2.5 } else { 2.0 }),
+        Symbol::Building => building(part, on, cx),
+        s => drawing(s, ink, c.line_strong, c.raised, if on { 2.5 } else { 2.0 }),
     }
 }

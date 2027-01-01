@@ -7,18 +7,22 @@ mod api;
 mod app;
 mod details;
 mod diagram;
+mod editor_screen;
 mod experiments;
 mod experiments_screen;
 mod frames;
+mod icons;
 mod map;
 mod map_screen;
 mod panel;
 mod places;
 mod screens;
 mod shapes;
+mod shell;
 mod symbols;
 #[cfg(test)]
 mod tests;
+mod ui;
 
 use weft::prelude::*;
 
@@ -35,28 +39,17 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../../../frontend/public/fonts/BeVietnamPro-Bold.ttf"),
 ];
 
-/// The colours, corners and font of `frontend/app/globals.css`.
-fn theme(scheme: Scheme) -> Theme {
-    let dark = scheme.is_dark();
-    let pick = |light, night| Color::hex(if dark { night } else { light });
-    let mut t = if dark { Theme::dark() } else { Theme::light() };
-    // One name: weft does not split a list. What the font lacks the system's font draws.
-    t.text.family_text = "Be Vietnam Pro";
-    t.radii.small = 6.0;
-    t.colors.page = pick(0xffffff, 0x171717);
-    t.colors.raised = pick(0xffffff, 0x1c1c1c);
-    t.colors.sunken = pick(0xf7f7f8, 0x111111);
-    t.colors.text_strong = pick(0x141416, 0xfafafa);
-    t.with_accent(pick(0x0d7a42, 0x118348))
-}
-
 /// What the runtime of the app needs before its first frame.
 fn setup(rt: &mut Runtime<App>) {
     for font in FONTS {
         rt.register_font(font.to_vec()).expect("the fonts of this repo are fonts");
     }
     rt.set_app_id(APP_ID);
-    rt.set_themes(theme(Scheme::Light), theme(Scheme::Dark));
+    icons::provide();
+    rt.set_themes(ui::theme(Scheme::Light), ui::theme(Scheme::Dark));
+    // The bar of the app is that of the window, as in the Electron app.
+    let window = rt.window_options().clone().full_size_content();
+    rt.set_window_options(window.traffic_lights(14.0, 13.0).min_size(760.0, 520.0));
     rt.on_credential(App::credential);
     rt.on_close_request(|s, a| s.may_leave(a, app::Leave::Close));
     rt.on_quit(|s, a, why| why != weft::QuitReason::User || s.may_leave(a, app::Leave::Quit));

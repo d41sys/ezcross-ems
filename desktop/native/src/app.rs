@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 use weft::prelude::*;
-use weft::{CredentialAnswer, CredentialKind, Proxy, SortOrder};
-use weft_kit::{Column, ContextMenuModel, TableModel, Toast, Toasts, Tone};
+use weft::{CredentialAnswer, CredentialKind, Proxy};
+use weft_kit::{ContextMenuModel, Toast, Toasts, Tone};
 
 use crate::api::{Api, ApiError, Asset, Building, Environment, Opened, SaveError};
 use crate::details::{Address, Edit, Panel};
@@ -38,6 +38,14 @@ pub enum Loaded<T> {
     Loading,
     Failed(String),
     Ready(T),
+}
+
+/// The environments that are shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kinds {
+    All,
+    Communities,
+    Buildings,
 }
 
 pub type Listing = Loaded<Vec<Environment>>;
@@ -98,10 +106,11 @@ pub struct Found {
 pub struct Editor {
     pub id: i64,
     pub name: String,
-    pub country: String,
     pub diagram: Diagram,
     pub assets: Vec<Asset>,
     pub tab: Tab,
+    /// The map was looked at last, and not the diagram.
+    pub on_the_map: bool,
     pub map: MapSlot,
     /// What the map is made from.
     pub site: Site,
@@ -141,11 +150,11 @@ impl Editor {
         Editor {
             id: environment.id,
             name: environment.name,
-            country: environment.country,
             kept: diagram.write(),
             diagram,
             assets: opened.assets,
             tab: Tab::Diagram,
+            on_the_map: false,
             map: MapSlot::Closed,
             site,
             find: Find::default(),
@@ -220,7 +229,11 @@ pub struct App {
     /// How often signing in failed: a field shakes when it grows.
     pub failures: u64,
     pub list: Listing,
-    pub table: TableModel,
+    /// What is looked for among the environments.
+    pub query: String,
+    pub kinds: Kinds,
+    /// The menu of the person who is signed in is open.
+    pub account: bool,
     /// The environment that is being opened.
     pub opening: Option<i64>,
     pub editor: Option<Editor>,
@@ -241,20 +254,8 @@ pub fn place_of(b: &Building) -> Place {
     Place { name: b.name.clone(), about: about.into(), building: Some(b.id), at, bounds: None }
 }
 
-pub fn columns() -> [Column; 5] {
-    [
-        Column::new("name", "Name").width(320.0).sortable(true),
-        Column::new("type", "Type").width(130.0).sortable(true),
-        Column::new("country", "Country").width(110.0).sortable(true),
-        Column::new("status", "Status").width(130.0).sortable(true),
-        Column::new("updated", "Updated").width(140.0).sortable(true),
-    ]
-}
-
 impl App {
     pub fn new(backend: &str) -> App {
-        let mut table = TableModel::new(&columns(), false);
-        table.set_sort(Some((4, SortOrder::Descending)));
         App {
             api: Api::new(backend),
             backend: backend.into(),
@@ -269,7 +270,9 @@ impl App {
             fields_wrong: false,
             failures: 0,
             list: Listing::Loading,
-            table,
+            query: String::new(),
+            kinds: Kinds::All,
+            account: false,
             opening: None,
             editor: None,
             toasts: Toasts::new(3),
@@ -473,10 +476,18 @@ impl App {
         }
     }
 
+    pub fn show_diagram(&mut self) {
+        self.keep_draft();
+        if let Some(e) = &mut self.editor {
+            (e.tab, e.on_the_map) = (Tab::Diagram, false);
+            e.placing = None;
+        }
+    }
+
     pub fn show_map(&mut self, a: &mut Act) {
         let link = self.link.clone().expect("`start` runs before anything is shown");
         let Some(e) = &mut self.editor else { return };
-        e.tab = Tab::Map;
+        (e.tab, e.on_the_map) = (Tab::Map, true);
         if !matches!(e.map, MapSlot::Open(_)) {
             let wake = move || link.send(|s: &mut App, a| s.draw_map(a));
             e.map = match SiteMap::new(e.site.clone(), wake) {
@@ -702,7 +713,7 @@ impl App {
         let found = self.editor.as_mut().and_then(|e| e.find.found.take());
         let Some(place) = found.and_then(|f| f.places.into_iter().nth(at)) else { return };
         self.choose(place.building);
-        self.on_map(a, |m| m.visit(&place));
+        self.on_map(a, |m| m.visit(place));
         a.focus("map");
     }
 

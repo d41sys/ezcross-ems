@@ -1,7 +1,7 @@
 //! What a building is and what it has. The panel beside the canvas changes it; what is changed
 //! shows at once, and is kept in the order it was made, one request at a time.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 use weft::prelude::*;
@@ -9,6 +9,7 @@ use weft_kit::{NumberEvent, Toast, Tone};
 
 use crate::api::{Api, ApiError, Asset, Building};
 use crate::app::{App, Editor, place_of};
+use crate::editor_screen;
 
 /// The types of a building: what the API calls them, and what people do.
 pub const TYPES: [(&str, &str); 8] = [
@@ -115,7 +116,12 @@ pub enum Address {
 /// The panel of an open environment.
 #[derive(Default)]
 pub struct Panel {
-    pub shut: bool,
+    /// The list of the buildings is open.
+    pub listed: bool,
+    /// What the chosen building is can be changed.
+    pub settings: bool,
+    /// The assets whose sizes can be.
+    pub opened: HashSet<i64>,
     draft: Option<Draft>,
     /// The street address of each building that was looked at.
     pub addresses: HashMap<i64, Address>,
@@ -444,6 +450,8 @@ impl App {
             Ok(added) => {
                 e.edits.pop_front();
                 if let Some(asset) = added {
+                    // Its sizes are those of no one in particular: they are to be looked at.
+                    e.panel.opened.insert(asset.id);
                     e.assets.push(asset);
                     e.outdated = true;
                     e.admit();
@@ -490,18 +498,20 @@ impl App {
         self.choose(Some(building));
         let Some(e) = &mut self.editor else { return };
         if e.tab == crate::app::Tab::Map {
-            let place = e.building(building).map(place_of);
-            self.on_map(a, |m| place.iter().for_each(|p| m.visit(p)));
+            if let Some(place) = e.building(building).map(place_of) {
+                self.on_map(a, |m| m.visit(place));
+            }
             return;
         }
+        let room = editor_screen::free(e, canvas);
         let board = &mut e.diagram.board;
         let name = format!("building-{building}");
         let Some(item) = board.items.iter().find(|i| i.id == name) else { return };
         let f = &item.frame;
         let corners = [Point::new(f.x, f.y), Point::new(f.x + f.w, f.y + f.h)];
         let [from, to] = corners.map(|p| board.to_screen(p, canvas));
-        if from.x < 0.0 || from.y < 0.0 || to.x > canvas.w || to.y > canvas.h {
-            board.zoom_to_fit(canvas, false);
+        if from.x < room.x || from.y < room.y || to.x > room.right() || to.y > room.bottom() {
+            editor_screen::frame_in(board, canvas, room);
         }
     }
 }

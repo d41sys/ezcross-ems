@@ -39,6 +39,7 @@ impl fmt::Display for ApiError {
 pub struct Environment {
     pub id: i64,
     pub name: String,
+    pub description: Option<String>,
     pub environment_type: String,
     pub status: String,
     pub country: String,
@@ -51,6 +52,17 @@ pub struct Environment {
 impl Environment {
     pub fn canvas(&self) -> Option<&Value> {
         self.metadata.as_ref()?.get("grid_canvas_state")
+    }
+
+    /// It is of an energy community, and not of a building.
+    pub fn community(&self) -> bool {
+        self.environment_type == "LEC"
+    }
+
+    /// How many experiments were run in it.
+    pub fn experiments(&self) -> usize {
+        let rows = self.metadata.as_ref().and_then(|m| m.get("simulation_rows")?.as_array());
+        rows.map_or(0, Vec::len)
     }
 }
 

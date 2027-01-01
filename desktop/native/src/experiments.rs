@@ -96,6 +96,7 @@ impl Look {
 
 /// A new experiment, as it is filled in.
 pub struct Form {
+    /// Without one it is called what it is of.
     pub name: String,
     pub building: Option<i64>,
     /// The buildings are being looked through.
@@ -111,10 +112,33 @@ pub struct Form {
     pub error: Option<String>,
 }
 
+impl Form {
+    /// What an experiment of a building of this name is called.
+    pub fn called(&self, building: &str) -> String {
+        match self.name.trim() {
+            "" => format!("{building}, {}", period(self.days.value() as usize * DAY)),
+            name => name.into(),
+        }
+    }
+}
+
+/// `1 year`, `7 days`, `30 h`.
+pub fn period(hours: usize) -> String {
+    match hours {
+        YEAR => "1 year".into(),
+        DAY => "1 day".into(),
+        h if h > 0 && h % DAY == 0 => format!("{} days", h / DAY),
+        h => format!("{h} h"),
+    }
+}
+
 #[derive(Default)]
 pub struct Experiments {
     pub list: Loaded<Vec<Experiment>>,
+    /// The one that is looked at, in place of the list.
     pub chosen: Option<i64>,
+    /// What is looked for in the list.
+    pub query: String,
     /// Of each finished one that was looked at.
     pub results: HashMap<i64, Loaded<Results>>,
     pub form: Option<Form>,
@@ -184,8 +208,7 @@ impl App {
                 match answer {
                     Ok(list) => {
                         if list.iter().all(|one| Some(one.id) != x.chosen) {
-                            x.chosen = list.first().map(|one| one.id);
-                            x.show(Look::default());
+                            x.chosen = None;
                         }
                         x.list = Loaded::Ready(list);
                     }
@@ -193,9 +216,6 @@ impl App {
                     // What is known stays on the screen while the next answer is waited for.
                     Err(_) if x.all().iter().any(|one| one.status.under_way()) => {}
                     Err(why) => x.list = Loaded::Failed(why.to_string()),
-                }
-                if x.all().is_empty() && matches!(x.list, Loaded::Ready(_)) && x.form.is_none() {
-                    s.new_experiment();
                 }
                 s.read_results();
                 s.follow(a);
@@ -212,10 +232,8 @@ impl App {
 
     pub fn choose_experiment(&mut self, id: i64) {
         self.experiments(|x| {
-            if x.chosen != Some(id) {
-                x.chosen = Some(id);
-                x.show(Look::default());
-            }
+            x.chosen = Some(id);
+            x.show(Look::default());
         });
         self.read_results();
     }
@@ -252,7 +270,7 @@ impl App {
         let Some(e) = &mut self.editor else { return };
         let building = e.chosen_building().or(e.site.buildings.first().map(|b| b.id));
         e.experiments.form = Some(Form {
-            name: format!("Experiment {}", e.experiments.all().len() + 1),
+            name: String::new(),
             building,
             choosing: false,
             solar: NumberModel::new(1.0),
@@ -269,11 +287,13 @@ impl App {
         let Some(e) = &mut self.editor else { return };
         let (id, kept) = (e.id, e.edits.is_empty());
         let Some(form) = &mut e.experiments.form else { return };
-        let name = form.name.trim().to_string();
-        let Some(building) = form.building else { return };
-        if form.sending || !kept || name.is_empty() {
+        let Some(of) = e.site.buildings.iter().find(|b| Some(b.id) == form.building) else {
+            return;
+        };
+        if form.sending || !kept {
             return;
         }
+        let (building, name) = (of.id, form.called(&of.name));
         form.sending = true;
         form.error = None;
         let body = json!({ "name": name, "building_id": building,
@@ -288,7 +308,7 @@ impl App {
                         x.form = None;
                         x.chosen = Some(id);
                         x.show(Look::default());
-                        s.load_experiments();
+                        s.show_experiments();
                     }
                     Err(ApiError::SignedOut) => s.session_ended(a),
                     Err(why) => {
@@ -306,6 +326,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_period_reads_as_people_say_it() {
+        assert_eq!([8760, 24, 168, 30].map(period), ["1 year", "1 day", "7 days", "30 h"]);
+    }
 
     #[test]
     fn a_closer_look_is_of_whole_days_about_the_middle() {

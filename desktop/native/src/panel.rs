@@ -1,30 +1,35 @@
-//! The panel beside the canvas: the buildings of the site, or what the chosen one is and has.
+//! The card at the right of the canvas: the buildings of the site, or what the chosen one is and
+//! has.
 
+use weft::motion::Motion;
 use weft::prelude::*;
-use weft::{Cross, KeyEvent, Nav, Side, Size};
-use weft_kit::foundations::popover_enter;
+use weft::{Cross, KeyEvent, Nav, Side, Size, Transition};
 use weft_kit::{
-    Button, ButtonSize, ButtonVariant, Dropdown, Field as Labelled, IconButton, InputSize,
-    MenuOption, NumberInput, OptionRow, Popconfirm, Select, Spinner, TextInput, Tone,
+    Button, ButtonVariant, Dropdown, InputSize, MenuOption, NumberInput, OptionRow, Popover,
+    Select, Spinner, TextInput,
 };
 
 use crate::api::{Asset, Building};
 use crate::app::{App, Editor};
-use crate::details::{Address, Field, KINDS, Limits, Panel, TYPES, kind_of, plain_number};
+use crate::details::{Address, Field, KINDS, Kind, Limits, Panel, TYPES, kind_of, plain_number};
+use crate::editor_screen::SECOND;
+use crate::icons::art;
+use crate::symbols::tint_of;
+use crate::ui::{self, CARD, GAP, Mark, NEAR, PART, Tint};
 
-/// What the fields of the panel span.
-pub const WIDTH: f32 = 300.0;
-/// The room round them for the ring of the one that has the focus.
-const RING: f32 = 4.0;
-/// Between the parts of the panel.
-pub const PART: f32 = 12.0;
-/// Between fields in a row.
-pub const GAP: f32 = 8.0;
+const WIDTH: f32 = 360.0;
+/// From the side of the card to what is in it.
+const SIDE: f32 = 14.0;
+/// A field for a number at the end of a line.
+const NUMBER: f32 = 112.0;
 
-/// The width of the panel, the room between it and the canvas included. It reaches the edge of
-/// the window `gutter` px past its fields, where its scroll bar is.
-pub fn width(gutter: f32) -> f32 {
-    gutter + WIDTH + gutter
+/// There is a card at the right.
+pub fn shown(e: &Editor) -> bool {
+    e.panel.listed || e.chosen_building().is_some_and(|id| e.building(id).is_some())
+}
+
+pub fn width(canvas: Size) -> f32 {
+    WIDTH.min(canvas.w / 2.0)
 }
 
 /// The word of the API for a type of building, as people write it.
@@ -32,51 +37,57 @@ fn type_name(word: &str) -> String {
     TYPES.iter().find(|(t, _)| *t == word).map_or_else(|| word.to_string(), |t| t.1.to_string())
 }
 
-pub fn heading(words: &str, cx: &Cx) -> El<App> {
-    let t = cx.theme();
-    text(words)
-        .role(Role::Heading)
-        .font_size(t.text.md.size)
-        .weight(t.text.weight.semibold)
-        .color(t.colors.text_strong)
-}
-
-pub fn note(words: &str, cx: &Cx) -> El<App> {
-    let t = cx.theme();
-    text(words).font_size(t.text.sm.size).color(t.colors.text_muted)
-}
-
-/// The panel beside a canvas of this size.
-pub fn panel(e: &Editor, canvas: Size, gutter: f32, cx: &Cx) -> El<App> {
+/// As high as what is in it, and at most as high as a canvas of this size lets it.
+pub fn panel(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
     let chosen = e.chosen_building().and_then(|id| e.building(id));
-    let content = match chosen {
-        Some(b) => details(e, b, cx).key(format!("details-{}", b.id)),
-        None => buildings(e, canvas, cx).key("buildings"),
+    let (key, name, head, body) = match chosen {
+        Some(b) => {
+            (format!("details-{}", b.id), b.name.as_str(), head(e, b, cx), details(e, b, cx))
+        }
+        None => ("buildings-list".into(), "Buildings", list_head(e, cx), buildings(e, canvas, cx)),
     };
-    beside("Buildings", content, canvas, gutter, cx)
-}
-
-/// A panel called `name` beside a canvas of this size.
-pub fn beside(name: &str, content: El<App>, canvas: Size, gutter: f32, cx: &Cx) -> El<App> {
-    col()
-        .key("panel")
+    let t = cx.theme();
+    let high = canvas.h - SECOND - GAP;
+    let ease = Motion::ease(t.motion.normal);
+    ui::card(cx)
+        .key(key)
         .role(Role::Group)
         .label(name)
-        .size(width(gutter), canvas.h)
+        .absolute()
+        .right(GAP)
+        .top(SECOND)
+        .w(width(canvas))
+        .max_h(high)
+        .clip()
+        .enter(Transition::fade(ease).offset(8.0, 0.0))
+        .exit(Transition::fade(Motion::ease(t.motion.fast)))
+        .child(head)
+        .child(ui::across(cx))
+        .child(col().key("panel").w_full().shrink(1.0).scroll_y().child(body.w_full().shrink(0.0)))
+}
+
+fn list_head(e: &Editor, cx: &Cx) -> El<App> {
+    let close = ui::tool("close-panel", "Close", Builtin::Close, cx, |b| {
+        b.on_press(|s: &mut App, _| s.edit(|e| e.panel.listed = false))
+    });
+    row()
+        .w_full()
         .shrink(0.0)
-        .scroll_y()
-        .child(
-            content
-                .w(WIDTH + RING * 2.0)
-                .shrink(0.0)
-                .margin_start(gutter - RING)
-                .pad(RING)
-                .enter(popover_enter(cx.theme())),
-        )
+        .pad(NEAR)
+        .pad_start(SIDE)
+        .gap(NEAR)
+        .align(Align::Center)
+        .child(ui::name("Buildings", cx).role(Role::Heading))
+        .child(ui::count(e.site.buildings.len(), cx))
+        .child(el().grow(1.0))
+        .child(close)
 }
 
 fn buildings(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
     let all = &e.site.buildings;
+    if all.is_empty() {
+        return col().pad(SIDE).child(ui::prose("None yet. Add one on the map.", cx));
+    }
     let list = all.iter().map(|b| {
         let id = b.id;
         let about = match b.floor_area_m2 {
@@ -85,19 +96,95 @@ fn buildings(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
         };
         OptionRow::new(format!("pick-{id}"), b.name.clone())
             .role(Role::Button)
+            .icon(Builtin::Building)
             .description(about)
             .focusable(true)
             .on_press(move |s: &mut App, a| s.go_to(a, id, canvas))
             .build(cx)
     });
-    let body = if all.is_empty() {
-        note("None yet. Add one on the map.", cx)
-    } else {
-        col().gap(2.0).hover_group().arrow_nav(Nav::Vertical).children(list)
+    // The rows' corners are those of the card less the room round them, its line included.
+    let inset = CARD - cx.theme().radii.small - 1.0;
+    col().pad(inset).gap(2.0).hover_group().arrow_nav(Nav::Vertical).children(list)
+}
+
+/// What the chosen building is.
+fn head(e: &Editor, b: &Building, cx: &Cx) -> El<App> {
+    let t = cx.theme();
+    let id = b.id;
+    let under = match e.panel.addresses.get(&id) {
+        Some(Address::Known(address)) if !address.is_empty() => Some(address.as_str()),
+        _ => None,
     };
-    // The heading is where "All buildings" is above one of them.
-    let head = row().h(ButtonSize::Compact.height()).align(Align::Center);
-    col().gap(PART).child(head.child(heading("Buildings", cx))).child(body)
+    // Its address is asked for when it is first looked at.
+    let ask = (!e.panel.addresses.contains_key(&id)).then(|| {
+        el().absolute().size(0.0, 0.0).on_interval(0.001, move |s: &mut App| s.ask_address(id))
+    });
+    let hue = ui::Hue { ink: ui::chosen(t).ink, ..ui::quiet(t) };
+    let names = row()
+        .w_full()
+        .align(Align::Center)
+        .gap(NEAR)
+        .child(
+            ui::name(b.name.clone(), cx)
+                .role(Role::Heading)
+                .shrink(1.0)
+                .max_lines(1)
+                .tooltip_when_cut(),
+        )
+        .child(ui::badge(type_name(&b.building_type), Tint::Plain, Mark::Nothing, cx));
+    let close = ui::tool("close-panel", "Close", Builtin::Close, cx, |b| {
+        b.on_press(|s: &mut App, _| s.choose(None))
+    });
+    row()
+        .w_full()
+        .shrink(0.0)
+        .pad(SIDE)
+        .gap(PART)
+        .align(Align::Center)
+        .child(ui::tile(Builtin::Building, 32.0, 16.0, hue))
+        .child(
+            col()
+                .grow(1.0)
+                .w(0.0)
+                .gap(2.0)
+                .child(names)
+                .children(under.map(|at| ui::note(at, cx).max_lines(1).tooltip_when_cut())),
+        )
+        .child(close)
+        .children(ask)
+}
+
+fn details(e: &Editor, b: &Building, cx: &Cx) -> El<App> {
+    col()
+        .pad(SIDE)
+        .gap(PART)
+        .child(ui::rule("Physical", cx))
+        .child(physical(b, cx))
+        .children(assets(e, b.id, cx))
+        .child(settings(e, b, cx))
+}
+
+/// What is known of its walls.
+fn physical(b: &Building, cx: &Cx) -> El<App> {
+    let t = cx.theme();
+    let number = |v: Option<f64>| v.map(plain_number).unwrap_or_else(|| "–".into());
+    let mut facts = vec![
+        ("Floor area", b.floor_area_m2.map_or("–".into(), |v| format!("{} m²", cx.number(v, 0)))),
+        ("Floors", number(b.num_floors)),
+        ("Built", number(b.construction_year)),
+    ];
+    facts.extend(b.height_m.map(|v| ("Height", format!("{} m", cx.number(v, 1)))));
+    let columns = if facts.len() == 4 { 2 } else { 3 };
+    let cells = facts.into_iter().map(|(name, value)| {
+        col()
+            .min_w(0.0)
+            .pad_xy(PART, NEAR)
+            .radius(8.0)
+            .fill(t.colors.sunken)
+            .child(ui::note(name, cx))
+            .child(ui::name(value, cx).weight(t.text.weight.medium).max_lines(1))
+    });
+    el().w_full().grid(vec![Track::Fr(1.0); columns]).gap(NEAR).children(cells)
 }
 
 /// Escape in a field takes back what was typed there.
@@ -110,28 +197,29 @@ fn words_field(panel: &Panel, building: i64, field: Field, value: &str, cx: &Cx)
         Field::Address => ("building-address", "Address"),
         _ => ("building-name", "Name"),
     };
-    let input = TextInput::new(key, label, panel.draft(building, field).unwrap_or(value))
-        .placeholder(if field == Field::Address { "Street and number, city" } else { "" })
-        .on_change(move |s: &mut App, _, v| s.typed(building, field, v))
-        .on_submit(|s: &mut App, _| s.keep_draft())
-        .build(cx)
-        .on_focus_change(|s: &mut App, within| {
-            if !within {
-                s.keep_draft();
-            }
-        });
-    Labelled::new(format!("{key}-field"), label, taken_back(input)).build(cx)
+    let input = ui::field(key, cx.theme().text.xs.size, cx, |cx| {
+        TextInput::new(key, label, panel.draft(building, field).unwrap_or(value))
+            .size(InputSize::Small)
+            .placeholder(if field == Field::Address { "Street and number, city" } else { "" })
+            .on_change(move |s: &mut App, _, v| s.typed(building, field, v))
+            .on_submit(|s: &mut App, _| s.keep_draft())
+            .build(cx)
+            .on_focus_change(|s: &mut App, within| {
+                if !within {
+                    s.keep_draft();
+                }
+            })
+    });
+    ui::labelled(label, taken_back(input), cx)
 }
 
-/// A field for a number, as one of `parts` in a row. `starts` is where the arrow keys begin in
-/// an empty one.
+/// A field for a number. `starts` is where the arrow keys begin in an empty one.
 fn number_field(
     e: &Editor,
     building: i64,
     field: Field,
     (label, unit): (&str, &str),
     starts: f64,
-    parts: f32,
     cx: &Cx,
 ) -> El<App> {
     let key = match field {
@@ -143,83 +231,113 @@ fn number_field(
     let value = e.number(building, field);
     let kept = value.map(plain_number).unwrap_or_default();
     let Limits { least, most, decimals } = e.limits(field);
-    let input = NumberInput::new(key.clone(), label)
-        .range(least, most)
-        .step(if most <= 10.0 { 0.1 } else { 1.0 })
-        .decimals(decimals)
-        .value(value.unwrap_or(starts))
-        .draft(Some(e.panel.draft(building, field).unwrap_or(&kept)))
-        .unit(unit)
-        .value_text(format!("{kept} {unit}").trim().to_string())
-        .on_event(move |s: &mut App, _, event| s.number_event(building, field, event))
-        .build(cx);
-    Labelled::new(format!("{key}-field"), label, taken_back(input))
-        .build(cx)
-        .w((WIDTH - GAP * (parts - 1.0)) / parts)
+    taken_back(ui::field(&key, cx.theme().text.xs.size, cx, |cx| {
+        NumberInput::new(key.clone(), label)
+            .size(InputSize::Small)
+            .range(least, most)
+            .step(if most <= 10.0 { 0.1 } else { 1.0 })
+            .decimals(decimals)
+            .value(value.unwrap_or(starts))
+            .draft(Some(e.panel.draft(building, field).unwrap_or(&kept)))
+            .unit(unit)
+            .value_text(format!("{kept} {unit}").trim().to_string())
+            .on_event(move |s: &mut App, _, event| s.number_event(building, field, event))
+            .build(cx)
+    }))
 }
 
-fn details(e: &Editor, b: &Building, cx: &Cx) -> El<App> {
-    let id = b.id;
-    let type_at = TYPES.iter().position(|(t, _)| *t == b.building_type);
-    let mut types = Select::new("building-type", type_name(&b.building_type))
-        .selected(type_at)
-        .open(e.panel.choosing_type)
-        .on_open(|s: &mut App, open| s.edit(|e| e.panel.choosing_type = open))
-        .on_choose(move |s: &mut App, at| s.edit(|e| e.set_type(id, at)));
-    for (_, name) in TYPES {
-        types = types.option(name);
-    }
-    let size = row()
-        .gap(GAP)
-        .child(number_field(e, id, Field::Area, ("Floor area", "m²"), 100.0, 3.0, cx))
-        .child(number_field(e, id, Field::Floors, ("Floors", ""), 1.0, 3.0, cx))
-        .child(number_field(e, id, Field::Built, ("Year built", ""), 2000.0, 3.0, cx));
-    col()
+/// A field at the end of the line with its name, on the quiet fill of an asset.
+fn in_line(label: &str, control: El<App>, cx: &Cx) -> El<App> {
+    let control = control.fill(cx.theme().colors.raised);
+    row()
+        .w_full()
+        .align(Align::Center)
         .gap(PART)
-        .child(
-            row().child(
-                Button::new("all-buildings", "All buildings")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Compact)
-                    .icon(Builtin::ArrowLeft)
-                    .on_press(|s: &mut App, _| s.choose(None))
-                    .build(cx),
-            ),
-        )
-        .child(words_field(&e.panel, id, Field::Name, &b.name, cx))
-        .child(Labelled::new("building-type-field", "Type", types.build(cx)).build(cx))
-        .child(size)
-        .child(address(e, id, cx))
-        .child(assets(e, id, cx))
+        .child(ui::label(label, cx).grow(1.0).max_lines(1))
+        .child(control.w(NUMBER).shrink(0.0))
+}
+
+/// The line that opens and closes what is under it.
+fn opener(key: String, words: &str, open: bool, cx: &Cx) -> El<App> {
+    let line = row().key(key).align(Align::Center).gap(PART).radius(6.0);
+    ui::pressable(line, words, cx).expanded(open)
+}
+
+fn settings(e: &Editor, b: &Building, cx: &Cx) -> El<App> {
+    let id = b.id;
+    let open = e.panel.settings;
+    let t = cx.theme();
+    let head = opener("settings".into(), "Building settings", open, cx)
+        .w_full()
+        .h(ui::CONTROL)
+        .child(ui::label("Building settings", cx).color(t.colors.text_strong).grow(1.0))
+        .child(ui::arrow(open, cx))
+        .on_press(|s: &mut App| {
+            s.keep_draft();
+            s.edit(|e| e.panel.settings = !e.panel.settings);
+        });
+    let fields = open.then(|| {
+        let type_at = TYPES.iter().position(|(t, _)| *t == b.building_type);
+        let types = ui::select(t.text.xs.size, e.panel.choosing_type, cx, |cx| {
+            let mut types = Select::new("building-type", type_name(&b.building_type))
+                .selected(type_at)
+                .open(e.panel.choosing_type)
+                .on_open(|s: &mut App, open| s.edit(|e| e.panel.choosing_type = open))
+                .on_choose(move |s: &mut App, at| s.edit(|e| e.set_type(id, at)));
+            for (_, name) in TYPES {
+                types = types.option(name);
+            }
+            types.build(cx)
+        });
+        let number = |field, words: (&'static str, &'static str), starts| {
+            ui::labelled(words.0, number_field(e, id, field, words, starts, cx), cx)
+        };
+        let size = el()
+            .w_full()
+            .grid(vec![Track::Fr(1.0); 3])
+            .gap(NEAR)
+            .child(number(Field::Area, ("Floor area", "m²"), 100.0))
+            .child(number(Field::Floors, ("Floors", ""), 1.0))
+            .child(number(Field::Built, ("Year built", ""), 2000.0));
+        col()
+            .w_full()
+            .pad_edges(weft::Edges { top: NEAR, ..weft::Edges::default() })
+            .gap(PART)
+            .child(words_field(&e.panel, id, Field::Name, &b.name, cx))
+            .child(ui::labelled("Type", types, cx))
+            .child(size)
+            .child(address(e, id, cx))
+    });
+    col().w_full().child(ui::across(cx)).child(
+        col()
+            .w_full()
+            .pad_edges(weft::Edges { top: NEAR, ..weft::Edges::default() })
+            .child(head)
+            .child(ui::fold("settings-fields".into(), fields)),
+    )
 }
 
 fn address(e: &Editor, building: i64, cx: &Cx) -> El<App> {
-    let waiting = || row().h(InputSize::Medium.height()).align(Align::Center).gap(GAP);
-    let under_label = |what| Labelled::new("building-address-field", "Address", what).build(cx);
+    let waiting = || row().h(ui::CONTROL).align(Align::Center).gap(NEAR);
     match e.panel.addresses.get(&building) {
         Some(Address::Known(address)) => {
             words_field(&e.panel, building, Field::Address, address, cx)
         }
-        Some(Address::Failed) => under_label(
-            waiting().child(note("It couldn't be read.", cx)).child(
-                Button::new("address-again", "Try again")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Compact)
-                    .on_press(move |s: &mut App, _| s.ask_address(building))
-                    .build(cx),
-            ),
-        ),
-        Some(Address::Asking) => {
-            under_label(waiting().child(Spinner::new("address", "Reading").size(14.0).build(cx)))
+        Some(Address::Failed) => {
+            let again = Button::new("address-again", "Try again")
+                .variant(ButtonVariant::Ghost)
+                .on_press(move |s: &mut App, _| s.ask_address(building));
+            let said = waiting().child(ui::note("It couldn't be read.", cx));
+            ui::labelled("Address", said.child(ui::button(again, cx)), cx)
         }
-        // It is asked for when it is first looked at.
-        None => {
-            under_label(waiting().on_interval(0.001, move |s: &mut App| s.ask_address(building)))
+        _ => {
+            let spinner = Spinner::new("address", "Reading").size(14.0).build(cx);
+            ui::labelled("Address", waiting().child(spinner), cx)
         }
     }
 }
 
-fn assets(e: &Editor, building: i64, cx: &Cx) -> El<App> {
+fn assets(e: &Editor, building: i64, cx: &Cx) -> Vec<El<App>> {
     let own: Vec<&Asset> = e.assets.iter().filter(|a| a.building_id == Some(building)).collect();
     let more: Vec<_> = KINDS
         .iter()
@@ -229,70 +347,114 @@ fn assets(e: &Editor, building: i64, cx: &Cx) -> El<App> {
                 .on_press(move |s: &mut App, _| s.edit(|e| e.add_asset(building, k)))
         })
         .collect();
-    let add = Dropdown::new("add-asset", "Add")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Compact)
+    let add = Dropdown::custom("add-asset", "Add asset", ui::second_face("Add asset", cx))
         .placement(Side::Bottom, Cross::End)
         .disabled(more.is_empty() || e.adds())
         .items(more)
         .open(e.panel.adding)
-        .on_open(|s: &mut App, open| s.edit(|e| e.panel.adding = open));
+        .on_open(|s: &mut App, open| s.edit(|e| e.panel.adding = open))
+        .build(cx);
     let head = row()
         .w_full()
         .align(Align::Center)
-        .child(heading("Energy assets", cx))
+        .gap(NEAR)
+        .child(
+            ui::label("Energy assets", cx).role(Role::Heading).color(cx.theme().colors.text_muted),
+        )
+        .children((!own.is_empty()).then(|| ui::count(own.len(), cx)))
         .child(el().grow(1.0))
-        .child(add.build(cx));
-    col()
-        .gap(PART)
-        .child(head)
-        .children(own.is_empty().then(|| note("None yet.", cx)))
-        .children(own.iter().map(|a| asset(e, building, a, cx)))
+        .child(add);
+    let list = if own.is_empty() {
+        ui::note("None yet. What is added here is on the diagram too.", cx)
+    } else {
+        col().w_full().gap(NEAR).children(own.iter().map(|a| asset(e, building, a, cx)))
+    };
+    vec![head, list]
+}
+
+/// `PV · 85 kWp`, `Battery · 20 kW · 40 kWh`.
+fn sizes(a: &Asset, kind: &Kind) -> String {
+    let size =
+        |value: Option<f64>, unit: &str| value.map(|v| format!("{} {unit}", plain_number(v)));
+    let all =
+        [size(a.capacity_kw, kind.power.1), size(a.storage_kwh.filter(|_| kind.storage), "kWh")];
+    all.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 fn asset(e: &Editor, building: i64, a: &Asset, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let (id, kind) = (a.id, kind_of(a));
-    let parts =
-        1.0 + f32::from(u8::from(kind.storage)) + f32::from(u8::from(kind.efficiency.is_some()));
-    let field = |f, words, starts| number_field(e, building, f, words, starts, parts, cx);
+    let open = e.panel.opened.contains(&id);
+    let (glyph, hue) = tint_of(&a.asset_type, t);
     let remove = format!("remove-asset-{id}");
-    let head = row()
-        .w_full()
-        .align(Align::Center)
+    let bin = ui::tool(remove.clone(), &format!("Remove {}", a.name), Builtin::Trash, cx, |b| {
+        b.on_press(move |s: &mut App, _| s.edit(|e| e.panel.removing = Some(id)))
+    });
+    let line = opener(format!("open-asset-{id}"), &a.name, open, cx)
+        .grow(1.0)
+        .w(0.0)
+        .child(ui::tile(art(glyph), ui::CONTROL, 16.0, hue))
         .child(
-            text(a.name.clone())
+            col()
                 .grow(1.0)
-                .max_lines(1)
-                .font_size(t.text.sm.size)
-                .weight(t.text.weight.semibold)
-                .color(t.colors.text_strong),
+                .w(0.0)
+                .child(ui::name(a.name.clone(), cx).max_lines(1).tooltip_when_cut())
+                .child(ui::note(sizes(a, kind), cx).max_lines(1)),
         )
-        .child(
-            IconButton::new(remove.clone(), format!("Remove {}", a.name), Builtin::Trash)
-                .size(ButtonSize::XSmall)
-                .tone(Tone::Neutral)
-                .on_press(move |s: &mut App, _| s.edit(|e| e.panel.removing = Some(id)))
-                .build(cx),
-        );
+        .child(ui::arrow(open, cx))
+        .on_press(move |s: &mut App| {
+            s.keep_draft();
+            s.edit(|e| {
+                if !e.panel.opened.remove(&id) {
+                    e.panel.opened.insert(id);
+                }
+            });
+        });
     let asked = (e.panel.removing == Some(id)).then(|| {
-        Popconfirm::new("remove-asset", remove, format!("Remove {}?", a.name))
-            .confirm_label("Remove")
-            .on_confirm(move |s: &mut App, _| {
+        let keep = Button::new("remove-asset:cancel", "Cancel")
+            .on_press(|s: &mut App, _| s.edit(|e| e.panel.removing = None));
+        let go = Button::new("remove-asset:confirm", "Remove").danger(true).on_press(
+            move |s: &mut App, _| {
                 s.edit(|e| {
                     e.panel.removing = None;
                     e.remove_asset(id);
                 });
-            })
-            .on_cancel(|s: &mut App, _| s.edit(|e| e.panel.removing = None))
+            },
+        );
+        let buttons = row()
+            .w_full()
+            .justify(Justify::End)
+            .gap(NEAR)
+            .child(ui::second_button(keep, cx))
+            .child(ui::button(go, cx));
+        Popover::new("remove-asset", remove, format!("Remove {}?", a.name))
+            .placement(Side::Bottom, Cross::End)
+            .width(232.0)
+            .initial_focus("remove-asset:cancel")
+            .child(buttons)
+            .on_dismiss(|s: &mut App, _| s.edit(|e| e.panel.removing = None))
             .build(cx)
     });
-    let fields = row()
-        .gap(GAP)
-        .child(field(Field::Power(id), kind.power, 1.0))
-        .children(kind.storage.then(|| field(Field::Storage(id), ("Capacity", "kWh"), 0.0)))
-        .children(
-            kind.efficiency.as_ref().map(|f| field(Field::Efficiency(id), (f.label, f.unit), 1.0)),
-        );
-    col().key(format!("asset-{id}")).gap(4.0).child(head).child(fields).children(asked)
+    let fields = open.then(|| {
+        let field = |f, words: (&'static str, &'static str), starts| {
+            in_line(words.0, number_field(e, building, f, words, starts, cx), cx)
+        };
+        let storage = kind.storage.then(|| field(Field::Storage(id), ("Capacity", "kWh"), 0.0));
+        let share = kind.efficiency.as_ref();
+        col()
+            .w_full()
+            .pad_edges(weft::Edges { left: PART, right: PART, top: 0.0, bottom: PART })
+            .gap(NEAR)
+            .child(field(Field::Power(id), kind.power, 1.0))
+            .children(storage)
+            .children(share.map(|f| field(Field::Efficiency(id), (f.label, f.unit), 1.0)))
+    });
+    col()
+        .key(format!("asset-{id}"))
+        .w_full()
+        .radius(CARD)
+        .fill(t.colors.sunken)
+        .child(row().w_full().pad(PART).gap(NEAR).align(Align::Center).child(line).child(bin))
+        .child(ui::fold(format!("asset-{id}-fields"), fields))
+        .children(asked)
 }

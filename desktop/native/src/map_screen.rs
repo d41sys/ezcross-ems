@@ -3,20 +3,21 @@
 use weft::prelude::*;
 use weft::{Cursor, DragEvent, DragPhase, Family, ImageFit, KeyEvent, Size, WheelEvent, video};
 use weft_kit::{
-    Banner, Button, ButtonSize, ButtonVariant, EmptyState, IconButton, InputSize, Link,
-    LinkUnderline, LinkVariant, PopupItem, PopupList, Spinner, TextInput, Tone, TypeSize,
+    Banner, Button, ButtonSize, ButtonVariant, EmptyState, InputSize, Link, LinkUnderline,
+    LinkVariant, PopupItem, PopupList, Spinner, TextInput, Tone, TypeSize,
 };
 
 use crate::app::{App, Editor, MapSlot};
 use crate::map::{CREDITS, SiteMap, unplaced};
+use crate::ui::{self, CONTROL, GAP};
 
-/// Between the edge of the map and what lies over it, and between those.
-const INSET: f32 = 10.0;
-/// Round the buttons on a plate.
-const ROUND: f32 = 3.0;
+/// Round the buttons on a plate, its line included.
+const ROUND: f32 = 2.0;
 /// From the side of a plate to its words.
 const WORDS: f32 = 8.0;
 const FIND_WIDTH: f32 = 300.0;
+/// The least room in which the credits are in one line with the buttons at its start.
+const CREDITS_BESIDE: f32 = 460.0;
 const NAME_HEIGHT: f32 = 22.0;
 /// With more buildings than this, only the chosen one is named.
 const NAME_ALL_UP_TO: usize = 10;
@@ -32,17 +33,17 @@ const DOTS: [(&str, &str, [u32; 2]); 3] = [
     ("HEAT_PUMP", "heat pump", [0xdc2626, 0xf87171]),
 ];
 
-/// A plate over the map with a line of words.
+/// A plate over the map with a line of words, as high as what is beside it.
 fn plate(cx: &Cx) -> El<App> {
     let t = cx.theme();
     row()
         .align(Align::Center)
-        .h(24.0)
+        .h(CONTROL)
         .pad_xy(WORDS, 0.0)
         .gap(8.0)
         .fill(t.colors.raised)
         .border(1.0, t.colors.line)
-        .radius(t.radii.small)
+        .radius(8.0)
         .shrink(0.0)
 }
 
@@ -152,19 +153,29 @@ fn name_tag(e: &Editor, id: i64, name: &str, at: Point, chosen: bool, cx: &Cx) -
     if chosen { tag.z_index(1) } else { tag.hover_fill(c.raised.mix(c.text_strong, 0.08)) }
 }
 
-fn credits(cx: &Cx) -> El<App> {
-    plate(cx).children(CREDITS.iter().map(|(who, url)| {
+/// Who made the map, in one line, or in two where there is no room for it.
+fn credits(one_line: bool, cx: &Cx) -> El<App> {
+    let mut links = CREDITS.iter().map(|(who, url)| {
         Link::new(format!("credit-{who}"), *who)
             .variant(LinkVariant::Muted)
             .underline(LinkUnderline::None)
             .size(TypeSize::Xs)
             .on_press(|_: &mut App, a| a.open_url(*url))
             .build(cx)
-    }))
+    });
+    let plate = plate(cx);
+    if one_line {
+        return plate.children(links);
+    }
+    let upper: Vec<_> = links.by_ref().take(CREDITS.len() / 2).collect();
+    let line = || row().gap(8.0);
+    plate
+        .h(CONTROL + 18.0)
+        .child(col().gap(4.0).child(line().children(upper)).child(line().children(links)))
 }
 
 /// The field that looks for a place, and what it found.
-fn find(e: &Editor, cx: &Cx) -> El<App> {
+fn find(e: &Editor, width: f32, cx: &Cx) -> El<App> {
     let mut field = TextInput::new("find", "Find a building or an address", &e.find.words)
         .placeholder("Find a building or an address")
         .size(InputSize::Small)
@@ -181,6 +192,12 @@ fn find(e: &Editor, cx: &Cx) -> El<App> {
     } else {
         field.clearable(true)
     };
+    // It floats, so it has the fill and the line of what does.
+    let c = &cx.theme().colors;
+    let field = ui::search("find", cx, |cx| field.build(cx).pad_end(1.0))
+        .fill(c.raised)
+        .border(1.0, c.line)
+        .hover_border(c.line);
     let list = e.find.found.as_ref().map(|found| {
         let items = found.places.iter().enumerate().map(|(i, p)| {
             let glyph = if p.building.is_some() { Builtin::Building } else { Builtin::MapPin };
@@ -200,9 +217,9 @@ fn find(e: &Editor, cx: &Cx) -> El<App> {
                 }
             })
             .build(cx)
-            .w(FIND_WIDTH)
+            .w(width)
     });
-    el().w(FIND_WIDTH).shrink(1.0).child(field.build(cx)).children(list)
+    el().w(width).shrink(0.0).child(field).children(list)
 }
 
 /// What can be done now about where the buildings are.
@@ -211,8 +228,9 @@ fn action(e: &Editor, m: &SiteMap, cx: &Cx) -> Option<El<App>> {
     let button = |key: String, label: &str| {
         Button::new(key, label).variant(ButtonVariant::Ghost).size(ButtonSize::XSmall)
     };
+    let built = |b: Button<App>| ui::small(cx, |cx| b.build(cx).radius(6.0));
     let place = |key: String, label: &str, id: i64| {
-        button(key, label).on_press(move |s: &mut App, a| s.start_placing(a, id)).build(cx)
+        built(button(key, label).on_press(move |s: &mut App, a| s.start_placing(a, id)))
     };
     let said = |said: String| words(said, cx).max_lines(1).shrink(1.0);
     // Words at the end of the plate have as much room there as at its start.
@@ -232,10 +250,10 @@ fn action(e: &Editor, m: &SiteMap, cx: &Cx) -> Option<El<App>> {
         let id = b.id;
         let cancel = button("place-cancel".into(), "Cancel")
             .on_press(move |s: &mut App, _| s.choose(Some(id)));
-        vec![said(ask), cancel.build(cx)]
+        vec![said(ask), built(cancel)]
     } else if m.picked().is_some() {
         let add = button("add".into(), "Add to the site").icon(Builtin::Plus);
-        vec![said("Not one of your buildings.".into()), add.on_press(App::add_picked).build(cx)]
+        vec![said("Not one of your buildings.".into()), built(add.on_press(App::add_picked))]
     } else if let Some(b) = chosen.filter(|b| !on_map(b.id)) {
         let ask = said(format!("{} is not on the map yet.", b.name));
         vec![ask, place("place".into(), "Place it", b.id)]
@@ -264,45 +282,24 @@ fn action(e: &Editor, m: &SiteMap, cx: &Cx) -> Option<El<App>> {
             .role(Role::Status)
             .align(Align::Center)
             .shrink(1.0)
-            .h(24.0 + ROUND * 2.0)
+            .h(CONTROL)
             .gap(ROUND)
-            .pad(ROUND)
+            .pad(ROUND - 1.0)
             .pad_start(WORDS)
             .fill(t.colors.raised)
             .border(1.0, t.colors.line)
-            .radius(t.radii.small + ROUND)
+            .radius(8.0)
             .children(parts),
     )
 }
 
-fn zoom_buttons(cx: &Cx) -> El<App> {
-    let button = |key: &str, label: &str, glyph, factor: f64| {
-        IconButton::new(key.to_string(), label, glyph)
-            .size(ButtonSize::XSmall)
-            .on_press(move |s: &mut App, a| s.on_map(a, |m| m.zoom(factor, None, true)))
-            .build(cx)
-    };
-    let t = cx.theme();
-    col()
-        .key("zoom")
-        .role(Role::Group)
-        .label("Zoom")
-        .shrink(0.0)
-        .pad(ROUND)
-        .gap(ROUND)
-        .fill(t.colors.raised)
-        .border(1.0, t.colors.line)
-        .radius(t.radii.small + ROUND)
-        .child(button("zoom-in", "Zoom in", Builtin::Plus, 2.0))
-        .child(button("zoom-out", "Zoom out", Builtin::Minus, 0.5))
-}
-
-pub fn map(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
+/// The map over a canvas of this size. In `free` nothing else floats.
+pub fn map(e: &Editor, canvas: Size, free: Rect, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let frame = el()
         .size(canvas.w, canvas.h)
         .radius(t.radii.medium)
-        .fill(t.colors.sunken)
+        .fill(ui::canvas(t))
         .border(1.0, t.colors.line)
         .clip();
     // What the line round it leaves.
@@ -324,6 +321,7 @@ pub fn map(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
     {
         let mut m = map.borrow_mut();
         m.stand_still(cx.reduced_motion());
+        m.leave_free(free);
         m.show((canvas.w, canvas.h), cx.scale(), t.scheme.is_dark(), chosen);
     }
     let m = map.borrow();
@@ -339,7 +337,7 @@ pub fn map(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
         .top(0.0)
         .size(canvas.w, canvas.h)
         .fit(ImageFit::Fill)
-        .fill(t.colors.sunken) // until its first frame
+        .fill(ui::canvas(t)) // until its first frame
         .cursor(if e.placing.is_some() { Cursor::Crosshair } else { Cursor::Grab })
         .focusable()
         .on_drag_with(on_drag)
@@ -368,30 +366,30 @@ pub fn map(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
         let plate = plate(cx).key("map-note").role(Role::Status);
         plate.shrink(1.0).child(words(said, cx).max_lines(1))
     });
+    // Beside what chooses between diagram and map, or over it.
+    let beside = free.w >= CREDITS_BESIDE;
+    let bottom = GAP - 1.0 + if beside { 0.0 } else { CONTROL + 4.0 + GAP };
     let head = col()
         .absolute()
-        .left(INSET)
-        .top(INSET)
-        .max_w(canvas.w - INSET * 2.0)
+        .left(free.x - 1.0)
+        .top(free.y - 1.0)
+        .max_w(free.w)
         .align(Align::Start)
-        .gap(INSET / 2.0)
-        .child(find(e, cx))
+        .gap(6.0)
+        .child(find(e, free.w.min(FIND_WIDTH), cx))
         .children(action(e, &m, cx))
         .children(note);
-    let foot = row()
+    let foot = credits(beside, cx)
+        .key("map-credits")
         .absolute()
-        .right(INSET)
-        .bottom(INSET)
-        .align(Align::End)
-        .gap(INSET)
-        .child(credits(cx).key("map-credits"))
-        .child(zoom_buttons(cx));
+        .right(canvas.w + 1.0 - free.right())
+        .bottom(bottom);
     let trouble = m.trouble().map(|why| {
-        let width = (canvas.w - 24.0).min(420.0);
+        let width = free.w.min(420.0);
         el().absolute()
             // Under the search and the line below it: `note` is not there now.
-            .top(INSET * 2.0 + InputSize::Small.height() + INSET / 2.0 + 24.0 + ROUND * 2.0)
-            .left((canvas.w - width) / 2.0)
+            .top(free.y + 2.0 * (CONTROL + 6.0))
+            .left(free.x + (free.w - width) / 2.0)
             .w(width)
             .radius(t.radii.medium)
             .fill(t.colors.raised)

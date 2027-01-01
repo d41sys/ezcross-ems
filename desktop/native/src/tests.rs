@@ -666,8 +666,10 @@ fn an_experiment_is_followed_until_it_is_done_and_read() {
     let (backend, mut rt) = opened();
     rt.update(|s, _| s.choose(Some(2)));
     experiments(&mut rt);
+    assert!(editor(rt.state()).experiments.form.is_none(), "it is the person who asks for one");
+    rt.update(|s, _| s.new_experiment());
     let form = editor(rt.state()).experiments.form.as_ref();
-    assert_eq!(form.unwrap().building, Some(2), "the first one is of the chosen building");
+    assert_eq!(form.unwrap().building, Some(2), "it is of the chosen building");
 
     run(&mut rt, " A year ");
     until(&mut rt, |s| status(s) == Some(Status::Running));
@@ -753,7 +755,12 @@ fn an_experiment_is_of_the_building_as_it_was_changed() {
 #[test]
 fn a_number_that_is_still_being_typed_is_run_with() {
     let (backend, mut rt) = opened();
-    experiments(&mut rt);
+    // From the diagram, and with no name.
+    rt.update(|s, _| s.new_experiment());
+    for _ in 0..30 {
+        rt.advance(0.016);
+        rt.frame();
+    }
     rt.update(|_, a| a.focus("experiment-limit:field"));
     rt.frame();
     rt.type_text("5");
@@ -763,6 +770,9 @@ fn a_number_that_is_still_being_typed_is_run_with() {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     until(&mut rt, |s| editor(s).experiments.form.is_none());
-    let limit = backend.lock().unwrap().experiments[0]["power_contract_kw"].clone();
-    assert!(limit == 1005.0 || limit == 5.0, "{limit}");
+    assert_eq!(editor(rt.state()).tab, Tab::Experiments);
+    let sent = backend.lock().unwrap().experiments[0].clone();
+    let limit = &sent["power_contract_kw"];
+    assert!(*limit == 1005.0 || *limit == 5.0, "{limit}");
+    assert_eq!(sent["name"], "House 1, 1 year");
 }
