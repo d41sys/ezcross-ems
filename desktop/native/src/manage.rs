@@ -42,6 +42,8 @@ pub struct Question {
     pub task: Task,
     pub sending: bool,
     pub error: Option<String>,
+    /// Where the person goes once it is done.
+    pub leaving: Option<Leave>,
 }
 
 fn cut(words: &str, most: usize) -> String {
@@ -71,7 +73,7 @@ impl Editor {
 
 impl App {
     fn ask_person(&mut self, task: Task) {
-        self.question = Some(Question { task, sending: false, error: None });
+        self.question = Some(Question { task, sending: false, error: None, leaving: None });
     }
 
     pub fn new_environment(&mut self) {
@@ -177,12 +179,13 @@ impl App {
                 self.work(
                     move |api| api.add_environment(&body),
                     |s, a, answer| {
-                        let Some(made) = s.done(a, answer) else { return };
-                        let id = made.id;
-                        if let Listing::Ready(list) = &mut s.list {
-                            list.push(made);
-                        }
-                        s.open(id);
+                        s.done(a, answer, |s, _, made| {
+                            let id = made.id;
+                            if let Listing::Ready(list) = &mut s.list {
+                                list.push(made);
+                            }
+                            s.open(id);
+                        });
                     },
                 );
             }
@@ -192,36 +195,31 @@ impl App {
                 self.work(
                     move |api| api.change_environment(id, &body),
                     |s, a, answer| {
-                        if s.done(a, answer).is_some()
-                            && let Some(e) = &mut s.editor
-                        {
-                            e.name = name;
-                        }
+                        s.done(a, answer, |s, _, ()| {
+                            if let Some(e) = &mut s.editor {
+                                e.name = name;
+                            }
+                        });
                     },
                 );
             }
             (Task::Delete { target: Target::Environment, .. }, Some(id)) => self.work(
                 move |api| api.remove_environment(id),
-                |s, a, answer| {
-                    if s.done(a, answer).is_some() {
-                        s.leave(a, Leave::Environments);
-                    }
-                },
+                |s, a, answer| s.done(a, answer, |s, a, ()| s.leave(a, Leave::Environments)),
             ),
             (Task::Delete { target: Target::Building(id), .. }, Some(_)) => {
                 let id = *id;
                 self.work(
                     move |api| api.remove_building(id),
                     move |s, a, answer| {
-                        if s.done(a, answer).is_none() {
-                            return;
-                        }
-                        let Some(e) = &mut s.editor else { return };
-                        e.forget(id);
-                        // What the diagram had of it is written out of it.
-                        if e.edited() {
-                            s.save(false);
-                        }
+                        s.done(a, answer, |s, _, ()| {
+                            let Some(e) = &mut s.editor else { return };
+                            e.forget(id);
+                            // What the diagram had of it is written out of it.
+                            if e.edited() {
+                                s.save(false);
+                            }
+                        });
                     },
                 );
             }
@@ -230,21 +228,26 @@ impl App {
     }
 
     /// Closes the dialog when it is done, and says in it why not when it is not.
-    fn done<T>(&mut self, a: &mut Act, answer: Result<T, ApiError>) -> Option<T> {
+    fn done<T>(
+        &mut self,
+        a: &mut Act,
+        answer: Result<T, ApiError>,
+        then: impl FnOnce(&mut App, &mut Act, T),
+    ) {
         match answer {
             Ok(what) => {
-                self.question = None;
-                Some(what)
+                let leaving = self.question.take().and_then(|q| q.leaving);
+                then(self, a, what);
+                if let Some(to) = leaving {
+                    self.leave_when_saved(a, to);
+                }
             }
-            Err(ApiError::SignedOut) => {
-                self.session_ended(a);
-                None
-            }
+            Err(ApiError::SignedOut) => self.session_ended(a),
             Err(why) => {
                 if let Some(q) = &mut self.question {
-                    (q.sending, q.error) = (false, Some(why.to_string()));
+                    (q.sending, q.leaving) = (false, None);
+                    q.error = Some(why.to_string());
                 }
-                None
             }
         }
     }

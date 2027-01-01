@@ -57,7 +57,7 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
             let lost =
                 matches!(s.editor.as_ref().map(|e| &e.save), Some(Save::Failed(_) | Save::Changed));
             let first = (lost && matches!(target, Target::Building(_)))
-                .then(|| "The diagram isn't saved. Save it first, then delete the building.");
+                .then_some("The diagram isn't saved. Save it first, then delete the building.");
             let words = first.map_or_else(|| format!("{} {rest}", experiments(runs)), String::from);
             let named = col()
                 .w_full()

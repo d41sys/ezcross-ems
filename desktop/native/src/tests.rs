@@ -59,7 +59,10 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         return (200, found.clone());
     }
     if let ("DELETE", Some(id)) = (method, building("")) {
-        b.buildings.retain(|b| b["id"] != id);
+        let Some(at) = b.buildings.iter().position(|b| b["id"] == id) else {
+            return (404, json!({ "detail": "Building not found" }));
+        };
+        b.buildings.remove(at);
         return (204, Value::Null);
     }
     if let ("PUT", Some(id)) = (method, building("/parameters")) {
@@ -372,6 +375,9 @@ fn a_building_that_is_added_joins_a_diagram_that_is_being_edited() {
     let on_diagram = |s: &App| {
         s.editor.as_ref().unwrap().diagram.board.items.iter().any(|i| i.id == "building-3")
     };
+    rt.update(|s, _| {
+        s.editor.as_mut().unwrap().site.buildings[1].name = "Building 1".into();
+    });
     // The edit can not be saved yet, and is not lost.
     backend.lock().unwrap().refuses = Some(503);
     move_house(&mut rt, 40.0);
@@ -391,7 +397,7 @@ fn a_building_that_is_added_joins_a_diagram_that_is_being_edited() {
         json!({ "building-1": { "x": 100.0, "y": 530.0 } })
     );
     let b = backend.lock().unwrap();
-    assert_eq!((&b.buildings[2]["name"], b.writes), (&json!("Building 3"), 1));
+    assert_eq!((&b.buildings[2]["name"], b.writes), (&json!("Building 2"), 1));
 }
 
 #[test]
@@ -921,6 +927,56 @@ fn a_building_is_deleted_with_what_the_diagram_had_of_it() {
     assert_eq!(kept["customEdges"], json!([]));
     assert_eq!(kept["nodePositions"].get("building-2"), None);
     assert_eq!(kept["buildingNodePositions"].get("2"), None);
+}
+
+#[test]
+fn a_building_that_is_gone_already_can_be_deleted() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().buildings.remove(1);
+    rt.update(|s, _| s.ask_to_delete(Target::Building(2)));
+    until(&mut rt, App::can_do);
+    rt.update(|s, a| s.do_it(a));
+    until(&mut rt, |s| s.question.is_none());
+    assert_eq!(editor(rt.state()).site.buildings.len(), 1);
+}
+
+#[test]
+fn the_person_leaves_once_the_new_name_is_saved() {
+    let (backend, mut rt) = opened();
+    let rename = |rt: &mut Runtime<App>, name: &str| {
+        rt.update(|s, a| {
+            s.rename_environment();
+            s.type_name(name);
+            s.do_it(a);
+            assert!(!s.may_leave(a, Leave::Quit), "quitting would lose the name");
+            s.leave_when_saved(a, Leave::SignIn);
+        });
+    };
+    backend.lock().unwrap().refuses = Some(500);
+    rename(&mut rt, "South");
+    until(&mut rt, |s| s.question.as_ref().unwrap().error.is_some());
+    assert_eq!(rt.state().screen, Screen::Diagram, "why it isn't saved is to be read");
+
+    backend.lock().unwrap().refuses = None;
+    rename(&mut rt, "West");
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+    assert_eq!(backend.lock().unwrap().about.as_ref().unwrap()["name"], "West");
+}
+
+#[test]
+fn the_person_leaves_once_the_new_environment_is_made() {
+    let (backend, mut rt) = start();
+    rt.update(|s, a| s.sign_in(a));
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    rt.update(|s, a| {
+        s.new_environment();
+        s.type_name("North");
+        s.do_it(a);
+        s.leave_when_saved(a, Leave::SignIn);
+    });
+    assert_eq!(rt.state().screen, Screen::Environments);
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+    assert_eq!(backend.lock().unwrap().about.as_ref().unwrap()["name"], "North");
 }
 
 #[test]

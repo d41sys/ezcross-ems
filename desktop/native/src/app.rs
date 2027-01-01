@@ -625,7 +625,12 @@ impl App {
             return;
         }
         e.writing = true;
-        let (environment, name) = (e.id, format!("Building {}", e.site.buildings.len() + 1));
+        let taken = |name: &str| e.site.buildings.iter().any(|b| b.name == name);
+        let mut number = 1;
+        while taken(&format!("Building {number}")) {
+            number += 1;
+        }
+        let (environment, name) = (e.id, format!("Building {number}"));
         self.work(
             move |api| api.add_building(environment, &name, at),
             move |s, a, answer| {
@@ -788,8 +793,12 @@ impl App {
     }
 
     /// Whether the person can go `to` now. When the diagram is not saved it is saved first, and
-    /// they go there once it is.
+    /// they go there once it is. What they said in a dialog is answered first too.
     pub fn may_leave(&mut self, a: &mut Act, to: Leave) -> bool {
+        if let Some(q) = self.question.as_mut().filter(|q| q.sending) {
+            q.leaving = Some(to);
+            return false;
+        }
         // After a session ended the diagram waits for the next one, and can not be saved now.
         if self.screen != Screen::Diagram {
             return true;
