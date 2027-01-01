@@ -414,7 +414,9 @@ impl App {
             (e.writing, e.find.asking, e.sending) = (false, false, false);
             e.panel.ask_again();
             e.experiments.ask_again();
-            // The next session saves the diagram.
+            // The next session saves the diagram. Where the person was going is forgotten: the app
+            // would close by itself once they are in again.
+            e.stay();
             a.cancel_after("save");
             if e.save == Save::Saving {
                 e.save = Save::Waiting;

@@ -707,6 +707,16 @@ fn an_edit_outlives_a_session_that_ends_while_it_is_being_saved() {
 }
 
 #[test]
+fn a_person_who_was_leaving_when_the_session_ended_stays_after_the_next_sign_in() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(401);
+    move_house(&mut rt, 40.0);
+    rt.update(|s, a| s.leave_when_saved(a, Leave::Environments));
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+    the_move_is_saved_by_the_next_session(&backend, &mut rt);
+}
+
+#[test]
 fn an_edit_is_not_sent_between_two_sessions() {
     let (backend, mut rt) = opened();
     move_house(&mut rt, 40.0);
