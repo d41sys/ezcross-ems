@@ -256,6 +256,8 @@ pub struct App {
     /// Grows when the person goes elsewhere. An answer to a question of an earlier visit is
     /// dropped.
     visit: u64,
+    /// Grows when a session ends.
+    session: u64,
 }
 
 /// A building of the site as a place to go to.
@@ -291,6 +293,7 @@ impl App {
             stage: Stage::default(),
             owner: String::new(),
             visit: 0,
+            session: 0,
         }
     }
 
@@ -322,12 +325,26 @@ impl App {
         ask: impl FnOnce(&Api) -> T + Send + 'static,
         then: impl FnOnce(&mut App, &mut Act, T) + Send + 'static,
     ) {
+        let visit = self.visit;
+        self.work_anywhere(ask, move |s, a, answer| {
+            if s.visit == visit {
+                then(s, a, answer);
+            }
+        });
+    }
+
+    /// Like `work`, but the answer also finds a person who has gone elsewhere in this session.
+    pub fn work_anywhere<T: Send + 'static>(
+        &self,
+        ask: impl FnOnce(&Api) -> T + Send + 'static,
+        then: impl FnOnce(&mut App, &mut Act, T) + Send + 'static,
+    ) {
         let link = self.link.clone().expect("`start` runs before anything asks");
-        let (api, visit) = (self.api.clone(), self.visit);
+        let (api, session) = (self.api.clone(), self.session);
         std::thread::spawn(move || {
             let answer = ask(&api);
             link.send(move |s, a| {
-                if s.visit == visit {
+                if s.session == session {
                     then(s, a, answer);
                 }
             });
@@ -343,6 +360,7 @@ impl App {
     }
 
     fn show_sign_in(&mut self, a: &mut Act) {
+        self.session += 1;
         self.go(Screen::SignIn);
         a.focus("email:input");
     }

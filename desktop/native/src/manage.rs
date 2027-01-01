@@ -296,10 +296,10 @@ impl App {
                     },
                 );
             }
-            (Task::Copy { source, name }, open) => {
+            (Task::Copy { source, name }, _) => {
                 let (source, name) = (*source, name.trim().to_string());
                 let copy = name.clone();
-                self.work(
+                self.work_anywhere(
                     move |api| api.copy_environment(source, &copy),
                     move |s, a, answer| {
                         s.look_again(&answer);
@@ -314,7 +314,7 @@ impl App {
                             let id = made.id;
                             // The original is closed first: nothing can be changed in it while
                             // the copy is read.
-                            if open.is_some() {
+                            if s.editor.is_some() {
                                 s.leave(a, Leave::Environments);
                             } else if let Listing::Ready(list) = &mut s.list {
                                 list.push(made);
@@ -348,7 +348,8 @@ impl App {
                     "transformer_capacity_kw": capacity.value() });
                 self.work(
                     move |api| api.set_community(environment, id, &body, &joins, &leaves),
-                    |s, a, (now, answer)| {
+                    move |s, a, (now, answer)| {
+                        let lost = matches!(answer, Err(ApiError::NoAnswer));
                         if let (Some(now), Some(e)) = (now, &mut s.editor) {
                             // It is there even when a building is refused: it is not made twice,
                             // and what was done of it can be undone.
@@ -369,6 +370,9 @@ impl App {
                             e.take_community(now);
                         }
                         s.done(a, answer, |_, _, ()| {});
+                        if lost {
+                            s.read_communities(environment);
+                        }
                     },
                 );
             }
@@ -437,6 +441,21 @@ impl App {
         if self.editor.is_none() && matches!(answer, Err(ApiError::NoAnswer)) {
             self.load();
         }
+    }
+
+    /// Shows the communities that the backend has: one may have been made without an answer.
+    fn read_communities(&mut self, environment: i64) {
+        self.work(
+            move |api| api.communities(environment),
+            |s, a, answer| match (answer, &mut s.editor) {
+                (Ok(all), Some(e)) => {
+                    e.site.communities = all;
+                    e.show_site();
+                }
+                (Err(ApiError::SignedOut), _) => s.session_ended(a),
+                _ => {}
+            },
+        );
     }
 
     /// Closes the dialog when it is done, and says in it why not when it is not.

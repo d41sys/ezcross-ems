@@ -27,6 +27,8 @@ struct Backend {
     refuses: Option<u16>,
     /// It does what it is asked next, and does not answer.
     silent: bool,
+    /// A copy is not made while this is on.
+    holds_copies: bool,
     /// How often it refused.
     refused: usize,
     writes: usize,
@@ -204,6 +206,7 @@ fn community(b: &mut Backend, method: &str, rest: &str, body: &Value) -> (u16, V
     let mut ids = rest.split('/').filter_map(|part| part.parse::<i64>().ok());
     let (id, building) = (ids.next().unwrap(), ids.next());
     let at = b.communities.iter().position(|c| c["id"] == id).unwrap();
+    let no_building = || (404, json!({ "detail": "Building not found" }));
     let out = |c: &mut Value, id: i64| {
         c["building_ids"].as_array_mut().unwrap().retain(|of| *of != id);
     };
@@ -214,11 +217,12 @@ fn community(b: &mut Backend, method: &str, rest: &str, body: &Value) -> (u16, V
         ("POST", _) => {
             let building = body["building_id"].as_i64().unwrap();
             if b.barred == Some(building) {
-                return (404, json!({ "detail": "Building not found" }));
+                return no_building();
             }
             b.communities.iter_mut().for_each(|c| out(c, building));
             b.communities[at]["building_ids"].as_array_mut().unwrap().push(building.into());
         }
+        (_, Some(building)) if b.barred == Some(building) => return no_building(),
         (_, Some(building)) => out(&mut b.communities[at], building),
         _ => {
             b.communities.remove(at);
@@ -249,6 +253,9 @@ fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
     let mut body = vec![0; length];
     read.read_exact(&mut body).ok()?;
     let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    while path.ends_with("/copy") && backend.lock().unwrap().holds_copies {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     let (status, value) = {
         let mut backend = backend.lock().unwrap();
         let silent = std::mem::take(&mut backend.silent);
@@ -283,6 +290,7 @@ fn start() -> (Shared, Runtime<App>) {
         addresses: Vec::new(),
         refuses: None,
         silent: false,
+        holds_copies: false,
         refused: 0,
         writes: 0,
         communities: Vec::new(),
@@ -295,7 +303,8 @@ fn start() -> (Shared, Runtime<App>) {
     let shared = backend.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            serve(stream, &shared);
+            let shared = shared.clone();
+            std::thread::spawn(move || serve(stream, &shared));
         }
     });
     let mut app = App::new(&address);
@@ -1211,6 +1220,45 @@ fn a_copy_does_not_keep_the_person_waiting() {
 }
 
 #[test]
+fn a_copy_is_told_to_who_opened_another_environment_and_to_nobody_after_the_session() {
+    let (backend, mut rt) = opened();
+    let hold = |on| backend.lock().unwrap().holds_copies = on;
+    let copy = |s: &mut App, a: &mut Act| {
+        s.copy_environment(7, "Street");
+        s.do_it(a);
+        s.close_question();
+    };
+    hold(true);
+    rt.update(|s, a| {
+        copy(s, a);
+        s.leave(a, Leave::Environments);
+    });
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    rt.update(|s, _| s.open(7));
+    until(&mut rt, |s| s.editor.is_some());
+    assert!(rt.state().toasts.is_empty(), "the copy is still being made");
+    hold(false);
+    until(&mut rt, |s| !s.toasts.is_empty());
+    assert_eq!(editor(rt.state()).id, 7, "the person stays where they are");
+
+    hold(true);
+    backend.lock().unwrap().about = Some(json!({ "name": "Street", "status": "DRAFT" }));
+    rt.update(|s, a| {
+        s.toasts.clear();
+        copy(s, a);
+        s.leave(a, Leave::SignIn);
+        s.password = "demo1234".into();
+        s.sign_in(a);
+    });
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    hold(false);
+    until(&mut rt, |_| backend.lock().unwrap().about.as_ref().unwrap()["id"] == 8);
+    let made = Instant::now();
+    until(&mut rt, |_| made.elapsed() > Duration::from_millis(100));
+    assert!(rt.state().toasts.is_empty());
+}
+
+#[test]
 fn a_copy_of_the_open_environment_waits_until_it_is_saved() {
     let (backend, mut rt) = opened();
     backend.lock().unwrap().refuses = Some(500);
@@ -1504,4 +1552,44 @@ fn a_community_that_is_half_made_is_not_made_twice() {
     assert!(rt.state().question.is_none());
     assert_eq!(communities(rt.state()), [("North".into(), vec![2])]);
     assert_eq!(backend.lock().unwrap().communities.len(), 1);
+}
+
+#[test]
+fn a_building_that_was_taken_out_of_a_half_saved_community_can_be_put_back() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, _| {
+        s.ask_about_community(None);
+        s.type_name("North");
+        s.pick_member(1);
+        s.pick_member(2);
+    });
+    answered(&mut rt);
+    backend.lock().unwrap().barred = Some(2);
+    rt.update(|s, _| {
+        s.ask_about_community(Some(1));
+        s.pick_member(1);
+        s.pick_member(2);
+    });
+    answered(&mut rt);
+    assert_eq!(communities(rt.state()), [("North".into(), vec![2])]);
+
+    backend.lock().unwrap().barred = None;
+    rt.update(|s, _| s.pick_member(1));
+    answered(&mut rt);
+    assert_eq!(communities(rt.state()), [("North".into(), vec![1])]);
+}
+
+#[test]
+fn a_community_whose_answer_is_lost_is_shown_when_it_was_made() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, _| {
+        s.ask_about_community(None);
+        s.type_name("North");
+        s.pick_member(1);
+    });
+    backend.lock().unwrap().silent = true;
+    answered(&mut rt);
+    let why = rt.state().question.as_ref().unwrap().error.clone().unwrap();
+    assert!(why.contains("may have been made"), "{why}");
+    until(&mut rt, |s| communities(s) == [("North".into(), vec![])]);
 }
