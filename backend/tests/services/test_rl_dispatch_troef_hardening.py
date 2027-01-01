@@ -687,7 +687,7 @@ def test_lec_profile_from_metadata_defaults_and_validation() -> None:
 @pytest.mark.asyncio
 async def test_execute_lec_run_happy_path_and_invalid_config_rejection() -> None:
     lec_runner, _ = _load_lec_runner()
-    fake_db = MagicMock()
+    fake_db = AsyncMock()
     fake_lec = SimpleNamespace(id=5, environment_id=10, topologies={})
 
     base_metadata = {

@@ -7,7 +7,6 @@ from itertools import batched
 from typing import NamedTuple
 
 from sqlalchemy import case, insert, inspect, select
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -19,12 +18,10 @@ from app.models.config_parameter import ConfigParameter
 from app.models.enums import EnvironmentStatus
 from app.models.environment import Environment
 from app.models.lec import LEC
-from app.repositories.environment import get_environment
 
 # An id is three of the 32,767 values that one statement may have.
 _IDS_AT_ONCE = 5000
 _OWN_COLUMNS = frozenset({"id", "created_at", "updated_at"})
-_SERIALIZATION_FAILURE = "40001"
 
 
 class CopiedEnvironment(NamedTuple):
@@ -96,28 +93,6 @@ async def _copy_owned[Row: (BuildingTimeSeries, ConfigParameter)](
         if scope is not None:
             rows = rows.where(ConfigParameter.scope == scope)
         await db.execute(insert(model).from_select([owner.key, *names], rows))
-
-
-async def lock_at_one_moment(
-    db: AsyncSession, environment_id: int, *, user_id: int
-) -> Environment | None:
-    """Lock an environment in a transaction that sees every table at the same moment.
-
-    Otherwise an edit during a copy would be only in the tables that are read after it.
-    What ``db`` did before is committed: a transaction keeps the isolation it began with.
-    """
-    await db.commit()
-    while True:
-        await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-        try:
-            return await get_environment(
-                db, environment_id, user_id=user_id, for_update=True
-            )
-        except DBAPIError as error:
-            # It changed while this waited for the lock: look at it as it is now.
-            if getattr(error.orig, "sqlstate", None) != _SERIALIZATION_FAILURE:
-                raise
-            await db.rollback()
 
 
 async def copy_environment(

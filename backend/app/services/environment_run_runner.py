@@ -412,6 +412,12 @@ async def _execute_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, Any]:
     else:
         selected_ids = [str(item) for item in raw_selected]
 
+    # Uploads take the same lock, so the files belong to what the tables say.
+    environment = await environment_repo.lock_at_one_moment(db, run.environment_id)
+    if environment is None:
+        raise ValueError(f"Environment {run.environment_id} not found")
+    await db.refresh(run)
+
     if run.algorithm == TROEF_LEC_ALGORITHM:
         if scope is not None:
             _validate_community_scope(scope, metadata, row_by_id, selected_ids)
@@ -437,12 +443,9 @@ async def _execute_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, Any]:
                 f" environment {run.environment_id}"
             )
 
-    environment = await environment_repo.get_environment(db, run.environment_id)
-    if environment is None:
-        raise ValueError(f"Environment {run.environment_id} not found")
     is_ai_dispatch = _is_ai_dispatch_algorithm(run.algorithm)
     price_values = _load_uploaded_prices(environment) if is_ai_dispatch else None
-    site_profiles: tuple[SiteProfile, SiteProfile] | None = None
+    profiles_by_row: dict[str, tuple[SiteProfile, SiteProfile]] = {}
 
     by_simulation_id: dict[str, Any] = {}
     profiles_by_year: dict[int, tuple[np.ndarray, np.ndarray]] = {}
@@ -467,7 +470,10 @@ async def _execute_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, Any]:
                 seen_years.add(year)
                 distinct_years.append(year)
 
-        if len(distinct_years) > 1:
+        if len(distinct_years) == 1:
+            year = distinct_years[0]
+            profiles_by_year[year] = await _load_scoped_profiles(db, building_id, year)
+        elif distinct_years:
             all_series = await timeseries_repo.list_building_timeseries(
                 db, building_id=building_id
             )
@@ -482,6 +488,19 @@ async def _execute_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, Any]:
                     by_year_kind.get((year, ProfileKind.PV)),
                 )
 
+        for row_id, year in resolved_years.items():
+            demand_values, pv_values = profiles_by_year[year]
+            profiles_by_row[row_id] = (
+                SiteProfile(demand_values, "building"),
+                SiteProfile(pv_values, "building"),
+            )
+    elif any(row_id in row_by_id for row_id in selected_ids):
+        site_profiles = await _load_site_profiles(db, environment)
+        profiles_by_row = dict.fromkeys(selected_ids, site_profiles)
+
+    # Saving and uploading do not have to wait until the rows are solved.
+    await db.commit()
+
     for row_id in selected_ids:
         row = row_by_id.get(row_id)
         if row is None:
@@ -491,19 +510,7 @@ async def _execute_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, Any]:
             continue
 
         row_copy = copy.deepcopy(row)
-        if building_id is not None:
-            year = resolved_years[row_id]
-            if year not in profiles_by_year:
-                profiles_by_year[year] = await _load_scoped_profiles(
-                    db, building_id, year
-                )
-            demand, pv = (
-                SiteProfile(values, "building") for values in profiles_by_year[year]
-            )
-        else:
-            if site_profiles is None:
-                site_profiles = await _load_site_profiles(db, environment)
-            demand, pv = site_profiles
+        demand, pv = profiles_by_row[row_id]
 
         # The solvers validate and copy the arrays, so rows can share them.
         profiles = (demand.values, pv.values)

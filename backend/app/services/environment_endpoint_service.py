@@ -318,7 +318,7 @@ class EnvironmentEndpointService:
     ) -> Environment:
         """Copy an environment with its site and inputs, or leave nothing behind."""
         # Uploads take the same lock, so the files match the metadata that lists them.
-        source = await environment_copy_repo.lock_at_one_moment(
+        source = await environment_repo.lock_at_one_moment(
             self._db, environment_id, user_id=user_id
         )
         if source is None:

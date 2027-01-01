@@ -5,9 +5,11 @@ Uses the real database and stores the site's CSV files in a temporary folder.
 
 from __future__ import annotations
 
+import asyncio
 import io
 from copy import deepcopy
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -16,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
 from app.models.building import Building
+from app.models.building_timeseries import BuildingTimeSeries
 from app.models.enums import BuildingType, ProfileKind, SimulationStatus
 from app.models.environment import Environment
 from app.models.environment_run import EnvironmentRun
@@ -24,9 +27,9 @@ from app.repositories import building as building_repo
 from app.repositories import building_timeseries as timeseries_repo
 from app.repositories import environment as environment_repo
 from app.repositories import environment_run as run_repo
-from app.services import environment_file_storage
+from app.services import environment_file_storage, environment_run_runner
 from app.services.environment_run_runner import run_environment_run
-from tests.conftest import TestSession
+from tests.conftest import TestSession, wait_until_blocking
 
 pytestmark = pytest.mark.db
 
@@ -557,3 +560,83 @@ async def test_scoped_run_loads_each_year_profile_once(
         assert refreshed.status == SimulationStatus.COMPLETED, refreshed.error_message
         assert set(refreshed.result_summary) == {"row-1", "row-2"}
         assert len(calls) == 2  # demand + PV for 2025, shared by both rows
+
+
+@pytest.mark.asyncio
+async def test_profiles_that_change_while_a_run_reads_them_are_not_mixed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with TestSession() as db:
+        env, building, _ = await _scoped_env_with_buildings(db, name="Edited halfway")
+        await _store_profiles(db, building, demand=5.0, pv=2.0)
+        read = timeseries_repo.get_building_timeseries
+
+        async def edited_after_the_first(*args: Any, **kwargs: Any) -> Any:
+            series = await read(*args, **kwargs)
+            if args[0] is db and kwargs["kind"] is ProfileKind.DEMAND:
+                async with TestSession() as other:
+                    await _store_profiles(other, building, demand=50.0, pv=20.0)
+            return series
+
+        monkeypatch.setattr(
+            timeseries_repo, "get_building_timeseries", edited_after_the_first
+        )
+        run = await _run_scoped(db, env, _scoped_metadata(building))
+
+        assert run.status == SimulationStatus.COMPLETED, run.error_message
+        series = run.result_summary["row-1"]["series"]
+        assert (set(series["demand"]), set(series["pv"])) == ({5.0}, {2.0})
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_waited_for_an_edit_uses_it() -> None:
+    async with TestSession() as db, TestSession() as other:
+        env, building, _ = await _scoped_env_with_buildings(db, name="Waits")
+        metadata = _scoped_metadata(building)
+        run = await run_repo.create_environment_run(
+            db,
+            environment_id=env.id,
+            algorithm="TROEF Building Model",
+            selected_simulation_ids=["row-1"],
+            input_metadata_snapshot=metadata,
+        )
+        (await other.get_one(Environment, env.id)).description = "Two streets"
+        for kind, level in ((ProfileKind.DEMAND, 5.0), (ProfileKind.PV, 2.0)):
+            other.add(
+                BuildingTimeSeries(
+                    building_id=building.id,
+                    kind=kind,
+                    year=2025,
+                    values=[level] * 8760,
+                    row_count=8760,
+                )
+            )
+        await other.flush()
+        running = asyncio.create_task(run_environment_run(run.id, db))
+        await wait_until_blocking(other)
+        await other.commit()
+        await running
+
+        assert run.status == SimulationStatus.COMPLETED, run.error_message
+        assert set(run.result_summary["row-1"]["series"]["demand"]) == {5.0}
+
+
+@pytest.mark.asyncio
+async def test_an_environment_can_be_saved_while_its_run_is_solved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with TestSession() as db:
+        env, building, _ = await _scoped_env_with_buildings(db, name="Saved meanwhile")
+        await _store_profiles(db, building, demand=5.0, pv=2.0)
+        solve = environment_run_runner._solve_single_row
+        locked: list[bool] = []
+
+        def watched(*args: Any) -> dict[str, Any]:
+            locked.append(db.in_transaction())
+            return solve(*args)
+
+        monkeypatch.setattr(environment_run_runner, "_solve_single_row", watched)
+        run = await _run_scoped(db, env, _scoped_metadata(building))
+
+        assert run.status == SimulationStatus.COMPLETED, run.error_message
+        assert locked == [False]
