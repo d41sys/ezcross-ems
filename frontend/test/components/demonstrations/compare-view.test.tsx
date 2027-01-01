@@ -148,16 +148,14 @@ describe('CompareView', () => {
     })
   })
 
-  it('leaves a value that a run did not report out of the savings', () => {
-    const silent = makeExperiment(103, 'Silent', { total_cost_eur: 150, peak_import_kw: 40 })
-    useExperimentsV2.setState({ compareSel: [102, 103] })
-    mockUseDemoRuns.mockReturnValue({ runs: [makeDemoRun(milpExp), makeDemoRun(silent)], loading: false, error: null, reload: vi.fn() })
-    mockGetExperiment.mockImplementation((id: number) => Promise.resolve(id === 102 ? milpExp : silent))
-
+  it('does not call the lowest energy cost the best, as algorithms can use different prices', () => {
     render(<CompareView token="test-token" />)
 
-    expect(screen.getAllByText('Peak reduction').length).toBe(2)
-    expect(screen.queryByText(/Baseline import/)).not.toBeInTheDocument()
+    const row = (name: string) => screen.getByRole('cell', { name }).closest('tr')!
+    expect(row('Grid import').querySelector('svg')).toBeInTheDocument()
+    expect(row('Energy cost').querySelector('svg')).not.toBeInTheDocument()
+    expect(screen.getByTestId('compare-delta-total_cost_eur-102')).toHaveTextContent('Δ −25.00 (−20.0%)')
+    expect(screen.getByText(/may not be comparable/)).toBeInTheDocument()
   })
 
   it('says the runs could not be loaded instead of that there are none', () => {

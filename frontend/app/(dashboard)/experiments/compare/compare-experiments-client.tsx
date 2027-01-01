@@ -24,16 +24,17 @@ const METRIC_LABELS: Record<string, string> = {
 const LOWER_IS_BETTER = new Set([
   'mae', 'rmse', 'mape', 'smape', 'wape', 'wql', 'pinball', 'crps',
   'grid_import_kwh', 'peak_import_kw', 'pv_curtailed_kwh', 'co2_kg',
-  'prosumer_bill', 'prosumer_bill_eur', 'total_cost_eur',
+  'prosumer_bill', 'prosumer_bill_eur',
 ])
 
 /**
  * No value of these is the best one: they describe the setup, or are right at a target. Coverage
- * should be near the width of its band, not as high as possible.
+ * should be near the width of its band, not as high as possible. Energy costs can be worked out
+ * with different prices.
  */
 const NEVER_BEST = new Set([
   'coverage', 'grid_export_kwh', 'pv_generation_kwh', 'bess_cycles',
-  'bill_baseline', 'bill_baseline_eur',
+  'bill_baseline', 'bill_baseline_eur', 'total_cost_eur',
 ])
 
 /** The value under the label of its metric: coverage is stored as a fraction. */
@@ -276,7 +277,8 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
                 Metrics comparison
               </CardTitle>
               <CardDescription>
-                ★ = best value for that metric. Lower is better for forecast errors, costs, bills, grid and peak import, curtailment and CO₂; higher is better for the rest. Coverage, grid export, PV generation and battery cycles have no best value.
+                ★ = best value for that metric. Lower is better for forecast errors, bills, grid and peak import, curtailment and CO₂; higher is better for the rest. Coverage, energy cost, grid export, PV generation and battery cycles have no best value.
+                {metricKeys.includes('total_cost_eur') && ' Algorithms can use different energy prices, so these costs may not be comparable.'}
               </CardDescription>
             </CardHeader>
             <CardContent>

@@ -27,11 +27,14 @@ it('marks the best value of each metric and says how far the other is from it', 
   }
   const starred = async (metric: string) => (await cells(metric)).map((text) => text?.includes('★'))
 
-  for (const metric of ['sMAPE %', 'WAPE %', 'Grid import kWh', 'MAE', 'R²', 'Energy cost €']) {
+  for (const metric of ['sMAPE %', 'WAPE %', 'Grid import kWh', 'MAE', 'R²']) {
     expect(await starred(metric), metric).toEqual([true, false])
   }
   // A band that covers everything is not better than one near its target.
   expect(await cells('Coverage %')).toEqual(['80.0000', '100.0000'])
+  // Algorithms can work out their cost with different prices.
+  expect(await starred('Energy cost €')).toEqual([false, false])
+  expect(screen.getByText(/may not be comparable/)).toBeInTheDocument()
   expect(await starred('CRPS')).toEqual([true, true])
   expect((await cells('sMAPE %'))[1]).toContain('+100.0%')
   // Nothing can be told as a share of 0.

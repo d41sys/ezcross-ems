@@ -73,8 +73,9 @@ except ImportError:
 # loads LightGBM's libomp (macOS). The aggregator is imported where a metalearn run needs it.
 METALEARN_AVAILABLE = importlib.util.find_spec("metalearn") is not None
 
-# Short KPI ids that experiments and schedules can have, and the KPIs they stand for.
+# Short and old KPI ids that experiments and schedules can have, and the KPIs they stand for.
 _KPI_SHORT_IDS = {
+    "cost_saving": "total_cost_eur",  # the cost, under the name it had before
     "peak_reduction": "peak_reduction_pct",
     "self_suff": "self_sufficiency_pct",
     "self_consumption": "self_consumption_pct",

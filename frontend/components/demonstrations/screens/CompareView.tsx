@@ -5,7 +5,7 @@
  *
  * Clean, unshadowed comparison interface with responsive, scalable load overlay chart.
  * Chip toggling over completed runs; best-per-metric highlighting;
- * real load-profile overlay; savings decomposed from metric deltas.
+ * real load-profile overlay.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -39,7 +39,6 @@ import { DashboardPageShell } from '@/components/layout'
 import { useExperimentsV2 } from '../store'
 import { useDemoRuns, type DemoRun } from '../shared/useDemoData'
 import { LiveOverlayChart } from '../charts'
-import { WaterfallRow } from '../shared/ui'
 import { getExperiment, type Experiment } from '@/lib/api/experiments'
 
 const SERIES = [
@@ -66,7 +65,8 @@ interface MetricDef {
   unit?: string
   digits?: number
   get: (r: DemoRun) => number | null
-  lowerIsBetter: boolean
+  /** Which value is the best one; null when none is. */
+  better: 'higher' | 'lower' | null
   fmt: (v: number) => string
 }
 
@@ -77,12 +77,13 @@ const kw = (v: number) => `${formatNumber(v, 1)} kW`
 const reported = (run: DemoRun, key: string): number | null => run.experiment.results?.metrics[key] ?? null
 
 const METRICS: MetricDef[] = [
-  { key: 'total_cost_eur', label: 'Energy cost', unit: '€', digits: 2, get: (r) => reported(r, 'total_cost_eur'), lowerIsBetter: true, fmt: formatCurrency },
-  { key: 'self_sufficiency_pct', label: 'Self-sufficiency', unit: '%', digits: 1, get: (r) => reported(r, 'self_sufficiency_pct'), lowerIsBetter: false, fmt: pct },
-  { key: 'peak_reduction_pct', label: 'Peak reduction', unit: '%', digits: 1, get: (r) => reported(r, 'peak_reduction_pct'), lowerIsBetter: false, fmt: pct },
-  { key: 'aggregator_margin_eur', label: 'Aggregator margin €/day', unit: '€', digits: 2, get: (r) => reported(r, 'aggregator_margin_eur'), lowerIsBetter: false, fmt: formatCurrency },
-  { key: 'grid_import_kwh', label: 'Grid import', unit: 'kWh', digits: 1, get: (r) => reported(r, 'grid_import_kwh'), lowerIsBetter: true, fmt: kwh },
-  { key: 'peak_import_kw', label: 'Peak import', unit: 'kW', digits: 1, get: (r) => reported(r, 'peak_import_kw'), lowerIsBetter: true, fmt: kw },
+  // No best cost: each algorithm fills in its own energy prices when the environment has none.
+  { key: 'total_cost_eur', label: 'Energy cost', unit: '€', digits: 2, get: (r) => reported(r, 'total_cost_eur'), better: null, fmt: formatCurrency },
+  { key: 'self_sufficiency_pct', label: 'Self-sufficiency', unit: '%', digits: 1, get: (r) => reported(r, 'self_sufficiency_pct'), better: 'higher', fmt: pct },
+  { key: 'peak_reduction_pct', label: 'Peak reduction', unit: '%', digits: 1, get: (r) => reported(r, 'peak_reduction_pct'), better: 'higher', fmt: pct },
+  { key: 'aggregator_margin_eur', label: 'Aggregator margin €/day', unit: '€', digits: 2, get: (r) => reported(r, 'aggregator_margin_eur'), better: 'higher', fmt: formatCurrency },
+  { key: 'grid_import_kwh', label: 'Grid import', unit: 'kWh', digits: 1, get: (r) => reported(r, 'grid_import_kwh'), better: 'lower', fmt: kwh },
+  { key: 'peak_import_kw', label: 'Peak import', unit: 'kW', digits: 1, get: (r) => reported(r, 'peak_import_kw'), better: 'lower', fmt: kw },
 ]
 
 export function CompareView({ token }: { token: string }) {
@@ -342,8 +343,8 @@ export function CompareView({ token }: { token: string }) {
                 const vals = selected.map(m.get)
                 const numeric = vals.filter((v): v is number => v != null)
                 const hasSpread = new Set(numeric).size > 1
-                const best = hasSpread
-                  ? (m.lowerIsBetter ? Math.min(...numeric) : Math.max(...numeric))
+                const best = hasSpread && m.better
+                  ? (m.better === 'lower' ? Math.min(...numeric) : Math.max(...numeric))
                   : null
                 const baselineVal = baselineIndex >= 0 ? vals[baselineIndex] : null
                 return (
@@ -357,7 +358,7 @@ export function CompareView({ token }: { token: string }) {
                           ? computeBaselineDelta(
                               v,
                               baselineVal,
-                              m.lowerIsBetter ? 'lower' : 'higher',
+                              m.better,
                               m.unit,
                               m.digits ?? 1,
                             )
@@ -404,6 +405,12 @@ export function CompareView({ token }: { token: string }) {
           </Table>
         )}
 
+        {selected.filter((run) => reported(run, 'total_cost_eur') != null).length > 1 && (
+          <Text size="sm" tone="soft" className="px-4">
+            Algorithms can use different energy prices, so these costs may not be comparable.
+          </Text>
+        )}
+
         {/* 3. Load profile overlay — scalable chart */}
         {selected.length > 0 && (
           <LoadProfileOverlayCard
@@ -412,9 +419,6 @@ export function CompareView({ token }: { token: string }) {
             loading={compareSel.some((id) => !detailsMap[id] && !failedIds.includes(id))}
           />
         )}
-
-        {/* 4. Savings waterfall */}
-        {selected.length > 1 && <SavingsWaterfall selected={selected} />}
       </div>
     </DashboardPageShell>
   )
@@ -496,89 +500,6 @@ function LoadProfileOverlayCard({
               }))}
             />
           )}
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
-
-/** Grid import and peak of the cheapest run against the dearest one. */
-function SavingsWaterfall({ selected }: { selected: DemoRun[] }) {
-  const byCost = selected
-    .filter((run) => reported(run, 'total_cost_eur') != null)
-    .sort((a, b) => reported(a, 'total_cost_eur')! - reported(b, 'total_cost_eur')!)
-  const bestRun = byCost[0]
-  const baselineRun = byCost[byCost.length - 1]
-  if (!bestRun || !baselineRun || bestRun.id === baselineRun.id) return null
-
-  const bestImport = reported(bestRun, 'grid_import_kwh')
-  const baseImport = reported(baselineRun, 'grid_import_kwh')
-  const bestPeak = reported(bestRun, 'peak_import_kw')
-  const basePeak = reported(baselineRun, 'peak_import_kw')
-  const totalMax = Math.max(baseImport ?? 0, bestImport ?? 0, 1e-9)
-
-  // Only what both runs reported: a missing value is not a saving of 0.
-  const importRows = bestImport == null || baseImport == null ? [] : [
-    {
-      label: `Baseline import · EXP-${baselineRun.id}`,
-      val: formatNumber(baseImport, 1),
-      l: '0%',
-      w: `${(baseImport / totalMax) * 100}%`,
-      c: 'var(--text-muted)',
-      tc: 'var(--text-default)',
-    },
-    {
-      label: `Optimised import · EXP-${bestRun.id}`,
-      val: formatNumber(bestImport, 1),
-      l: '0%',
-      w: `${(bestImport / totalMax) * 100}%`,
-      c: 'var(--interactive-primary-bg)',
-      tc: 'var(--text-default)',
-    },
-    {
-      label: 'Import reduction',
-      val: `${formatNumber(baseImport - bestImport, 1)} kWh`,
-      l: `${(bestImport / totalMax) * 100}%`,
-      w: `${Math.max(0, ((baseImport - bestImport) / totalMax) * 100)}%`,
-      c: 'color-mix(in srgb, var(--success-solid) 55%, transparent)',
-      tc: 'var(--success-foreground)',
-    },
-  ]
-  const peakRows = bestPeak == null || basePeak == null ? [] : [
-    {
-      label: 'Peak reduction',
-      val: `${formatNumber(basePeak - bestPeak, 1)} kW`,
-      l: '0%',
-      w: `${Math.min(100, Math.max(2, (Math.abs(basePeak - bestPeak) / Math.max(basePeak, 1e-9)) * 100))}%`,
-      c: 'color-mix(in srgb, var(--success-solid) 55%, transparent)',
-      tc: 'var(--success-foreground)',
-    },
-  ]
-  const rows = [...importRows, ...peakRows]
-  if (rows.length === 0) return null
-
-  return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle>{`Savings · EXP-${baselineRun.id} → EXP-${bestRun.id}`}</CardTitle>
-        <Text size="sm" tone="soft">
-          Grid import and peak: the run with the highest energy cost vs the one with the lowest.
-        </Text>
-      </CardHeader>
-      <CardContent>
-        <div className="flex flex-col gap-2.5">
-          {rows.map((row) => (
-            <WaterfallRow
-              key={row.label}
-              label={row.label}
-              value={row.val}
-              l={row.l}
-              w={row.w}
-              c={row.c}
-              tc={row.tc}
-              offset
-            />
-          ))}
         </div>
       </CardContent>
     </Card>

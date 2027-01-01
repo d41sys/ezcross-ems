@@ -24,10 +24,10 @@ def test_a_cost_is_stored_as_a_cost_and_every_offered_kpi_is_known() -> None:
         metadata=AlgorithmMetadata(name="test"),
     )
 
-    # What the experiment form offers, then a short id and two that no optimisation has.
+    # What the experiment form offers, then a short id, an old one and one that no optimisation has.
     assert _extract_kpis(solution, list(solution.scalars)) == solution.scalars
     assert _extract_kpis(solution, ["self_suff", "cost_saving", "rmse"]) == {
         "self_sufficiency_pct": 34.0,
-        "cost_saving": None,
+        "total_cost_eur": 300.0,
         "rmse": None,
     }

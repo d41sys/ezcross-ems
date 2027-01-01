@@ -8,44 +8,7 @@
 import { HelpCircle } from '@/components/ui/solar-icons'
 
 import { cn } from '@/lib/utils'
-import { Button, Text, ToggleGroup, ToggleGroupItem, Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui'
-
-/* ── WaterfallRow — plain and offset modes (spec §8.6 note) ───────────── */
-
-export function WaterfallRow({
-  label,
-  value,
-  l,
-  w,
-  c,
-  tc,
-  offset,
-}: {
-  label: string
-  value: string
-  /** left offset — required in offset mode, ignored in plain mode */
-  l?: string
-  w: string
-  /** bar colour (token `var(--…)`) */
-  c: string
-  /** value colour (token `var(--…)`) */
-  tc: string
-  offset?: boolean
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <Text size="sm" tone="soft" truncate className="w-52 shrink-0">
-        {label}
-      </Text>
-      <div aria-hidden className="relative h-5 min-w-0 flex-1 rounded-xs bg-(--surface-subtle)">
-        <div className="absolute inset-y-0 rounded-xs" style={{ left: offset ? l : 0, width: w, background: c }} />
-      </div>
-      <Text mono size="sm" weight="semibold" align="right" className="w-20 shrink-0 whitespace-nowrap" style={{ color: tc }}>
-        {value}
-      </Text>
-    </div>
-  )
-}
+import { Button, ToggleGroup, ToggleGroupItem, Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui'
 
 /* ── SegControl — single-select DS ToggleGroup ───────────────────────────
  * `stretch` makes it full-width; labels center inside each segment so they never wrap.
