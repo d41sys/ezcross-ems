@@ -46,6 +46,45 @@ describe('LecDetailDialog', () => {
     expect(await screen.findByLabelText('Transformer capacity')).toHaveValue(250)
   })
 
+  it('shows the capacity of the community, not an older parameter, and saves only what was changed', async () => {
+    vi.spyOn(envApi, 'getLecParameters').mockResolvedValue({
+      parameters: { 'lec.transformer_kw': 100, 'lec.type': 'REC', 'lec.tariff_zone': 'NL-1' },
+    })
+    vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])
+    const save = vi
+      .spyOn(envApi, 'setLecParameters')
+      .mockRejectedValueOnce(new Error('Transformer capacity must be more than 0 kW'))
+      .mockResolvedValue({ parameters: { 'lec.type': 'REC', 'lec.tariff_zone': 'NL-2' } })
+
+    render(<LecDetailDialog lec={lec} envId={7} token="token" onClose={() => {}} />)
+    await userEvent.click(screen.getByRole('tab', { name: /parameters/i }))
+    const zone = await screen.findByDisplayValue('NL-1')
+    expect(screen.getByLabelText('Transformer capacity')).toHaveValue(250)
+    const button = screen.getByRole('button', { name: 'Save parameters' })
+    expect(button).toBeDisabled()
+
+    fireEvent.change(zone, { target: { value: 'NL-2' } })
+    await userEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Transformer capacity must be more than 0 kW')
+    expect(zone).toHaveValue('NL-2')
+
+    await userEvent.click(button)
+    await waitFor(() => expect(button).toBeDisabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(save.mock.calls).toEqual(Array(2).fill(['token', 2, { 'lec.tariff_zone': 'NL-2' }]))
+  })
+
+  it('shows no form when the saved parameters could not be read', async () => {
+    vi.spyOn(envApi, 'getLecParameters').mockRejectedValue(new Error('offline'))
+    vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])
+
+    render(<LecDetailDialog lec={lec} envId={7} token="token" onClose={() => {}} />)
+    await userEvent.click(screen.getByRole('tab', { name: /parameters/i }))
+
+    expect(await screen.findByText(/saved parameters could not be loaded/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save parameters' })).not.toBeInTheDocument()
+  })
+
   it('creates buildings from an inline design-system form', async () => {
     vi.spyOn(envApi, 'getLecParameters').mockResolvedValue({ parameters: {} })
     vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])
