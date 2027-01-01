@@ -10,6 +10,7 @@ geojson = "1"
 # The map. It is 0.0.x and calls itself experimental, so the version is exact.
 mln-rs = { version = "=0.0.28", default-features = false, features = ["metal", "memory-cache"] }
 objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDate", "NSTimeZone"] }
 objc2-metal = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

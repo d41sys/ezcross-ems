@@ -3,6 +3,8 @@
 //! It talks to the backend over HTTP and keeps nothing of its own but the session, in the
 //! system's credential store.
 
+mod activity;
+mod activity_screen;
 mod api;
 mod app;
 mod compare;

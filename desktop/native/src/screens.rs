@@ -8,6 +8,7 @@ use weft_kit::{
     Tone,
 };
 
+use crate::activity_screen::activity;
 use crate::api::Environment;
 use crate::app::{App, Kinds, Listing, Screen};
 use crate::editor_screen::editor;
@@ -21,6 +22,7 @@ pub fn view(s: &App, cx: &Cx) -> El<App> {
         Screen::Starting => alone(Spinner::new("starting", "Starting").build(cx)),
         Screen::SignIn => sign_in(s, cx),
         Screen::Environments => shell::window(s, environments(s, cx), cx),
+        Screen::Activity => shell::window(s, activity(s, cx), cx),
         Screen::Diagram => match &s.editor {
             Some(e) => shell::window(s, editor(e, cx), cx),
             None => el(),
@@ -109,7 +111,7 @@ fn sign_in(s: &App, cx: &Cx) -> El<App> {
 }
 
 /// `Draft` of `DRAFT`, and the word of the web app for a community.
-fn plain(word: &str) -> String {
+pub fn plain(word: &str) -> String {
     if word == "LEC" {
         return "Energy community".into();
     }

@@ -4,11 +4,12 @@
 use std::fmt;
 use std::time::Duration;
 
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Error};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use ureq::http::{Method, Request, StatusCode};
 
+use crate::activity;
 use crate::shapes::LonLat;
 
 /// The most the backend gives in one answer to a list.
@@ -138,6 +139,53 @@ pub struct Experiment {
     pub kpis: Option<Value>,
     pub error_message: Option<String>,
     pub created_at: String,
+}
+
+/// A line of the activity log.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Change {
+    pub id: String,
+    pub category: String,
+    pub action: String,
+    pub object_type: String,
+    pub object_id: i64,
+    pub object_name: String,
+    pub status: Option<String>,
+    pub detail: Option<String>,
+    pub environment_id: Option<i64>,
+    pub environment_name: Option<String>,
+    pub schedule_id: Option<i64>,
+    pub actor_name: Option<String>,
+    /// In seconds since 1970.
+    #[serde(deserialize_with = "moment")]
+    pub occurred_at: i64,
+}
+
+fn moment<'de, D: Deserializer<'de>>(stamp: D) -> Result<i64, D::Error> {
+    let stamp = String::deserialize(stamp)?;
+    activity::moment(&stamp).ok_or_else(|| D::Error::custom(format!("{stamp} is no moment")))
+}
+
+/// A page of the activity log.
+#[derive(Deserialize)]
+pub struct Changes {
+    pub items: Vec<Change>,
+    /// How many all pages have.
+    pub total: usize,
+}
+
+/// `words` as they are written in an address.
+pub fn quoted(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    for byte in words.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte.into());
+            }
+            _ => out += &format!("%{byte:02X}"),
+        }
+    }
+    out
 }
 
 /// What a building took and gave, hour by hour in kW or day by day in kWh. All of them are as
@@ -550,6 +598,11 @@ impl Api {
         }
         let path = format!("/environments/{environment}/simulations");
         self.call(Method::POST, &path, Some(experiment)).map(|s: Started| s.id)
+    }
+
+    /// The changes that `query` asks for, the newest first.
+    pub fn activity(&self, query: &str) -> Result<Changes, ApiError> {
+        self.call(Method::GET, &format!("/activity?{query}"), None)
     }
 
     pub fn results(&self, experiment: i64) -> Result<Results, ApiError> {

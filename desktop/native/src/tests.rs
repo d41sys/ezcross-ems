@@ -38,6 +38,9 @@ struct Backend {
     experiments: Vec<Value>,
     /// How often the experiments were asked for.
     lists: usize,
+    changes: Vec<Value>,
+    /// What was asked of the activity log.
+    asked: Vec<String>,
 }
 
 type Shared = Arc<Mutex<Backend>>;
@@ -59,7 +62,13 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         b.refused += 1;
         return (status, json!({ "detail": "Not now." }));
     }
-    let path = path.split('?').next().unwrap();
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    if path == "/api/v1/activity" {
+        b.asked.push(query.into());
+        let skip = query.strip_prefix("skip=").unwrap().split('&').next().unwrap();
+        let page: Vec<_> = b.changes.iter().skip(skip.parse().unwrap()).take(25).collect();
+        return (200, json!({ "items": page, "total": b.changes.len() }));
+    }
     // The copy has the site of the original.
     let path = &path.replace("/environments/8", "/environments/7");
     let building =
@@ -1592,4 +1601,63 @@ fn a_community_whose_answer_is_lost_is_shown_when_it_was_made() {
     let why = rt.state().question.as_ref().unwrap().error.clone().unwrap();
     assert!(why.contains("may have been made"), "{why}");
     until(&mut rt, |s| communities(s) == [("North".into(), vec![])]);
+}
+
+fn change(kind: &str, of: i64) -> Value {
+    json!({ "id": format!("{kind}-{of}"), "category": kind, "action": "ran", "object_type": kind,
+        "object_id": of, "object_name": "Run", "environment_id": 7,
+        "occurred_at": "2026-12-05T10:00:00Z" })
+}
+
+fn log_read(rt: &mut Runtime<App>) {
+    until(rt, |s| matches!(s.activity.log, Loaded::Ready(_)) && !s.activity.reading);
+}
+
+#[test]
+fn the_log_is_read_by_page_and_by_what_is_chosen() {
+    let (backend, mut rt) = opened();
+    let asked = || backend.lock().unwrap().asked.last().cloned().unwrap();
+    backend.lock().unwrap().changes = (0..60).map(|i| change("dataset", i)).collect();
+    rt.update(|s, a| s.leave_when_saved(a, Leave::Activity));
+    log_read(&mut rt);
+    assert_eq!(asked(), "skip=0&limit=25");
+    press(&mut rt, "older");
+    log_read(&mut rt);
+    assert_eq!(asked(), "skip=25&limit=25");
+
+    // The page that is asked for is gone with what was on it.
+    backend.lock().unwrap().changes.truncate(20);
+    press(&mut rt, "older");
+    log_read(&mut rt);
+    assert_eq!(rt.state().activity.page, 0);
+
+    rt.update(|s, a| {
+        s.turn_to(1);
+        s.narrow(|x| (x.kind, x.environment) = (Some(1), Some(7)));
+        s.look_for(a, " Café & co ".into());
+    });
+    until(&mut rt, |_| asked().contains("&q="));
+    log_read(&mut rt);
+    assert_eq!(
+        asked(),
+        "skip=0&limit=25&category=simulation&environment_id=7&q=Caf%C3%A9%20%26%20co"
+    );
+}
+
+#[test]
+fn the_log_opens_an_experiment_in_its_environment_once_the_diagram_is_saved() {
+    let (backend, mut rt) = opened();
+    {
+        let mut b = backend.lock().unwrap();
+        b.changes = vec![change("simulation", 2), change("dataset", 1)];
+        b.experiments = vec![done(1, "One"), done(2, "Two")];
+    }
+    move_house(&mut rt, 40.0);
+    press(&mut rt, "activity");
+    log_read(&mut rt);
+    assert_eq!(backend.lock().unwrap().writes, 1, "the diagram is saved first");
+    press(&mut rt, "change-simulation-2");
+    until(&mut rt, |s| {
+        s.editor.as_ref().is_some_and(|e| e.experiments.chosen().is_some_and(|one| one.id == 2))
+    });
 }

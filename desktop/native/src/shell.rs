@@ -8,7 +8,7 @@ use weft::prelude::*;
 use weft::{Cross, Icon, Side, Size};
 use weft_kit::{Button, Dropdown};
 
-use crate::app::{App, Editor, Leave, Tab};
+use crate::app::{App, Editor, Leave, Screen, Tab};
 use crate::icons::art;
 use crate::ui::{self, CARD, CONTROL, GAP};
 
@@ -58,24 +58,26 @@ pub fn bare_bar() -> El<App> {
 fn bar(s: &App, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let open = s.editor.as_ref();
-    let home = tab(open.is_none(), cx)
-        .key("home")
-        .pad_xy(10.0, 0.0)
-        .child(
-            icon(Builtin::Home)
-                .size(14.0)
-                .color(if open.is_none() { ui::chosen(t).ink } else { t.colors.text_body })
-                .el(),
+    let place = |key: &str, words: &str, glyph: Icon, (at, to): (Screen, Leave)| {
+        let on = s.screen == at;
+        let picture = icon(glyph).size(14.0);
+        let place = tab(on, cx)
+            .key(key.to_string())
+            .pad_xy(10.0, 0.0)
+            .child(picture.color(if on { ui::chosen(t).ink } else { t.colors.text_body }).el())
+            .child(tab_words(words, on, cx));
+        ui::pressable(place, words, cx).selected(on).pressed_scale(0.97).on_press_with(
+            move |s: &mut App, a| {
+                if s.screen != at {
+                    s.leave_when_saved(a, to);
+                }
+            },
         )
-        .child(tab_words("Home", open.is_none(), cx));
-    let home = ui::pressable(home, "Home", cx)
-        .selected(open.is_none())
-        .pressed_scale(0.97)
-        .on_press_with(|s: &mut App, a| {
-            if s.editor.is_some() {
-                s.leave_when_saved(a, Leave::Environments);
-            }
-        });
+    };
+    let home = (Screen::Environments, Leave::Environments);
+    let home = place("home", "Home", Builtin::Home.into(), home);
+    let log = (Screen::Activity, Leave::Activity);
+    let log = place("activity", "Activity", art("history"), log);
     let opened = open.map(|e| {
         let close = ui::tool("close", "Close", Builtin::Close, cx, |b| {
             b.on_press(|s: &mut App, a| s.leave_when_saved(a, Leave::Environments))
@@ -100,6 +102,7 @@ fn bar(s: &App, cx: &Cx) -> El<App> {
         .child(icon(MARK.clone()).size(18.0).original_colors().el())
         .child(el().size(1.0, 14.0).shrink(0.0).fill(t.colors.line_strong))
         .child(home)
+        .child(log)
         .children(opened)
         .child(el().grow(1.0))
         .child(account(s, cx))
