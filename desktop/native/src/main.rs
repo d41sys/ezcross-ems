@@ -5,6 +5,7 @@
 
 mod api;
 mod app;
+mod compare;
 mod details;
 mod diagram;
 mod editor_screen;

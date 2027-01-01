@@ -799,6 +799,11 @@ impl App {
             q.leaving = Some(to);
             return false;
         }
+        let form = self.editor.as_mut().and_then(|e| e.experiments.form.as_mut());
+        if let Some(form) = form.filter(|form| form.sending) {
+            form.leaving = Some(to);
+            return false;
+        }
         // After a session ended the diagram waits for the next one, and can not be saved now.
         if self.screen != Screen::Diagram {
             return true;

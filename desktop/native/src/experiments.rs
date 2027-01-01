@@ -9,7 +9,7 @@ use weft::prelude::*;
 use weft_kit::NumberModel;
 
 use crate::api::{ApiError, Experiment, Results, Status};
-use crate::app::{App, Loaded, Screen, Tab};
+use crate::app::{App, Leave, Loaded, Screen, Tab};
 
 /// How long an experiment that is under way is left alone before it is asked about again, as in
 /// the web app.
@@ -17,6 +17,8 @@ const ASK_AGAIN: f32 = 2.0;
 pub const DAY: usize = 24;
 pub const WEEK: usize = 7 * DAY;
 pub const YEAR: usize = 365 * DAY;
+/// As many as are compared at once, as in the web app.
+pub const MOST_COMPARED: usize = 3;
 /// With more hours than this, all of them are shown day by day.
 const HOURS_AT_MOST: usize = 2 * WEEK;
 
@@ -110,6 +112,8 @@ pub struct Form {
     /// It is being asked for.
     pub sending: bool,
     pub error: Option<String>,
+    /// Where the person goes once it runs.
+    pub leaving: Option<Leave>,
 }
 
 impl Form {
@@ -139,6 +143,12 @@ pub struct Experiments {
     pub lost: Option<String>,
     /// The one that is looked at, in place of the list.
     pub chosen: Option<i64>,
+    /// Those to be compared, in the order in which the person chose them.
+    pub picked: Vec<i64>,
+    /// They are looked at side by side, in place of the list.
+    pub comparing: bool,
+    /// The one of them that the others are measured against, when it is not the first.
+    pub base: Option<i64>,
     /// What is looked for in the list.
     pub query: String,
     /// Of each finished one that was looked at.
@@ -161,15 +171,48 @@ impl Experiments {
         }
     }
 
+    fn with_id(&self, id: i64) -> Option<&Experiment> {
+        self.all().iter().find(|x| x.id == id)
+    }
+
     pub fn chosen(&self) -> Option<&Experiment> {
-        self.all().iter().find(|x| Some(x.id) == self.chosen)
+        self.with_id(self.chosen?)
+    }
+
+    pub fn compared(&self) -> Vec<&Experiment> {
+        self.picked.iter().filter_map(|id| self.with_id(*id)).collect()
+    }
+
+    /// The place of the baseline among those that are compared.
+    pub fn base(&self) -> usize {
+        self.picked.iter().position(|id| Some(*id) == self.base).unwrap_or(0)
+    }
+
+    /// Takes one to be compared, or leaves it out.
+    pub fn pick(&mut self, id: i64, on: bool) {
+        self.picked.retain(|one| *one != id);
+        if on && self.picked.len() < MOST_COMPARED {
+            self.picked.push(id);
+        }
+    }
+
+    /// Another list may have some of them no more.
+    fn take(&mut self, list: Vec<Experiment>) {
+        self.list = Loaded::Ready(list);
+        if self.chosen().is_none() {
+            self.chosen = None;
+        }
+        let mut picked = std::mem::take(&mut self.picked);
+        picked.retain(|id| self.with_id(*id).is_some());
+        self.comparing &= picked.len() > 1;
+        self.picked = picked;
     }
 
     /// The session ended: what was asked with it is not answered.
     pub fn ask_again(&mut self) {
         self.results.retain(|_, r| matches!(r, Loaded::Ready(_)));
         if let Some(form) = &mut self.form {
-            form.sending = false;
+            (form.sending, form.leaving) = (false, None);
         }
     }
 
@@ -210,12 +253,7 @@ impl App {
                 }
                 x.lost = None;
                 match answer {
-                    Ok(list) => {
-                        if list.iter().all(|one| Some(one.id) != x.chosen) {
-                            x.chosen = None;
-                        }
-                        x.list = Loaded::Ready(list);
-                    }
+                    Ok(list) => x.take(list),
                     Err(ApiError::SignedOut) => return s.session_ended(a),
                     // What is known stays on the screen, and it is asked again.
                     Err(why) if x.all().iter().any(|one| one.status.under_way()) => {
@@ -244,30 +282,46 @@ impl App {
         self.read_results();
     }
 
-    /// Reads what came of the chosen experiment, when that is not known.
+    /// Puts those that are picked side by side.
+    pub fn compare(&mut self) {
+        self.experiments(|x| {
+            x.comparing = x.picked.len() > 1;
+            x.hover = None;
+        });
+        self.read_results();
+    }
+
+    /// Reads what came of the experiments that are looked at, where that is not known.
     fn read_results(&mut self) {
         let Some(x) = self.editor.as_mut().map(|e| &mut e.experiments) else { return };
-        let Some(one) = x.chosen() else { return };
-        let id = one.id;
-        if one.status != Status::Completed || x.results.contains_key(&id) {
-            return;
+        let looked_at = match x.chosen() {
+            Some(one) => vec![one],
+            None if x.comparing => x.compared(),
+            None => return,
+        };
+        let unread: Vec<i64> = looked_at
+            .iter()
+            .filter(|one| one.status == Status::Completed && !x.results.contains_key(&one.id))
+            .map(|one| one.id)
+            .collect();
+        x.results.extend(unread.iter().map(|id| (*id, Loaded::Loading)));
+        for id in unread {
+            self.work(
+                move |api| api.results(id),
+                move |s, a, answer| {
+                    let results = match answer {
+                        Ok(results) => Loaded::Ready(results),
+                        Err(ApiError::SignedOut) => return s.session_ended(a),
+                        Err(why) => Loaded::Failed(why.to_string()),
+                    };
+                    s.experiments(|x| x.results.insert(id, results));
+                },
+            );
         }
-        x.results.insert(id, Loaded::Loading);
-        self.work(
-            move |api| api.results(id),
-            move |s, a, answer| {
-                let results = match answer {
-                    Ok(results) => Loaded::Ready(results),
-                    Err(ApiError::SignedOut) => return s.session_ended(a),
-                    Err(why) => Loaded::Failed(why.to_string()),
-                };
-                s.experiments(|x| x.results.insert(id, results));
-            },
-        );
     }
 
     pub fn read_results_again(&mut self) {
-        self.experiments(|x| x.chosen.map(|id| x.results.remove(&id)));
+        self.experiments(|x| x.results.retain(|_, r| !matches!(r, Loaded::Failed(_))));
         self.read_results();
     }
 
@@ -285,6 +339,7 @@ impl App {
             limit: NumberModel::new(100.0),
             sending: false,
             error: None,
+            leaving: None,
         });
     }
 
@@ -311,15 +366,18 @@ impl App {
                 let Some(x) = s.editor.as_mut().map(|e| &mut e.experiments) else { return };
                 match answer {
                     Ok(id) => {
-                        x.form = None;
-                        x.chosen = Some(id);
+                        let leaving = x.form.take().and_then(|form| form.leaving);
+                        (x.chosen, x.comparing) = (Some(id), false);
                         x.show(Look::default());
                         s.show_experiments();
+                        if let Some(to) = leaving {
+                            s.leave_when_saved(a, to);
+                        }
                     }
                     Err(ApiError::SignedOut) => s.session_ended(a),
                     Err(why) => {
                         if let Some(form) = &mut x.form {
-                            form.sending = false;
+                            (form.sending, form.leaving) = (false, None);
                             form.error = Some(why.to_string());
                         }
                     }

@@ -773,6 +773,69 @@ fn an_experiment_that_is_refused_or_fails_says_why() {
     assert_eq!(why.as_deref(), Some("No tariff."));
 }
 
+/// One that is done, as the backend lists it.
+fn done(id: i64, name: &str) -> Value {
+    json!({ "id": id, "name": name, "building_id": 1, "building_name": "House 1",
+        "status": "COMPLETED", "horizon_hours": 24, "created_at": "2026-12-05T10:00:00",
+        "kpis": { "grid_import_kwh": 10.0 * id as f64 } })
+}
+
+fn press(rt: &mut Runtime<App>, key: &str) {
+    for _ in 0..30 {
+        rt.advance(0.016);
+        rt.frame();
+    }
+    let at = rt.rect_of(key).unwrap();
+    let (x, y) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame();
+}
+
+#[test]
+fn up_to_three_experiments_are_put_side_by_side() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().experiments =
+        vec![done(1, "One"), done(2, "Two"), done(3, "Three"), done(4, "Four")];
+    experiments(&mut rt);
+    press(&mut rt, "pick-3");
+    assert_eq!(editor(rt.state()).experiments.chosen, None, "the line under it is not pressed");
+    press(&mut rt, "compare");
+    assert!(!editor(rt.state()).experiments.comparing, "one is compared with nothing");
+    for key in ["pick-1", "pick-4", "pick-2"] {
+        press(&mut rt, key);
+    }
+    assert_eq!(editor(rt.state()).experiments.picked, [3, 1, 4], "there is room for three");
+
+    press(&mut rt, "compare");
+    until(&mut rt, |s| {
+        let x = &editor(s).experiments;
+        x.picked.iter().all(|id| matches!(x.results.get(id), Some(Loaded::Ready(_))))
+    });
+    assert_eq!(editor(rt.state()).experiments.base(), 0);
+    press(&mut rt, "base-4");
+    assert_eq!(editor(rt.state()).experiments.base(), 2);
+
+    // Others are deleted elsewhere meanwhile, until there is nothing to compare one with.
+    backend.lock().unwrap().experiments.retain(|one| one["id"] == 1);
+    rt.update(|s, _| s.load_experiments());
+    until(&mut rt, |s| !editor(s).experiments.comparing);
+    assert_eq!(editor(rt.state()).experiments.picked, [1]);
+}
+
+#[test]
+fn the_person_leaves_once_the_experiment_is_asked_for() {
+    let (backend, mut rt) = opened();
+    run(&mut rt, "One");
+    rt.update(|s, a| {
+        assert!(!s.may_leave(a, Leave::Quit), "quitting would lose it");
+        s.leave_when_saved(a, Leave::Environments);
+    });
+    until(&mut rt, |s| s.screen == Screen::Environments);
+    assert_eq!(backend.lock().unwrap().experiments.len(), 1);
+}
+
 #[test]
 fn an_experiment_is_of_the_building_as_it_was_changed() {
     let (backend, mut rt) = opened();
@@ -982,6 +1045,15 @@ fn the_person_leaves_once_the_new_environment_is_made() {
 #[test]
 fn a_building_that_can_not_be_deleted_stays() {
     let (backend, mut rt) = opened();
+    // Something between the app and the backend does not know the address.
+    backend.lock().unwrap().refuses = Some(404);
+    rt.update(|s, _| s.ask_to_delete(Target::Building(1)));
+    until(&mut rt, App::can_do);
+    rt.update(|s, a| s.do_it(a));
+    until(&mut rt, |s| s.question.as_ref().unwrap().error.is_some());
+    rt.update(|s, _| s.close_question());
+    backend.lock().unwrap().refuses = None;
+
     rt.update(|s, _| s.ask_to_delete(Target::Building(1)));
     until(&mut rt, App::can_do);
     backend.lock().unwrap().refuses = Some(500);
