@@ -11,6 +11,7 @@ use weft_kit::{
 use crate::api::Environment;
 use crate::app::{App, Kinds, Listing, Screen};
 use crate::editor_screen::editor;
+use crate::manage_screen;
 use crate::shell;
 use crate::ui::{self, Figure, GAP, Mark, PART, Tint};
 
@@ -27,7 +28,11 @@ pub fn view(s: &App, cx: &Cx) -> El<App> {
     let toasts =
         ToastStack::new("toasts", "Notices", "Close", &s.toasts, |s: &mut App| &mut s.toasts);
     let (w, h) = cx.size();
-    el().size(w, h).fill(cx.theme().colors.page).child(screen).child(toasts.build(cx))
+    el().size(w, h)
+        .fill(cx.theme().colors.page)
+        .child(screen)
+        .children(manage_screen::dialog(s, cx).into_iter().flatten())
+        .child(toasts.build(cx))
 }
 
 /// A screen with one thing in its middle.
@@ -182,10 +187,13 @@ fn environments(s: &App, cx: &Cx) -> El<App> {
         .icon(Builtin::Refresh)
         .disabled(matches!(s.list, Listing::Loading))
         .on_press(|s: &mut App, _| s.load());
+    let new = Button::new("new-environment-button", "New environment")
+        .icon(Builtin::Plus)
+        .on_press(|s: &mut App, _| s.new_environment());
     let head = ui::head(
         ui::title("Environments", cx),
         ui::prose("Open an environment to set up its energy system and run experiments.", cx),
-        Some(ui::second_button(refresh, cx)),
+        Some(row().gap(8.0).child(ui::second_button(refresh, cx)).child(ui::button(new, cx))),
         Some(ui::figures(figures, if room.w < 640.0 { 2 } else { 4 }, cx)),
         cx,
     );
@@ -204,7 +212,8 @@ fn environments(s: &App, cx: &Cx) -> El<App> {
         Listing::Ready(list) if list.is_empty() => empty(
             EmptyState::new("empty", "No environments yet")
                 .icon(Builtin::Cube)
-                .message("Create one in the web app first."),
+                .message("Create the first one to model buildings, energy communities and assets.")
+                .action("New environment", |s: &mut App, _| s.new_environment()),
         ),
         Listing::Ready(list) => {
             let found = found(list, s.kinds, &s.query);
@@ -262,6 +271,12 @@ fn list_head(s: &App, all: Option<&[Environment]>, cx: &Cx) -> El<App> {
         .child(search.w(224.0).shrink(1.0))
 }
 
+/// Whether an environment is published.
+pub fn state_badge(status: &str, cx: &Cx) -> El<App> {
+    let tint = if status == "PUBLISHED" { Tint::Success } else { Tint::Plain };
+    ui::badge(plain(status), tint, Mark::Dot, cx)
+}
+
 fn card(e: &Environment, opening: bool, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let id = e.id;
@@ -270,11 +285,10 @@ fn card(e: &Environment, opening: bool, cx: &Cx) -> El<App> {
     } else {
         ui::badge(plain(&e.environment_type), Tint::Info, Mark::Picture("building"), cx)
     };
-    let tint = if e.status == "PUBLISHED" { Tint::Success } else { Tint::Plain };
     let state = if opening {
         Spinner::new("opening", "Opening").size(14.0).build(cx)
     } else {
-        ui::badge(plain(&e.status), tint, Mark::Dot, cx)
+        state_badge(&e.status, cx)
     };
     let about = e.description.as_deref().map(str::trim).filter(|words| !words.is_empty());
     let runs = match e.experiments() {

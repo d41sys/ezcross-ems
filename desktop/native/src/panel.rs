@@ -14,6 +14,7 @@ use crate::app::{App, Editor};
 use crate::details::{Address, Field, KINDS, Kind, Limits, Panel, TYPES, kind_of, plain_number};
 use crate::editor_screen::SECOND;
 use crate::icons::art;
+use crate::manage::Target;
 use crate::symbols::tint_of;
 use crate::ui::{self, CARD, GAP, Mark, NEAR, PART, Tint};
 
@@ -299,6 +300,10 @@ fn settings(e: &Editor, b: &Building, cx: &Cx) -> El<App> {
             .child(number(Field::Area, ("Floor area", "m²"), 100.0))
             .child(number(Field::Floors, ("Floors", ""), 1.0))
             .child(number(Field::Built, ("Year built", ""), 2000.0));
+        let delete = Button::new("delete-building", "Delete building")
+            .danger(true)
+            .icon(Builtin::Trash)
+            .on_press(move |s: &mut App, _| s.ask_to_delete(Target::Building(id)));
         col()
             .w_full()
             .pad_edges(weft::Edges { top: NEAR, ..weft::Edges::default() })
@@ -307,6 +312,7 @@ fn settings(e: &Editor, b: &Building, cx: &Cx) -> El<App> {
             .child(ui::labelled("Type", types, cx))
             .child(size)
             .child(address(e, id, cx))
+            .child(row().child(ui::second_button(delete, cx)))
     });
     col().w_full().child(ui::across(cx)).child(
         col()

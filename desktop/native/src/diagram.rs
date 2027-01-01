@@ -62,21 +62,20 @@ pub struct Part {
 /// Why an edit was taken back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    Copy,
-    Remove,
-    Bend,
+    /// It can not be, and this says so.
+    Said(&'static str),
+    /// It deletes this building, which is not the diagram's to do.
+    Building(i64),
 }
 
-impl Refusal {
-    pub fn words(self) -> &'static str {
-        match self {
-            Refusal::Copy => "Parts of the network can't be duplicated.",
-            Refusal::Remove => {
-                "Buildings and the standard network can't be removed here. Remove a building in the web app."
-            }
-            Refusal::Bend => "Standard lines can't be bent. Lines you draw yourself can.",
-        }
-    }
+const COPY: &str = "Parts of the network can't be duplicated.";
+const REMOVE: &str =
+    "The standard network can't be removed, and buildings are deleted one at a time.";
+const BEND: &str = "Standard lines can't be bent. Lines you draw yourself can.";
+
+/// The id of the building that this item is.
+pub fn building_of(item: &str) -> Option<i64> {
+    item.strip_prefix("building-")?.parse().ok()
 }
 
 pub struct Diagram {
@@ -281,6 +280,21 @@ fn drawn_wire(edge: &Value) -> Option<BoardWire> {
     Some(w)
 }
 
+/// Takes a building out of a `grid_canvas_state`: where it was, and the lines drawn to it.
+fn forget(state: &mut Value, building: i64) {
+    let (item, tap) = (format!("building-{building}"), format!("tap-{building}"));
+    for places in ["nodePositions", "buildingNodePositions"] {
+        if let Some(places) = state.get_mut(places).and_then(Value::as_object_mut) {
+            places.retain(|id, _| *id != item && *id != tap && *id != building.to_string());
+        }
+    }
+    if let Some(lines) = state.get_mut("customEdges").and_then(Value::as_array_mut) {
+        lines.retain(|line| {
+            [&line["source"], &line["target"]].iter().all(|end| **end != item && **end != tap)
+        });
+    }
+}
+
 /// Two items are joined at most once, whichever way round.
 fn may_join(board: &BoardModel, from: &WireEnd, to: &WireEnd) -> bool {
     from.item != to.item
@@ -434,7 +448,7 @@ impl Diagram {
     }
 
     /// This diagram with the buildings and the assets as they are now, laid out anew as when it
-    /// is opened with them. Edits stay, but can no longer be undone, and connections the API was
+    /// is opened with them. Of a building that is gone nothing is kept. Edits stay, but can no longer be undone, and connections the API was
     /// not told of are lost: it is to be saved first. Which buildings are on the network the
     /// diagram knows best.
     pub fn with(&self, mut buildings: Vec<Building>, assets: &[Asset]) -> Diagram {
@@ -443,7 +457,11 @@ impl Diagram {
                 b.connected_to_network = known.connected_to_network;
             }
         }
-        let mut next = Diagram::read(Some(&self.write()), buildings, assets);
+        let mut state = self.write();
+        for gone in self.buildings.iter().filter(|b| buildings.iter().all(|now| now.id != b.id)) {
+            forget(&mut state, gone.id);
+        }
+        let mut next = Diagram::read(Some(&state), buildings, assets);
         next.board.view = self.board.view;
         next.board.selection = self.board.selection.clone();
         next
@@ -500,14 +518,17 @@ impl Diagram {
     fn refusal(&self) -> Option<Refusal> {
         let here: HashSet<&str> = self.board.items.iter().map(|i| i.id.as_str()).collect();
         if here.iter().any(|id| !self.parts.contains_key(*id)) {
-            return Some(Refusal::Copy);
+            return Some(Refusal::Said(COPY));
         }
-        let gone = |id: &String| !id.starts_with(CUSTOM_TRANSFORMER) && !here.contains(id.as_str());
-        if self.parts.keys().any(gone) {
-            return Some(Refusal::Remove);
+        let gone =
+            |id: &&String| !id.starts_with(CUSTOM_TRANSFORMER) && !here.contains(id.as_str());
+        let mut gone = self.parts.keys().filter(gone);
+        if let Some(first) = gone.next() {
+            let one = building_of(first).filter(|_| gone.next().is_none());
+            return Some(one.map_or(Refusal::Said(REMOVE), Refusal::Building));
         }
         let bent = |w: &BoardWire| !w.bends.is_empty() && self.standard.contains(&w.id);
-        self.board.wires.iter().any(bent).then_some(Refusal::Bend)
+        self.board.wires.iter().any(bent).then_some(Refusal::Said(BEND))
     }
 
     /// A new line to a building off the network connects it, as in the web editor: it then has
@@ -803,15 +824,20 @@ mod tests {
 
         d.board.select("building-1", false);
         d.board.delete_selection();
-        assert_eq!(d.settle(), Err(Refusal::Remove));
+        assert_eq!(d.settle(), Err(Refusal::Building(1)));
+
+        d.board.select("building-1", false);
+        d.board.select("building-2", true);
+        d.board.delete_selection();
+        assert_eq!(d.settle(), Err(Refusal::Said(REMOVE)));
 
         d.board.select("mvBus", false);
         d.board.duplicate_selected();
-        assert_eq!(d.settle(), Err(Refusal::Copy));
+        assert_eq!(d.settle(), Err(Refusal::Said(COPY)));
 
         d.board.push_undo();
         d.board.wires[0].bends.push(Point::new(1.0, 1.0));
-        assert_eq!(d.settle(), Err(Refusal::Bend));
+        assert_eq!(d.settle(), Err(Refusal::Said(BEND)));
 
         assert_eq!((d.board.items.clone(), d.board.wires.clone()), before);
     }

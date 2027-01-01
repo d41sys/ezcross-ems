@@ -78,12 +78,19 @@ fn building_of(one: &Experiment) -> &str {
 pub fn page(e: &Editor, canvas: Size, left: f32, cx: &Cx) -> El<App> {
     // What the line round the canvas leaves.
     let room = Size::new(canvas.w - left - 2.0, canvas.h - 2.0);
-    let page = match e.experiments.chosen() {
-        Some(one) => {
-            ui::page(&format!("experiment-page-{}", one.id), room, chosen(e, one, room, cx))
-        }
-        None => ui::page("experiments", room, list(e, room, cx)),
+    let (key, cards) = match e.experiments.chosen() {
+        Some(one) => (format!("experiment-page-{}", one.id), chosen(e, one, room, cx)),
+        None => ("experiments".into(), list(e, room, cx)),
     };
+    let lost = e.experiments.lost.as_ref().map(|why| {
+        let words = format!("{why} What is shown may be out of date.");
+        el().w_full()
+            .shrink(0.0)
+            .radius(cx.theme().radii.medium)
+            .fill(cx.theme().colors.raised)
+            .child(Banner::new("experiments-lost", Tone::Warning, words).build(cx).w_full())
+    });
+    let page = ui::page(&key, room, lost.into_iter().chain(cards));
     ui::frame(canvas, cx).child(page.absolute().left(left).top(0.0))
 }
 
@@ -642,6 +649,7 @@ pub fn dialog(e: &Editor, cx: &Cx) -> Option<[El<App>; 2]> {
         name: "New experiment",
         about: "See what a building would do with its energy.",
         glyph: "flask-conical",
+        danger: false,
         first: "experiment-name:input",
     };
     Some(dialog.build(body, [ui::second_button(cancel, cx), ui::button(run, cx)], cx, close))

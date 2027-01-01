@@ -12,6 +12,8 @@ mod experiments;
 mod experiments_screen;
 mod frames;
 mod icons;
+mod manage;
+mod manage_screen;
 mod map;
 mod map_screen;
 mod panel;

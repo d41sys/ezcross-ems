@@ -118,6 +118,7 @@ impl Status {
 pub struct Experiment {
     pub id: i64,
     pub name: String,
+    pub building_id: Option<i64>,
     pub building_name: Option<String>,
     pub status: Status,
     pub horizon_hours: usize,
@@ -331,6 +332,20 @@ impl Api {
         self.call(Method::GET, &format!("/environments/{id}"), None)
     }
 
+    pub fn add_environment(&self, environment: &Value) -> Result<Environment, ApiError> {
+        self.call(Method::POST, "/environments", Some(environment))
+    }
+
+    /// Changes what `changes` names, and nothing else.
+    pub fn change_environment(&self, id: i64, changes: &Value) -> Result<(), ApiError> {
+        self.ask(Method::PATCH, &format!("/environments/{id}"), Some(changes)).map(drop)
+    }
+
+    /// Deletes an environment with all there is in it.
+    pub fn remove_environment(&self, id: i64) -> Result<(), ApiError> {
+        self.ask(Method::DELETE, &format!("/environments/{id}"), None).map(drop)
+    }
+
     pub fn open(&self, id: i64) -> Result<Opened, ApiError> {
         Ok(Opened {
             environment: self.environment(id)?,
@@ -365,6 +380,11 @@ impl Api {
     pub fn change_building(&self, id: i64, changes: Map<String, Value>) -> Result<(), ApiError> {
         let path = format!("/buildings/{id}");
         self.ask(Method::PATCH, &path, Some(&changes.into())).map(drop)
+    }
+
+    /// Deletes a building with its experiments and its profiles.
+    pub fn remove_building(&self, id: i64) -> Result<(), ApiError> {
+        self.ask(Method::DELETE, &format!("/buildings/{id}"), None).map(drop)
     }
 
     /// The street address of a building; empty when it has none.

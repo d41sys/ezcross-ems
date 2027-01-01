@@ -6,10 +6,10 @@ Electron app in `../electron` stays the one people use
 
 It looks like the web app: the same colours, sizes, pictures and places of things.
 
-It signs in, lists the environments, and opens, edits and saves the network diagram of one. It
-shows the same site on a map with its buildings raised, where buildings are found, placed, moved
-and added. A panel over both says what a building is and which energy assets it has, and changes
-them. It runs the rule-based simulation of a building and shows what came of it. The rest
+It signs in, lists the environments, and makes, renames, publishes and deletes them. It opens, edits
+and saves the network diagram of one. It shows the same site on a map with its buildings raised,
+where buildings are found, placed, moved and added. A panel over both says what a building is and
+which energy assets it has, changes them, and deletes the building. It runs the rule-based simulation of a building and shows what came of it. The rest
 (profiles, the editor's own runs, archive, agent) is in the web app only.
 
 It runs on macOS only: the map is drawn with Metal.
@@ -34,6 +34,9 @@ cargo test                                   # no backend needed
 - `src/details.rs` keeps what is changed in the panel: at once on the screen, then one request at a
   time in the order it was made. What the backend refuses is taken back, with what came after it.
   The sizes an asset starts with are those of `building-detail-dialog.tsx`: change both together.
+- `src/manage.rs` asks before it makes, renames or deletes something, and says how many experiments
+  go with what is deleted. A building can only be deleted once the diagram is saved: the diagram is
+  read anew without it, and what it kept of the building is written out of it.
 - `src/experiments.rs` runs an experiment and asks about it every two seconds until it is done,
   while it is looked at. That needs the backend's worker, not only its API. The simulation begins
   on 1 January, a Monday, of no year in particular.

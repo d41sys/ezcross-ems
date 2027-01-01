@@ -11,10 +11,13 @@ use weft::prelude::*;
 use crate::api::Status;
 use crate::app::{App, Editor, Leave, Listing, Loaded, Save, Screen, Tab};
 use crate::details::{Address, Field, KINDS};
+use crate::manage::{Target, Task};
 use crate::places::Geocoder;
 
 /// The app's backend, and the geocoder.
 struct Backend {
+    /// The name and the status of the environment, while it is there.
+    about: Option<Value>,
     metadata: Value,
     buildings: Vec<Value>,
     assets: Vec<Value>,
@@ -31,9 +34,11 @@ struct Backend {
 type Shared = Arc<Mutex<Backend>>;
 
 fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Value) {
+    let about = b.about.clone().unwrap_or_default();
     let environment = |metadata: &Value| {
-        json!({ "id": 7, "name": "Street", "environment_type": "LEC", "status": "DRAFT",
-                "country": "NL", "updated_at": "2026-12-05T10:00:00", "metadata": metadata })
+        json!({ "id": 7, "name": about["name"], "environment_type": "LEC",
+                "status": about["status"], "country": "NL",
+                "updated_at": "2026-12-05T10:00:00", "metadata": metadata })
     };
     if path == "/api/v1/auth/login" {
         return match body["password"].as_str() {
@@ -52,6 +57,10 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         let found = b.buildings.iter_mut().find(|b| b["id"] == id).unwrap();
         found.as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
         return (200, found.clone());
+    }
+    if let ("DELETE", Some(id)) = (method, building("")) {
+        b.buildings.retain(|b| b["id"] != id);
+        return (204, Value::Null);
     }
     if let ("PUT", Some(id)) = (method, building("/parameters")) {
         let address = body["parameters"]["identity.address"].as_str().unwrap();
@@ -73,11 +82,30 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         return (200, b.assets[at].clone());
     }
     match (method, path) {
-        ("GET", "/api/v1/environments") => (200, json!([environment(&b.metadata)])),
+        ("GET", "/api/v1/environments") => {
+            (200, b.about.iter().map(|_| environment(&b.metadata)).collect())
+        }
+        ("POST", "/api/v1/environments") => {
+            assert_eq!(body["description"], Value::Null, "an empty one is none");
+            b.about = Some(json!({ "name": body["name"], "status": "DRAFT" }));
+            (b.metadata, b.buildings) = (Value::Null, Vec::new());
+            let made = json!({ "id": 7, "name": body["name"], "environment_type": "LEC",
+                "status": "DRAFT", "country": "NL", "updated_at": "2026-12-05T10:00:00" });
+            (201, made)
+        }
+        ("DELETE", "/api/v1/environments/7") => {
+            b.about = None;
+            (204, Value::Null)
+        }
         ("GET", "/api/v1/environments/7") => (200, environment(&b.metadata)),
         ("PATCH", "/api/v1/environments/7") => {
-            b.metadata = body["metadata"].clone();
-            b.writes += 1;
+            if let Some(metadata) = body.get("metadata") {
+                b.metadata = metadata.clone();
+                b.writes += 1;
+            } else {
+                let about = b.about.as_mut().unwrap().as_object_mut().unwrap();
+                about.extend(body.as_object().unwrap().clone());
+            }
             (200, environment(&b.metadata))
         }
         ("GET", "/api/v1/environments/7/buildings") => (200, b.buildings.clone().into()),
@@ -175,6 +203,7 @@ fn start() -> (Shared, Runtime<App>) {
                 "connected_to_network": connected })
     };
     let backend = Arc::new(Mutex::new(Backend {
+        about: Some(json!({ "name": "Street", "status": "DRAFT" })),
         metadata: json!({ "notes": "kept", "grid_canvas_state": {
             "version": 1, "layoutVersion": 3, "annotations": [1] } }),
         buildings: vec![house(1, true), house(2, false)],
@@ -708,6 +737,20 @@ fn nothing_is_asked_when_no_experiment_is_under_way_or_looked_at() {
 }
 
 #[test]
+fn a_run_that_can_not_be_asked_about_is_said_to_be_out_of_date() {
+    let (backend, mut rt) = opened();
+    experiments(&mut rt);
+    run(&mut rt, "One");
+    until(&mut rt, |s| status(s) == Some(Status::Running));
+    backend.lock().unwrap().refuses = Some(503);
+    until(&mut rt, |s| editor(s).experiments.lost.is_some());
+    assert_eq!(status(rt.state()), Some(Status::Running), "what is known stays");
+    backend.lock().unwrap().refuses = None;
+    until(&mut rt, |s| status(s) == Some(Status::Completed));
+    assert_eq!(editor(rt.state()).experiments.lost, None);
+}
+
+#[test]
 fn an_experiment_that_is_refused_or_fails_says_why() {
     let (backend, mut rt) = opened();
     experiments(&mut rt);
@@ -775,4 +818,131 @@ fn a_number_that_is_still_being_typed_is_run_with() {
     let limit = &sent["power_contract_kw"];
     assert!(*limit == 1005.0 || *limit == 5.0, "{limit}");
     assert_eq!(sent["name"], "House 1, 1 year");
+}
+
+#[test]
+fn an_environment_is_made_renamed_published_and_deleted() {
+    let (backend, mut rt) = start();
+    rt.update(|s, a| s.sign_in(a));
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    rt.update(|s, a| {
+        s.new_environment();
+        s.type_name("   ");
+        s.do_it(a);
+    });
+    assert!(!rt.state().question.as_ref().unwrap().sending, "one without a name is not made");
+    rt.update(|s, a| {
+        s.type_name(" North ");
+        s.do_it(a);
+    });
+    until(&mut rt, |s| s.editor.is_some());
+    assert!(rt.state().question.is_none());
+    assert_eq!(editor(rt.state()).name, "North");
+
+    rt.update(|s, a| {
+        s.rename_environment();
+        assert!(!s.can_do(), "it has this name already");
+        s.type_name("South");
+        s.do_it(a);
+    });
+    until(&mut rt, |s| s.question.is_none());
+    assert_eq!(editor(rt.state()).name, "South");
+    rt.update(|s, _| s.publish());
+    until(&mut rt, |s| !editor(s).writing);
+    assert!(editor(rt.state()).published());
+    assert_eq!(
+        backend.lock().unwrap().about,
+        Some(json!({ "name": "South", "status": "PUBLISHED" }))
+    );
+
+    rt.update(|s, a| {
+        s.ask_to_delete(Target::Environment);
+        s.do_it(a);
+    });
+    assert!(!rt.state().question.as_ref().unwrap().sending, "its experiments are counted first");
+    until(&mut rt, App::can_do);
+    rt.update(|s, a| s.do_it(a));
+    until(&mut rt, |s| matches!(&s.list, Listing::Ready(list) if list.is_empty()));
+    assert_eq!(rt.state().screen, Screen::Environments);
+}
+
+/// The Delete key on a house, with a line of the person's own to it.
+fn ask_about_the_second_house(rt: &mut Runtime<App>) {
+    rt.update(|s, a| {
+        let end = |item, port| weft_kit::WireEnd::new(item, port);
+        let board = &mut s.editor.as_mut().unwrap().diagram.board;
+        assert!(board.connect(&end("building-1", "right"), &end("building-2", "left")));
+        board.select("building-2", false);
+        board.nudge(40.0, 0.0);
+        s.touched(a);
+    });
+    until(rt, |s| *save_of(s) == Save::Saved);
+    rt.update(|s, a| {
+        let board = &mut s.editor.as_mut().unwrap().diagram.board;
+        board.select("building-2", false);
+        board.delete_selection();
+        s.touched(a);
+    });
+}
+
+fn runs_lost(s: &App) -> Option<usize> {
+    match &s.question.as_ref()?.task {
+        Task::Delete { runs: Loaded::Ready(n), .. } => Some(*n),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_building_is_deleted_with_what_the_diagram_had_of_it() {
+    let (backend, mut rt) = opened();
+    for building in [1, 2, 2] {
+        backend.lock().unwrap().experiments.push(json!({ "id": 1, "name": "One",
+            "building_id": building, "status": "COMPLETED", "horizon_hours": 24,
+            "created_at": "2026-12-05T10:00:00" }));
+    }
+    ask_about_the_second_house(&mut rt);
+    let on_board = |s: &App| editor(s).diagram.board.items.iter().any(|i| i.id == "building-2");
+    assert!(on_board(rt.state()), "it stays until the backend has deleted it");
+    until(&mut rt, |s| runs_lost(s).is_some());
+    assert_eq!(runs_lost(rt.state()), Some(2));
+
+    rt.update(|s, _| s.close_question());
+    assert_eq!(backend.lock().unwrap().buildings.len(), 2, "the person said no");
+
+    rt.update(|s, _| s.ask_to_delete(Target::Building(2)));
+    until(&mut rt, App::can_do);
+    let writes = backend.lock().unwrap().writes;
+    rt.update(|s, a| s.do_it(a));
+    until(&mut rt, |_| backend.lock().unwrap().writes > writes);
+    until(&mut rt, |s| *save_of(s) == Save::Saved);
+    assert!(rt.state().question.is_none() && !on_board(rt.state()));
+    assert_eq!(backend.lock().unwrap().buildings.len(), 1);
+    let kept = canvas(&backend);
+    assert_eq!(kept["customEdges"], json!([]));
+    assert_eq!(kept["nodePositions"].get("building-2"), None);
+    assert_eq!(kept["buildingNodePositions"].get("2"), None);
+}
+
+#[test]
+fn a_building_that_can_not_be_deleted_stays() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, _| s.ask_to_delete(Target::Building(1)));
+    until(&mut rt, App::can_do);
+    backend.lock().unwrap().refuses = Some(500);
+    rt.update(|s, a| s.do_it(a));
+    until(&mut rt, |s| s.question.as_ref().unwrap().error.is_some());
+    assert_eq!(rt.state().question.as_ref().unwrap().error.as_deref(), Some("Not now."));
+    assert_eq!(editor(rt.state()).site.buildings.len(), 2);
+
+    // Nor while the diagram is not saved.
+    rt.update(|s, _| s.close_question());
+    move_house(&mut rt, 40.0);
+    until(&mut rt, |s| matches!(save_of(s), Save::Failed(_)));
+    rt.update(|s, _| s.ask_to_delete(Target::Building(1)));
+    for _ in 0..50 {
+        rt.advance(0.016);
+        rt.frame();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!rt.state().can_do());
 }

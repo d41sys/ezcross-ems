@@ -11,8 +11,9 @@ use weft_kit::{ContextMenuModel, Toast, Toasts, Tone};
 
 use crate::api::{Api, ApiError, Asset, Building, Environment, Opened, SaveError};
 use crate::details::{Address, Edit, Panel};
-use crate::diagram::Diagram;
+use crate::diagram::{Diagram, Refusal, building_of};
 use crate::experiments::Experiments;
+use crate::manage::{Question, Target};
 use crate::map::{Hit, Site, SiteMap, Stage};
 use crate::places::{Geocoder, NOMINATIM, Place};
 use crate::shapes::{LonLat, point};
@@ -106,6 +107,8 @@ pub struct Found {
 pub struct Editor {
     pub id: i64,
     pub name: String,
+    /// `DRAFT` or `PUBLISHED`.
+    pub status: String,
     pub diagram: Diagram,
     pub assets: Vec<Asset>,
     pub tab: Tab,
@@ -117,7 +120,7 @@ pub struct Editor {
     pub find: Find,
     /// The building whose place the person is about to point at.
     pub placing: Option<i64>,
-    /// A building is being given its place, or added.
+    /// A building is being given its place or added, or the status is being changed.
     pub writing: bool,
     pub panel: Panel,
     pub experiments: Experiments,
@@ -127,6 +130,8 @@ pub struct Editor {
     /// The diagram does not show the buildings and the assets as they are now.
     pub outdated: bool,
     pub menu: ContextMenuModel,
+    /// The menu of what can be done with the environment is open.
+    pub more: bool,
     pub save: Save,
     /// The diagram is to be framed by the canvas: it was just opened.
     pub fit: bool,
@@ -140,6 +145,7 @@ pub struct Editor {
 impl Editor {
     fn new(opened: Opened) -> Editor {
         let environment = opened.environment;
+        let no_buildings = opened.buildings.is_empty();
         let known = environment.canvas().cloned().unwrap_or(Value::Null);
         let site = Site {
             buildings: opened.buildings.clone(),
@@ -150,6 +156,7 @@ impl Editor {
         Editor {
             id: environment.id,
             name: environment.name,
+            status: environment.status,
             kept: diagram.write(),
             diagram,
             assets: opened.assets,
@@ -160,12 +167,14 @@ impl Editor {
             find: Find::default(),
             placing: None,
             writing: false,
-            panel: Panel::default(),
+            // It says where the first building is added.
+            panel: Panel::new(no_buildings),
             experiments: Experiments::default(),
             edits: VecDeque::new(),
             sending: false,
             outdated: false,
             menu: ContextMenuModel::new(),
+            more: false,
             save: Save::Saved,
             fit: true,
             known,
@@ -176,7 +185,7 @@ impl Editor {
     /// The building that is chosen, on the diagram and on the map: it is one choice.
     pub fn chosen_building(&self) -> Option<i64> {
         match self.diagram.board.selection.as_slice() {
-            [one] => one.strip_prefix("building-")?.parse().ok(),
+            [one] => building_of(one),
             _ => None,
         }
     }
@@ -191,18 +200,18 @@ impl Editor {
         self.leaving = None;
     }
 
-    fn edited(&self) -> bool {
+    pub fn edited(&self) -> bool {
         self.diagram.write() != self.kept || !self.diagram.connections().is_empty()
     }
 
     /// The diagram shows the buildings as they are now, once it is saved: it is read anew for it.
+    /// What it had of one that is gone is out of it then, which is an edit to be saved.
     pub fn admit(&mut self) {
         if !self.outdated || self.save != Save::Saved || self.edited() {
             return;
         }
         self.outdated = false;
         self.diagram = self.diagram.with(self.site.buildings.clone(), &self.assets);
-        self.kept = self.diagram.write();
     }
 
     /// The buildings of the site are other ones, or elsewhere: the map is told.
@@ -237,6 +246,8 @@ pub struct App {
     /// The environment that is being opened.
     pub opening: Option<i64>,
     pub editor: Option<Editor>,
+    /// What the person is asked in a dialog.
+    pub question: Option<Question>,
     pub toasts: Toasts,
     /// Where weft finds the map that is open.
     pub stage: Stage,
@@ -275,6 +286,7 @@ impl App {
             account: false,
             opening: None,
             editor: None,
+            question: None,
             toasts: Toasts::new(3),
             stage: Stage::default(),
             owner: String::new(),
@@ -325,6 +337,7 @@ impl App {
     fn go(&mut self, to: Screen) {
         self.visit += 1;
         self.opening = None;
+        self.question = None;
         self.signing_in = false;
         self.screen = to;
     }
@@ -446,8 +459,13 @@ impl App {
     /// The person changed the board, or chose something on it.
     pub fn touched(&mut self, a: &mut Act) {
         let Some(e) = &mut self.editor else { return };
-        if let Err(why) = e.diagram.settle() {
-            self.toasts.push(Toast::new(Tone::Warning, why.words()));
+        match e.diagram.settle() {
+            Ok(()) => {}
+            // The Delete key, or Redo after it: the backend has the building, and is to be told.
+            Err(Refusal::Building(id)) => return self.ask_to_delete(Target::Building(id)),
+            Err(Refusal::Said(why)) => {
+                self.toasts.push(Toast::new(Tone::Warning, why));
+            }
         }
         self.keep_draft();
         let Some(e) = &mut self.editor else { return };
@@ -819,7 +837,7 @@ impl App {
         self.leave(a, to);
     }
 
-    fn leave(&mut self, a: &mut Act, to: Leave) {
+    pub fn leave(&mut self, a: &mut Act, to: Leave) {
         a.cancel_after("save");
         self.editor = None;
         match to {
