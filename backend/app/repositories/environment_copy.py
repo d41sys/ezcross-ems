@@ -1,0 +1,127 @@
+"""Copy the rows of one environment inside the caller's transaction."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import NamedTuple
+
+from sqlalchemy import case, insert, inspect, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
+
+from app.core.database import Base
+from app.models.asset import Asset
+from app.models.building import Building
+from app.models.building_timeseries import BuildingTimeSeries
+from app.models.config_parameter import ConfigParameter
+from app.models.enums import EnvironmentStatus
+from app.models.environment import Environment
+from app.models.lec import LEC
+
+_OWN_COLUMNS = frozenset({"id", "created_at", "updated_at"})
+
+
+class CopiedEnvironment(NamedTuple):
+    """The new environment, and where each row of the original went."""
+
+    environment: Environment
+    buildings: dict[int, int]
+    lecs: dict[int, int]
+
+
+def _clone[Row: Base](row: Row, **changes: object) -> Row:
+    """Build an unsaved row with the columns of ``row``.
+
+    Empty columns are left out: a JSON column that is given None stores a JSON null.
+    """
+    model = type(row)
+    columns = {
+        column.key: getattr(row, column.key)
+        for column in inspect(model).column_attrs
+        if column.key not in _OWN_COLUMNS
+    }
+    columns.update(changes)
+    return model(**{key: item for key, item in columns.items() if item is not None})
+
+
+async def _copy_rows[Row: (Building, LEC, Asset)](
+    db: AsyncSession,
+    model: type[Row],
+    source_id: int,
+    copy_id: int,
+    links: Mapping[str, Mapping[int, int]],
+) -> dict[int, int]:
+    """Copy the rows of ``model``; ``links`` renumbers the columns that name a row."""
+    result = await db.execute(
+        select(model).where(model.environment_id == source_id).order_by(model.id)
+    )
+    rows = list(result.scalars())
+    copies = [
+        _clone(
+            row,
+            environment_id=copy_id,
+            **{column: ids.get(getattr(row, column)) for column, ids in links.items()},
+        )
+        for row in rows
+    ]
+    db.add_all(copies)
+    await db.flush()
+    return {row.id: copy.id for row, copy in zip(rows, copies, strict=True)}
+
+
+async def _copy_owned[Row: (BuildingTimeSeries, ConfigParameter)](
+    db: AsyncSession,
+    model: type[Row],
+    owner: InstrumentedAttribute[int] | InstrumentedAttribute[int | None],
+    ids: Mapping[int, int],
+    *,
+    scope: str | None = None,
+) -> None:
+    """Copy rows inside the database: a year of hourly values never leaves it."""
+    if not ids:
+        return
+    names: list[str] = [
+        name
+        for name in inspect(model).column_attrs.keys()
+        if name not in _OWN_COLUMNS and name != owner.key
+    ]
+    columns = [getattr(model, name) for name in names]
+    rows = select(case(dict(ids), value=owner), *columns).where(owner.in_(ids))
+    if scope is not None:
+        rows = rows.where(ConfigParameter.scope == scope)
+    await db.execute(insert(model).from_select([owner.key, *names], rows))
+
+
+async def copy_environment(
+    db: AsyncSession, source: Environment, *, name: str
+) -> CopiedEnvironment:
+    """Copy an environment with its site, profiles and parameters; do not commit.
+
+    Runs, experiments, scenarios, alert rules and schedules stay with the original. The
+    metadata still has to be renumbered, so the copy has none yet.
+    """
+    environment = _clone(
+        source, name=name, status=EnvironmentStatus.DRAFT, metadata_=None
+    )
+    db.add(environment)
+    await db.flush()
+
+    lecs = await _copy_rows(db, LEC, source.id, environment.id, {})
+    buildings = await _copy_rows(
+        db, Building, source.id, environment.id, {"lec_id": lecs}
+    )
+    assets = await _copy_rows(
+        db, Asset, source.id, environment.id, {"building_id": buildings}
+    )
+
+    await _copy_owned(db, BuildingTimeSeries, BuildingTimeSeries.building_id, buildings)
+    for scope, ids in (
+        ("environment", {source.id: environment.id}),
+        ("lec", lecs),
+        ("building", buildings),
+        ("asset", assets),
+    ):
+        await _copy_owned(
+            db, ConfigParameter, ConfigParameter.scope_id, ids, scope=scope
+        )
+    return CopiedEnvironment(environment, buildings, lecs)

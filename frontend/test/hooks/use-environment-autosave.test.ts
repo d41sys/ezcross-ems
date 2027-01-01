@@ -68,4 +68,25 @@ describe('useEnvironmentAutosave', () => {
     })
     expect(api.updateEnvironment).toHaveBeenCalledTimes(1)
   })
+
+  it('saves a waiting or failed edit on request, and nothing when all is saved', async () => {
+    const loaded = extractGridCanvasState({ metadata: null })
+    const { result, rerender } = renderHook((p) => useEnvironmentAutosave(p), {
+      initialProps: { ...baseArgs, gridCanvasState: loaded },
+    })
+    await act(() => result.current.saveNow())
+    expect(api.updateEnvironment).not.toHaveBeenCalled()
+
+    vi.mocked(api.updateEnvironment).mockRejectedValueOnce(new Error('away'))
+    rerender({ ...baseArgs, gridCanvasState: { ...loaded, nodePositions: { gridSource: { x: 10, y: 20 } } } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(api.updateEnvironment).toHaveBeenCalledTimes(1)
+
+    await act(() => result.current.saveNow())
+    expect(api.updateEnvironment).toHaveBeenCalledTimes(2)
+    await act(() => result.current.saveNow())
+    expect(api.updateEnvironment).toHaveBeenCalledTimes(2)
+  })
 })

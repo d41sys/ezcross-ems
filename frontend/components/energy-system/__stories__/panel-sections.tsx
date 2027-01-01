@@ -156,6 +156,7 @@ const TOOLBAR_HANDLERS = {
   onCompareRunsOpen: fn(),
   onStatusToggle: fn(),
   onRename: fn(),
+  onCopy: fn(),
   onImportMetadata: fn(),
   onExportMetadata: fn(),
   onDelete: fn(),

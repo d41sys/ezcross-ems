@@ -1,6 +1,7 @@
 import { apiFetch } from '@/lib/api/core'
 import type {
   BuildingSimulationCreate,
+  EnvironmentCopy,
   EnvironmentSimulationResponse,
   SimulationResponse,
 } from '@/lib/api/generated/contract'
@@ -49,6 +50,15 @@ export interface EnvironmentFileUploadResponse {
 
 export function getEnvironments(token: string): Promise<Environment[]> {
   return apiFetch<Environment[]>('/environments', { token, cache: 'no-store' })
+}
+
+/** A new environment with its own copy of the site and its inputs; results stay with the original. */
+export function copyEnvironment(token: string, id: number, name: string): Promise<Environment> {
+  return apiFetch<Environment>(`/environments/${id}/copy`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ name } satisfies EnvironmentCopy),
+  })
 }
 
 export function getEnvironment(token: string, id: number): Promise<Environment> {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import {
   ApiError,
   updateEnvironment,
@@ -56,6 +56,8 @@ interface AutosaveArgs {
  * first run after hydration so loading an environment does not trigger a write.
  * Bus sizes the canvas measures after first render are folded into the baseline
  * instead of counting as an edit.
+ *
+ * `saveNow` writes an edit that is still waiting, or whose save failed, and throws when it cannot.
  */
 export function useEnvironmentAutosave({
   token,
@@ -67,13 +69,15 @@ export function useEnvironmentAutosave({
   runConfig,
   onSaved,
   onUnauthorized,
-}: AutosaveArgs): void {
+}: AutosaveArgs): { saveNow: () => Promise<void> } {
   const baselineRef = useRef<Baseline | null>(null)
+  const unsavedRef = useRef<(() => Promise<void>) | null>(null)
 
   // Reset the baseline whenever a different environment loads.
   const envId = env?.id ?? null
   useEffect(() => {
     baselineRef.current = null
+    unsavedRef.current = null
   }, [envId])
 
   useEffect(() => {
@@ -96,22 +100,30 @@ export function useEnvironmentAutosave({
           nodeSizes: { ...gridCanvasState.nodeSizes, ...baseline.gridCanvasState.nodeSizes },
         },
       }
+      unsavedRef.current = null
       return
     }
 
+    async function save() {
+      if (!env || !config || !gridCanvasState) return
+      const nextMetadata = {
+        ...(env.metadata ?? {}),
+        canvas_state: serializeCanvasState(config),
+        grid_canvas_state: serializeGridCanvasState(gridCanvasState),
+        simulation_rows: serializeSimulationRows(simulationRows),
+        building_info: buildingInfo,
+        visualization_run: runConfig,
+      }
+      const updated = await updateEnvironment(token, env.id, { metadata: nextMetadata })
+      onSaved(updated)
+      baselineRef.current = current
+      if (unsavedRef.current === save) unsavedRef.current = null
+    }
+    unsavedRef.current = save
+
     const timeout = window.setTimeout(async () => {
       try {
-        const nextMetadata = {
-          ...(env.metadata ?? {}),
-          canvas_state: serializeCanvasState(config),
-          grid_canvas_state: serializeGridCanvasState(gridCanvasState),
-          simulation_rows: serializeSimulationRows(simulationRows),
-          building_info: buildingInfo,
-          visualization_run: runConfig,
-        }
-        const updated = await updateEnvironment(token, env.id, { metadata: nextMetadata })
-        onSaved(updated)
-        baselineRef.current = current
+        await save()
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           onUnauthorized()
@@ -121,4 +133,9 @@ export function useEnvironmentAutosave({
 
     return () => window.clearTimeout(timeout)
   }, [buildingInfo, config, env, gridCanvasState, onSaved, onUnauthorized, runConfig, simulationRows, token])
+
+  const saveNow = useCallback(async () => {
+    await unsavedRef.current?.()
+  }, [])
+  return { saveNow }
 }
