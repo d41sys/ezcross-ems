@@ -147,7 +147,7 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
     setSaveError(null)
     try {
       const saved = await setLecParameters(token, lec.id, paramChanges)
-      setStoredParams(saved.parameters)
+      setStoredParams({ ...saved.parameters, 'lec.transformer_kw': paramChanges['lec.transformer_kw'] })
       setParamChanges({})
       onLecUpdated?.()
     } catch (err) {
