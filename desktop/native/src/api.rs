@@ -13,6 +13,9 @@ use crate::shapes::LonLat;
 
 /// The most the backend gives in one answer to a list.
 const PAGE: usize = 100;
+const PATIENCE: Duration = Duration::from_secs(20);
+/// A copy has all files of the original.
+const PATIENCE_FOR_A_COPY: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiError {
@@ -21,6 +24,8 @@ pub enum ApiError {
     /// The backend said no, and why.
     Refused(String),
     Unreachable,
+    /// It was asked, and may have done it, but its answer did not come.
+    NoAnswer,
 }
 
 impl fmt::Display for ApiError {
@@ -31,6 +36,7 @@ impl fmt::Display for ApiError {
             ApiError::Unreachable => {
                 f.write_str("The server can't be reached. Check that the backend is running.")
             }
+            ApiError::NoAnswer => f.write_str("The server gave no answer. Try again."),
         }
     }
 }
@@ -264,10 +270,29 @@ fn reason(body: &str, status: StatusCode) -> String {
     }
 }
 
+fn read<T: DeserializeOwned>(answer: &str) -> Result<T, ApiError> {
+    serde_json::from_str(answer)
+        .map_err(|e| ApiError::Refused(format!("The server's answer can't be read: {e}.")))
+}
+
+/// Whether the server never heard what was asked, or heard it and did not answer.
+fn not_heard(why: ureq::Error) -> ApiError {
+    use ureq::{Error, Timeout};
+    match why {
+        Error::HostNotFound
+        | Error::ConnectionFailed
+        | Error::Timeout(Timeout::Resolve | Timeout::Connect) => ApiError::Unreachable,
+        Error::Io(why) if why.kind() == std::io::ErrorKind::ConnectionRefused => {
+            ApiError::Unreachable
+        }
+        _ => ApiError::NoAnswer,
+    }
+}
+
 impl Api {
     pub fn new(base: &str) -> Api {
         let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
+            .timeout_global(Some(PATIENCE))
             .http_status_as_error(false)
             .build();
         Api {
@@ -284,6 +309,16 @@ impl Api {
 
     /// The text of the answer.
     fn ask(&self, method: Method, path: &str, body: Option<&Value>) -> Result<String, ApiError> {
+        self.ask_within(PATIENCE, method, path, body)
+    }
+
+    fn ask_within(
+        &self,
+        patience: Duration,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<String, ApiError> {
         let mut request = Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.base))
@@ -293,9 +328,10 @@ impl Api {
         }
         let body = body.map(Value::to_string).unwrap_or_default();
         let request = request.body(body).map_err(|e| ApiError::Refused(e.to_string()))?;
-        let mut answer = self.agent.run(request).map_err(|_| ApiError::Unreachable)?;
+        let request = self.agent.configure_request(request).timeout_global(Some(patience)).build();
+        let mut answer = self.agent.run(request).map_err(not_heard)?;
         let status = answer.status();
-        let text = answer.body_mut().read_to_string().map_err(|_| ApiError::Unreachable)?;
+        let text = answer.body_mut().read_to_string().map_err(not_heard)?;
         if status == StatusCode::UNAUTHORIZED {
             return Err(ApiError::SignedOut);
         }
@@ -320,8 +356,7 @@ impl Api {
         path: &str,
         body: Option<&Value>,
     ) -> Result<T, ApiError> {
-        serde_json::from_str(&self.ask(method, path, body)?)
-            .map_err(|e| ApiError::Refused(format!("The server's answer can't be read: {e}.")))
+        read(&self.ask(method, path, body)?)
     }
 
     /// Everything in the list at `path`.
@@ -364,7 +399,8 @@ impl Api {
     /// Another environment with the site and the inputs of this one, without its results.
     pub fn copy_environment(&self, id: i64, name: &str) -> Result<Environment, ApiError> {
         let body = json!({ "name": name });
-        self.call(Method::POST, &format!("/environments/{id}/copy"), Some(&body))
+        let path = format!("/environments/{id}/copy");
+        read(&self.ask_within(PATIENCE_FOR_A_COPY, Method::POST, &path, Some(&body))?)
     }
 
     /// Changes what `changes` names, and nothing else.

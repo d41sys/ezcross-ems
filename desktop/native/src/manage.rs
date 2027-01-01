@@ -52,6 +52,11 @@ pub enum Task {
         /// The experiments that go with it. `Failed` when they can not be counted.
         runs: Loaded<usize>,
     },
+    /// Whether to drop what the session that ended did not save.
+    Discard {
+        /// Where the person goes then. `None` signs in as somebody else.
+        to: Option<Leave>,
+    },
 }
 
 /// What the person is asked, and what came of their answer.
@@ -205,6 +210,10 @@ impl App {
         );
     }
 
+    pub fn ask_to_discard(&mut self, to: Option<Leave>) {
+        self.ask_person(Task::Discard { to });
+    }
+
     /// The person types a name: of an environment or of a community.
     pub fn type_name(&mut self, words: &str) {
         let Some(q) = &mut self.question else { return };
@@ -213,7 +222,7 @@ impl App {
             | Task::Copy { name, .. }
             | Task::Rename { name }
             | Task::Community { name, .. } => *name = cut(words, LONGEST_NAME),
-            Task::Delete { .. } => {}
+            Task::Delete { .. } | Task::Discard { .. } => {}
         }
     }
 
@@ -244,6 +253,7 @@ impl App {
             Task::Community { id, name, members, .. } => {
                 !name.trim().is_empty() && (id.is_some() || !members.is_empty())
             }
+            Task::Discard { .. } => true,
             Task::Delete { runs: Loaded::Loading, .. } => false,
             Task::Delete { target: Target::Environment | Target::Community(_), .. } => true,
             // What is changed of it is kept first: the diagram is read anew without it.
@@ -252,7 +262,7 @@ impl App {
     }
 
     /// Does what the person was asked about.
-    pub fn do_it(&mut self, _: &mut Act) {
+    pub fn do_it(&mut self, a: &mut Act) {
         if !self.can_do() {
             return;
         }
@@ -283,6 +293,7 @@ impl App {
                 self.work(
                     move |api| api.copy_environment(source, &name),
                     move |s, a, answer| {
+                        let lost = matches!(answer, Err(ApiError::NoAnswer));
                         s.done(a, answer, |s, a, made| {
                             let id = made.id;
                             // The original is closed first: nothing can be changed in it while
@@ -294,6 +305,16 @@ impl App {
                             }
                             s.open(id);
                         });
+                        if let Some(q) = s.question.as_mut().filter(|_| lost) {
+                            q.error = Some(
+                                "The server gave no answer. The copy may have been made: look in \
+                                 the list before you make another."
+                                    .into(),
+                            );
+                            if s.editor.is_none() {
+                                s.load();
+                            }
+                        }
                     },
                 );
             }
@@ -367,6 +388,14 @@ impl App {
                         });
                     },
                 );
+            }
+            (Task::Discard { to }, _) => {
+                let to = *to;
+                (self.question, self.editor) = (None, None);
+                match to {
+                    Some(to) => self.leave(a, to),
+                    None => self.sign_in(a),
+                }
             }
             (_, None) => self.question = None,
         }

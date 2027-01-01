@@ -252,7 +252,7 @@ pub struct App {
     /// Where weft finds the map that is open.
     pub stage: Stage,
     /// Whose diagram `editor` is.
-    owner: String,
+    pub owner: String,
     /// Grows when the person goes elsewhere. An answer to a question of an earlier visit is
     /// dropped.
     visit: u64,
@@ -354,6 +354,11 @@ impl App {
         let (email, password) = (self.email.trim().to_string(), self.password.clone());
         if email.is_empty() || password.is_empty() {
             self.fail_sign_in("Enter your email and password.", true);
+            return;
+        }
+        // Only the one who made the changes can save them.
+        if self.unsaved() && email != self.owner {
+            self.ask_to_discard(None);
             return;
         }
         self.signing_in = true;
@@ -796,6 +801,12 @@ impl App {
         );
     }
 
+    /// The session ended before everything was saved. The next one saves it.
+    pub fn unsaved(&self) -> bool {
+        self.screen == Screen::SignIn
+            && self.editor.as_ref().is_some_and(|e| e.save != Save::Saved || e.busy())
+    }
+
     /// Whether the person can go `to` now. When the diagram is not saved it is saved first, and
     /// they go there once it is. What they said in a dialog is answered first too.
     pub fn may_leave(&mut self, a: &mut Act, to: Leave) -> bool {
@@ -810,7 +821,11 @@ impl App {
         }
         // After a session ended the diagram waits for the next one, and can not be saved now.
         if self.screen != Screen::Diagram {
-            return true;
+            let unsaved = self.unsaved();
+            if unsaved {
+                self.ask_to_discard(Some(to));
+            }
+            return !unsaved;
         }
         self.keep_draft();
         let Some(e) = &mut self.editor else { return true };

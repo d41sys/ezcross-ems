@@ -94,6 +94,25 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                 None => Button::new("do-it", "Create community").icon(Builtin::Plus),
             },
         ),
+        Task::Discard { .. } => {
+            let of = s.editor.as_ref().map_or("the diagram", |e| e.name.as_str());
+            let words = format!(
+                "Your last changes to {of} are not saved yet. Sign in as {} to save them.",
+                s.owner
+            );
+            (
+                ui::Dialog {
+                    key: "discard-question",
+                    name: "Discard your changes?",
+                    about: "They can't be brought back.",
+                    glyph: "trash",
+                    danger: true,
+                    first: "close-question",
+                },
+                col().child(ui::prose(words, cx)),
+                Button::new("do-it", "Discard changes").danger(true),
+            )
+        }
         Task::Delete { target, name, runs } => {
             let (title, what, rest) = match target {
                 Target::Environment => (
@@ -160,8 +179,12 @@ fn experiments(runs: &Loaded<usize>) -> String {
 }
 
 fn name_field(q: &Question, name: &str, cx: &Cx) -> El<App> {
+    let label = match q.task {
+        Task::Copy { .. } => "Name of the copy",
+        _ => "Name",
+    };
     let input = ui::field("environment-name", cx.theme().text.xs.size, cx, |cx| {
-        TextInput::new("environment-name", "Name", name)
+        TextInput::new("environment-name", label, name)
             .size(InputSize::Small)
             .placeholder(match q.task {
                 Task::Community { .. } => "e.g. Dommelstraat",
@@ -172,7 +195,7 @@ fn name_field(q: &Question, name: &str, cx: &Cx) -> El<App> {
             .on_submit(App::do_it)
             .build(cx)
     });
-    ui::labelled("Name", input, cx)
+    ui::labelled(label, input, cx)
 }
 
 fn capacity_field(q: &Question, capacity: &NumberModel, cx: &Cx) -> El<App> {
