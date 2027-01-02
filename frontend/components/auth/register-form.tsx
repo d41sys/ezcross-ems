@@ -97,7 +97,7 @@ export function RegisterForm() {
           onChange={(event) => setPassword(event.target.value)}
           required
           autoComplete="new-password"
-          hint="Must be at least 8 characters with letters and numbers."
+          hint="At least 8 characters."
         />
 
         <Button type="submit" size="lg" className="mt-2 w-full" loading={isSubmitting} disabled={isSubmitting}>
