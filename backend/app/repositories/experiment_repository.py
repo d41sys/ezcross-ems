@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, inspect, select, update
+from sqlalchemy import func, inspect, null, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -298,6 +298,7 @@ async def hand_over_experiment(
             duration_sec=None,
             error_message=None,
             progress_pct=0,
+            results=null(),
         )
         .returning(Experiment.id)
     )
@@ -436,6 +437,14 @@ async def update_experiment_progress(
     await db.commit()
     await db.refresh(experiment)
     return experiment
+
+
+async def add_experiment_logs(
+    db: AsyncSession, experiment: Experiment, entries: list[str]
+) -> None:
+    await _lock_run(db, experiment)
+    experiment.logs = [*(experiment.logs or []), *entries]
+    await db.commit()
 
 
 async def update_experiment_results(

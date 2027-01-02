@@ -375,6 +375,9 @@ async def trigger_schedule_run(
             db=db,
             dispatcher=dispatcher,
         )
+    except JobWorkspaceAccessError as exc:
+        await fail_waiting_experiment(db, exp.id, str(exc))
+        raise
     except Exception:
         await fail_waiting_experiment(db, exp.id, NO_WORKER)
         raise

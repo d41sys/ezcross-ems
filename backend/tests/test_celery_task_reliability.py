@@ -7,10 +7,11 @@ import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from celery.exceptions import SoftTimeLimitExceeded, TimeLimitExceeded  # type: ignore[import-untyped]
+from celery.exceptions import Retry, SoftTimeLimitExceeded, TimeLimitExceeded  # type: ignore[import-untyped]
 
 from app.core import database as core_database
 from app.models.enums import ComparisonStatus, ExperimentStatus, SimulationStatus
@@ -26,6 +27,7 @@ from app.repositories import (
 from app.repositories import (
     simulation as simulation_repo,
 )
+from app.repositories.task_lock import hold_task
 from app.services import (
     comparison_runner,
     environment_run_runner,
@@ -38,6 +40,7 @@ from app.tasks import (
 from app.tasks.async_bridge import (
     MAX_ERROR_MESSAGE_LENGTH,
     run_async_task,
+    run_once,
     truncate_error_message,
 )
 from app.tasks.celery_app import (
@@ -1017,3 +1020,54 @@ def test_a_run_killed_at_the_time_limit_fails(
     assert record.error_message == (
         "The run was stopped: it took more than 35 minutes."
     )
+
+
+def test_a_task_that_is_handed_out_twice_runs_once() -> None:
+    """The computer slept during a run: Redis gives the same task to a second process."""
+    runs: list[str] = []
+    looks: list[int] = []
+
+    def retry(*, countdown: int, max_retries: int) -> Retry:
+        looks.append(countdown)
+        return Retry()
+
+    def task(task_id: str) -> Any:
+        return SimpleNamespace(request=SimpleNamespace(id=task_id), retry=retry)
+
+    def work(name: str) -> Any:
+        async def _work() -> None:
+            runs.append(name)
+
+        return _work
+
+    first = asyncio.new_event_loop()
+    try:
+        held = hold_task("one")
+        first.run_until_complete(held.__aenter__())
+        with pytest.raises(Retry):
+            run_once(task("one"), work("again"))
+        run_once(task("two"), work("another"))
+        assert runs == ["another"] and len(looks) == 1
+
+        # The first process ends, or is killed.
+        first.run_until_complete(held.__aexit__(None, None, None))
+        run_once(task("one"), work("again"))
+        assert runs == ["another", "again"]
+    finally:
+        first.close()
+
+
+@pytest.mark.parametrize(
+    "task",
+    [run_simulation_task, run_experiment_task, execute_environment_run_task],
+)
+def test_a_run_that_is_left_to_another_process_is_not_failed(
+    task: Any, patch_db_bridge: _StubCeleryTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def left(*_: Any) -> None:
+        raise Retry
+
+    monkeypatch.setitem(task.run.__globals__, "run_once", left)
+    monkeypatch.setitem(task.run.__globals__, "_mark_failed", pytest.fail)
+    with pytest.raises(Retry):
+        task.run(1)

@@ -14,7 +14,14 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
-from app.tasks.async_bridge import on_time_limit, run_async_task, truncate_error_message
+from celery.exceptions import Retry  # type: ignore[import-untyped]
+
+from app.tasks.async_bridge import (
+    on_time_limit,
+    run_async_task,
+    run_once,
+    truncate_error_message,
+)
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -115,7 +122,7 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
             state="PROGRESS",
             meta={"percent": 5, "step": "running", "experiment_id": experiment_id},
         )
-        run_async_task(lambda: _run(experiment_id))
+        run_once(self, lambda: _run(experiment_id))
         logger.info("Experiment task completed: experiment_id=%d", experiment_id)
         return {"status": "COMPLETED", "experiment_id": experiment_id}
 
@@ -123,6 +130,9 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
         # It was cancelled and started again. What is stored is of the other worker.
         logger.info("Experiment %d has another worker now", experiment_id)
         return {"status": "CANCELLED", "experiment_id": experiment_id}
+
+    except Retry:
+        raise
 
     except Exception as exc:
         error_message = str(exc) or type(exc).__name__
