@@ -12,8 +12,7 @@ import {
   Trash2,
   Trophy,
 } from '@/components/ui/solar-icons'
-import type { Experiment } from '@/lib/api/experiments'
-import type { Schedule } from '@/lib/api/schedules'
+import { isUnderWay, type Schedule } from '@/lib/api/schedules'
 import {
   Badge,
   Button,
@@ -30,7 +29,9 @@ import { formatCron, formatInterval, formatNextRun } from './cron-utils'
 
 export interface ScheduleResultCardProps {
   schedule: Schedule
-  lastRun?: Experiment | null
+  /** A run is being asked for. */
+  starting?: boolean
+  onRunNow: (schedule: Schedule) => void
   onToggle: (schedule: Schedule) => void
   onRequestDelete?: (schedule: Schedule) => void
   onDelete?: (scheduleId: number) => void
@@ -38,7 +39,8 @@ export interface ScheduleResultCardProps {
 
 export const ScheduleResultCard = memo(function ScheduleResultCard({
   schedule,
-  lastRun,
+  starting = false,
+  onRunNow,
   onToggle,
   onRequestDelete,
   onDelete,
@@ -47,7 +49,10 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
 
   const service = schedule.templateConfig?.service as string | undefined
   const isOptimization = service === 'optimisation' || service === 'optimization'
-  const metrics = lastRun?.status === 'completed' ? lastRun.results?.metrics : undefined
+  const recentRuns = schedule.recentRuns ?? []
+  const lastRun = recentRuns[0]
+  const underWay = recentRuns.find(isUnderWay)
+  const metrics = lastRun?.status === 'completed' ? lastRun.metrics : undefined
   const metricItems: { label: string; value: string; tone?: 'success' }[] = []
   if (isOptimization) {
     if (typeof metrics?.total_cost_eur === 'number') {
@@ -70,10 +75,9 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
 
   const cronLabel = schedule.cronExpression ? formatCron(schedule.cronExpression) : null
 
-  const recentRuns = schedule.recentRuns ?? []
-  const completedCount = recentRuns.filter((r) => r.status === 'completed').length
-  const successRate =
-    recentRuns.length > 0 ? Math.round((completedCount / recentRuns.length) * 100) : null
+  const ended = recentRuns.filter((r) => !isUnderWay(r))
+  const completedCount = ended.filter((r) => r.status === 'completed').length
+  const successRate = ended.length > 0 ? Math.round((completedCount / ended.length) * 100) : null
   const successTone = successRate != null && successRate >= 80 ? 'success' : 'warning'
 
   const handleDelete = () => {
@@ -125,8 +129,8 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
     <Card>
       <CardContent className="flex flex-col gap-3 p-4">
         {/* Header row: icon, name, cadence meta, actions */}
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+          <div className="flex min-w-0 flex-1 basis-64 items-center gap-3">
             <CalendarClock
               className={schedule.enabled ? 'size-4 shrink-0 text-(--text-soft)' : 'size-4 shrink-0 text-(--text-muted)'}
               aria-hidden="true"
@@ -161,13 +165,15 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
                     {formatInterval(schedule.intervalSeconds)}
                   </Text>
                 )}
-                <Text mono size="xs" tone="muted" className="whitespace-nowrap">
-                  · {formatNextRun(schedule.nextRunAt)}
-                </Text>
+                {schedule.enabled && (
+                  <Text mono size="xs" tone="muted" className="whitespace-nowrap">
+                    · {formatNextRun(schedule.nextRunAt)}
+                  </Text>
+                )}
                 {schedule.lastRunExperimentId && (
                   <Link
                     href={`/experiments/${schedule.lastRunExperimentId}/results`}
-                    className="text-xs"
+                    className="whitespace-nowrap text-xs"
                   >
                     Last run #{schedule.lastRunExperimentId}
                   </Link>
@@ -176,10 +182,20 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex items-center gap-2">
             <Badge status={schedule.enabled ? 'published' : 'paused'} size="sm">
               {schedule.enabled ? 'Active' : 'Paused'}
             </Badge>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              loading={starting || underWay != null}
+              onClick={() => onRunNow(schedule)}
+            >
+              Run now
+            </Button>
 
             <Button
               type="button"
@@ -208,7 +224,7 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
           </div>
         </div>
 
-        {/* Metrics of the hydrated last run */}
+        {/* Metrics of the last run */}
         {metricItems.length > 0 && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-(--border-subtle) pt-3">
             {metricItems.map((m) => (
@@ -240,9 +256,10 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
                 <Text size="xs" tone="muted" className="whitespace-nowrap">
                   Last run{' '}
                   <Text as="span" mono weight="medium" tone="soft">
-                    {lastRun ? formatRelativeTime(lastRun.createdAt) : 'never'}
+                    {formatRelativeTime(lastRun.createdAt)}
                   </Text>
                 </Text>
+                {underWay && <Badge status={underWay.status} size="xs" />}
                 {successRate != null && (
                   <Text size="xs" tone="muted" className="inline-flex items-center gap-1 whitespace-nowrap">
                     <Trophy
@@ -271,8 +288,10 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
               </Button>
             </div>
 
-            <Collapse open={showHistory} lazy className="-mt-2" innerClassName="pt-2">
-              <Timeline variant="compact" items={timelineItems} />
+            <Collapse open={showHistory} lazy className="-mt-2">
+              <div className="pt-2">
+                <Timeline variant="compact" items={timelineItems} />
+              </div>
             </Collapse>
           </div>
         )}

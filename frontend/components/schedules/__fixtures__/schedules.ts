@@ -1,4 +1,3 @@
-import type { Experiment } from '@/lib/api/experiments'
 import type { Schedule, ScheduleRun } from '@/lib/api/schedules'
 
 /** Deterministic schedule fixtures (NL / SE / BE communities). */
@@ -61,65 +60,6 @@ export const schedules: Schedule[] = [
     lastRunExperimentId: null,
     createdAt: '2026-04-11T09:00:00Z',
     recentRuns: [run(701, 'completed', 8, 402, 52.3), run(700, 'failed', 1, 30, null)],
-  },
-]
-
-export const lastRunExperiment: Experiment = {
-  id: 812,
-  name: 'Amsterdam-Noord daily load forecast — 2026-06-15',
-  environmentId: 3,
-  environmentName: 'Environment 3',
-  engineId: 'innova',
-  engineName: 'innova',
-  service: 'forecasting',
-  datasetId: 14,
-  targetColumn: 'load_kw',
-  baselineColumn: null,
-  covariateColumns: ['temperature_c', 'irradiance_wm2'],
-  algorithmIds: ['lightgbm'],
-  kpiIds: ['rmse', 'mae', 'r2'],
-  forecastHorizonDays: 2,
-  status: 'completed',
-  progressPct: 100,
-  logs: [],
-  results: {
-    metrics: { rmse: 33.6, mae: 26.2, r2: 0.914 },
-    chartData: [],
-    rawOutput: '',
-  },
-  errorMessage: null,
-  createdAt: '2026-06-15T06:00:00Z',
-  completedAt: '2026-06-15T06:02:49Z',
-  durationSec: 169,
-}
-
-/** Raw `/api/v1/experiments` row for the hydrated last run (snake_case API shape). */
-export const experimentApiRows = [
-  {
-    id: 812,
-    name: lastRunExperiment.name,
-    workspace_id: 1,
-    environment_id: 3,
-    engine_id: 'innova',
-    service: 'forecasting',
-    dataset_id: 14,
-    target_column: 'load_kw',
-    covariate_columns: ['temperature_c', 'irradiance_wm2'],
-    algorithm_ids: ['lightgbm'],
-    kpi_ids: ['rmse', 'mae', 'r2'],
-    forecast_horizon_days: 2,
-    status: 'completed',
-    progress_pct: 100,
-    logs: [],
-    results: lastRunExperiment.results,
-    error_message: null,
-    forecast_source_experiment_id: null,
-    forecast_task_id: null,
-    task_id: null,
-    created_at: '2026-06-15T06:00:00Z',
-    started_at: '2026-06-15T06:00:00Z',
-    completed_at: '2026-06-15T06:02:49Z',
-    duration_sec: 169,
   },
 ]
 

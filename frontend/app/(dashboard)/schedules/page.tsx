@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { CalendarClock, Plus } from '@/components/ui/solar-icons'
 import { DashboardPageShell } from '@/components/layout'
@@ -17,9 +17,13 @@ import {
 import {
   deleteSchedule,
   getSchedules,
+  isUnderWay,
+  runScheduleNow,
   updateSchedule,
   type Schedule,
 } from '@/lib/api/schedules'
+
+const ASK_AGAIN_MS = 5000
 
 export default function SchedulesPage() {
   const { data: session } = useSession()
@@ -29,6 +33,9 @@ export default function SchedulesPage() {
   const [deletingScheduleId, setDeletingScheduleId] = useState<number | null>(null)
   const [deletePending, setDeletePending] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [startingId, setStartingId] = useState<number | null>(null)
+  // A list that was asked for before a change can have the schedule as it was.
+  const changes = useRef(0)
 
   const token = session?.user?.accessToken ?? ''
   const deletingSchedule =
@@ -54,10 +61,41 @@ export default function SchedulesPage() {
     }
   }, [token])
 
+  const readAgain = useCallback(async () => {
+    const before = changes.current
+    const now = await getSchedules(token)
+    if (changes.current === before) setSchedules(now)
+  }, [token])
+
+  const following = schedules.some((s) => s.recentRuns.some(isUnderWay))
+  useEffect(() => {
+    if (!following) return
+    // A time that could not be read is made up for by the next one.
+    const timer = setInterval(() => void readAgain().catch(() => undefined), ASK_AGAIN_MS)
+    return () => clearInterval(timer)
+  }, [following, readAgain])
+
+  async function handleRunNow(s: Schedule) {
+    setError(null)
+    setStartingId(s.id)
+    try {
+      await runScheduleNow(s.id, token)
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'The run could not be started.')
+    }
+    await readAgain().catch(() => setError('Failed to load schedules.'))
+    setStartingId(null)
+  }
+
   async function handleToggle(s: Schedule) {
+    setError(null)
     try {
       const updated = await updateSchedule(s.id, { enabled: !s.enabled }, token)
-      setSchedules((prev) => prev.map((x) => (x.id === s.id ? updated : x)))
+      changes.current += 1
+      // The answer comes without the runs.
+      setSchedules((prev) =>
+        prev.map((x) => (x.id === s.id ? { ...updated, recentRuns: x.recentRuns } : x)),
+      )
     } catch {
       setError('Failed to update schedule.')
     }
@@ -68,6 +106,7 @@ export default function SchedulesPage() {
     setDeletePending(true)
     try {
       await deleteSchedule(deletingScheduleId, token)
+      changes.current += 1
       setSchedules((prev) => prev.filter((s) => s.id !== deletingScheduleId))
     } catch {
       setError('Failed to delete schedule.')
@@ -129,6 +168,8 @@ export default function SchedulesPage() {
       {!loading && schedules.length > 0 && (
         <SchedulesClient
           schedules={schedules}
+          startingId={startingId}
+          onRunNow={(s) => void handleRunNow(s)}
           onToggle={handleToggle}
           onRequestDelete={(s) => setDeletingScheduleId(s.id)}
         />
@@ -138,7 +179,10 @@ export default function SchedulesPage() {
         open={createOpen}
         token={token}
         onClose={() => setCreateOpen(false)}
-        onCreated={(created) => setSchedules((prev) => [created, ...prev])}
+        onCreated={(created) => {
+          changes.current += 1
+          setSchedules((prev) => [created, ...prev])
+        }}
       />
 
       <ConfirmDialog

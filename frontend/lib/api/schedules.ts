@@ -23,6 +23,10 @@ export interface Schedule {
   recentRuns: ScheduleRun[]
 }
 
+export function isUnderWay(run: ScheduleRun): boolean {
+  return run.status === 'queued' || run.status === 'running'
+}
+
 interface ScheduleApiResponse {
   id: number
   owner_id: number
@@ -166,6 +170,12 @@ export async function updateSchedule(
     }),
   })
   return mapToSchedule(row)
+}
+
+/** Makes one run now. Refused with 409 while a run of the schedule is under way. */
+export async function runScheduleNow(id: number, token: string): Promise<void> {
+  const encodedId = encodePositiveIntId(id, 'scheduleId')
+  await apiFetch<unknown>(`/api/v1/schedules/${encodedId}/trigger`, { method: 'POST', token })
 }
 
 export async function deleteSchedule(id: number, token: string): Promise<void> {
