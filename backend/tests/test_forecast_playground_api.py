@@ -230,7 +230,12 @@ async def test_the_schedule_of_a_task_runs_it_as_run_does(
 async def test_a_schedule_that_is_moved_stays_at_its_new_time(
     auth_client: AsyncClient, db: AsyncSession, upload_dir: Path, queued_runs: list[int]
 ) -> None:
-    task_id = await _create_task(auth_client, model_id="ets", covariates=["temp_c"])
+    task_id = await _create_task(
+        auth_client,
+        model_id="ets",
+        covariates=["temp_c"],
+        advanced_config={"horizon_hours": 48, "validation_days": 3},
+    )
     service = create_in_memory_job_service(dispatcher=lambda job: job.job_id)
 
     for first_run_at in ("2026-01-01T06:00:00Z", "2026-01-01T14:00:00Z"):
