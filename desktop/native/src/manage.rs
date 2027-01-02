@@ -6,7 +6,7 @@ use weft::prelude::*;
 use weft_kit::{NumberModel, Toast, Tone};
 
 use crate::api::{ApiError, Community, Environment, NewDataset};
-use crate::app::{App, Editor, Leave, Listing, Loaded, Save};
+use crate::app::{App, Editor, Leave, Listing, Loaded, Save, Screen};
 use crate::datasets::{KINDS, Upload};
 
 /// The backend lists no more experiments than this, so that many is not a count.
@@ -67,6 +67,10 @@ pub enum Task {
         /// Where the person goes then. `None` signs in as somebody else.
         to: Option<Leave>,
     },
+    /// Whether to end the app while a file is sent or saved.
+    Stop {
+        to: Leave,
+    },
 }
 
 /// What the person is asked, and what came of their answer.
@@ -79,10 +83,10 @@ pub struct Question {
 }
 
 impl Question {
-    /// It is being answered, and the person waits for that. A copy can take minutes and goes on
-    /// without them.
+    /// It is being answered, and the person waits for that. A copy and an upload can take minutes
+    /// and go on without them.
     pub fn holds(&self) -> bool {
-        self.sending && !matches!(self.task, Task::Copy { .. })
+        self.sending && !matches!(self.task, Task::Copy { .. } | Task::Upload(_))
     }
 }
 
@@ -250,6 +254,10 @@ impl App {
         self.ask_person(Task::Discard { to });
     }
 
+    pub fn ask_to_stop(&mut self, to: Leave) {
+        self.ask_person(Task::Stop { to });
+    }
+
     /// The person types a name: of an environment, a community or a dataset.
     pub fn type_name(&mut self, words: &str) {
         let Some(q) = &mut self.question else { return };
@@ -262,7 +270,8 @@ impl App {
             Task::Delete { .. }
             | Task::DeleteDataset { .. }
             | Task::DeleteSchedule { .. }
-            | Task::Discard { .. } => {}
+            | Task::Discard { .. }
+            | Task::Stop { .. } => {}
         }
     }
 
@@ -297,7 +306,10 @@ impl App {
                 !name.trim().is_empty() && (id.is_some() || !members.is_empty())
             }
             Task::Upload(upload) => upload.file.is_some() && !upload.name.trim().is_empty(),
-            Task::DeleteDataset { .. } | Task::DeleteSchedule { .. } | Task::Discard { .. } => true,
+            Task::DeleteDataset { .. }
+            | Task::DeleteSchedule { .. }
+            | Task::Discard { .. }
+            | Task::Stop { .. } => true,
             Task::Delete { runs: Loaded::Loading, .. } => false,
             Task::Delete { target: Target::Environment | Target::Community(_), .. } => true,
             // What is changed of it is kept first: the diagram is read anew without it.
@@ -454,14 +466,26 @@ impl App {
                     category: KINDS[upload.kind].0,
                     description: upload.about.trim().into(),
                 };
-                self.work(
+                let (asked, name) = (upload.asked, new.name.clone());
+                self.carry(
                     move |api| api.add_dataset(&new),
-                    |s, a, answer| {
+                    move |s, a, answer| {
                         // It may be there all the same.
-                        if matches!(answer, Err(ApiError::NoAnswer)) {
+                        if s.screen == Screen::Datasets && matches!(answer, Err(ApiError::NoAnswer))
+                        {
                             s.read_datasets();
                         }
-                        s.done(a, answer, |s, _, made| s.take_dataset(made));
+                        let waits = s.question.as_ref().is_some_and(
+                            |q| matches!(&q.task, Task::Upload(upload) if upload.asked == asked),
+                        );
+                        if !waits {
+                            return s.uploaded(a, &name, answer);
+                        }
+                        s.done(a, answer, |s, _, made| {
+                            let id = made.id;
+                            s.list_dataset(made);
+                            s.look_at_dataset(id);
+                        });
                     },
                 );
             }
@@ -486,6 +510,12 @@ impl App {
                     Some(to) => self.leave(a, to),
                     None => self.send_sign_in(),
                 }
+            }
+            (Task::Stop { to }, _) => {
+                let to = *to;
+                self.question = None;
+                self.forget_files();
+                self.leave_when_saved(a, to);
             }
             (_, None) => self.question = None,
         }

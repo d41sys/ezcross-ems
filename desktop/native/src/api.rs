@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::fs::{self, File};
+use std::fs::File;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -208,6 +208,11 @@ pub struct Dataset {
     pub created_at: String,
 }
 
+/// A name that nothing else has.
+pub fn unheard_of() -> String {
+    format!("ezcross-{:016x}", RandomState::new().build_hasher().finish())
+}
+
 /// A file that becomes a dataset.
 pub struct NewDataset {
     pub file: PathBuf,
@@ -221,7 +226,7 @@ impl NewDataset {
     fn form(&self) -> io::Result<(String, Vec<u8>)> {
         let mut file = File::open(&self.file)?;
         // Nobody can write a file that has it.
-        let mark = format!("ezcross-{:016x}", RandomState::new().build_hasher().finish());
+        let mark = unheard_of();
         let size = file.metadata()?.len() as usize;
         let mut form = Vec::with_capacity(size + self.description.len() + 1024);
         let head =
@@ -509,20 +514,6 @@ struct Answer {
 impl Answer {
     fn text(mut self) -> Result<String, ApiError> {
         self.answer.body_mut().read_to_string().map_err(|why| not_heard(self.made, why))
-    }
-
-    /// Writes it to the file `to`, which is there as a whole or stays what it was.
-    fn save(mut self, to: &Path) -> io::Result<()> {
-        let name = to.file_name().unwrap_or_default().to_string_lossy();
-        let part = to.with_file_name(format!(".{name}.part"));
-        let saved = File::create(&part)
-            .and_then(|mut file| io::copy(&mut self.answer.body_mut().as_reader(), &mut file))
-            .and_then(|_| fs::rename(&part, to));
-        if saved.is_err() {
-            // It may not even have been made.
-            let _ = fs::remove_file(&part);
-        }
-        saved
     }
 }
 
@@ -830,12 +821,14 @@ impl Api {
         read(&self.send(PATIENCE_FOR_FILES, Method::POST, "/datasets", &kind, &form)?.text()?)
     }
 
-    /// Writes the file of a dataset to `to`.
-    pub fn download(&self, dataset: i64, to: &Path) -> Result<(), ApiError> {
+    /// The file of a dataset.
+    pub fn download(&self, dataset: i64) -> Result<Vec<u8>, ApiError> {
         let path = format!("/datasets/{dataset}/download");
-        self.send(PATIENCE_FOR_FILES, Method::GET, &path, "application/json", &[])?
-            .save(to)
-            .map_err(|why| ApiError::Refused(format!("The file can't be written: {why}.")))
+        let mut got = self.send(PATIENCE_FOR_FILES, Method::GET, &path, "application/json", &[])?;
+        // ureq reads no more than 10 MB when it is not told.
+        got.answer.body_mut().with_config().limit(u64::MAX).read_to_vec().map_err(|_| {
+            ApiError::Refused("The connection was lost before all of the file was here.".into())
+        })
     }
 
     /// Refused while something uses it.

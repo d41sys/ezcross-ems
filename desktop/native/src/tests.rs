@@ -35,6 +35,8 @@ struct Backend {
     holds_copies: bool,
     /// What has this in its method and path is done, and not answered while this is so.
     holds: Option<&'static str>,
+    /// The next answer stops halfway.
+    breaks: bool,
     /// How many answers were held.
     held: usize,
     /// How often it refused.
@@ -360,10 +362,14 @@ fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
         Value::String(file) => file,
         value => value.to_string(),
     };
+    let sent = match std::mem::take(&mut backend.lock().unwrap().breaks) {
+        true => &text[..text.len() / 2],
+        false => &text,
+    };
     let mut stream = stream;
     write!(
         stream,
-        "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+        "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{sent}",
         text.len()
     )
     .ok()
@@ -386,6 +392,7 @@ fn start() -> (Shared, Runtime<App>) {
         silent: false,
         holds_copies: false,
         holds: None,
+        breaks: false,
         held: 0,
         refused: 0,
         writes: 0,
@@ -2108,6 +2115,82 @@ fn the_file_of_a_dataset_is_saved_and_a_refusal_leaves_what_was_there() {
     backend.lock().unwrap().refuses = None;
     assert_eq!(save(&mut rt), "time,kW\n00:00,2.5\n");
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "nothing else is left there");
+
+    fs::write(&to, "what was there").unwrap();
+    rt.update(|s, _| s.toasts.clear());
+    backend.lock().unwrap().breaks = true;
+    assert_eq!(save(&mut rt), "what was there");
+    rt.frame();
+    let shown = rt.tree().to_string();
+    assert!(shown.contains("The connection was lost"), "the disk is not to blame");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_upload_goes_on_without_its_dialog_and_the_app_asks_before_it_ends() {
+    let folder = folder("goes-on");
+    let csv = folder.join("load.csv");
+    fs::write(&csv, "a").unwrap();
+    let (backend, mut rt) = opened();
+    rt.update(|s, a| s.leave(a, Leave::Datasets));
+    datasets_read(&mut rt);
+    backend.lock().unwrap().holds = Some("POST /api/v1/datasets");
+    let send = |rt: &mut Runtime<App>| {
+        let held = backend.lock().unwrap().held;
+        rt.update(|s, a| {
+            s.ask_to_upload();
+            s.take_files(a, std::slice::from_ref(&csv));
+            s.do_it(a);
+        });
+        until(rt, |_| backend.lock().unwrap().held > held);
+    };
+    let asks = |s: &App| matches!(s.question.as_ref().map(|q| &q.task), Some(Task::Stop { .. }));
+    send(&mut rt);
+    rt.update(|s, a| {
+        s.close_question();
+        assert!(s.question.is_none(), "the person does not have to wait");
+        assert!(s.may_leave(a, Leave::Activity));
+        assert!(!s.may_leave(a, Leave::Quit), "quitting would lose the file");
+        assert!(asks(s));
+    });
+    backend.lock().unwrap().holds = None;
+    until(&mut rt, |s| !s.toasts.is_empty());
+    assert!(rt.state().question.is_none(), "there is nothing to lose any more");
+    assert_eq!(names(rt.state()), ["made.csv"]);
+    assert_eq!(rt.state().datasets.chosen, None, "the person stays where they are");
+    assert!(rt.update(|s, a| s.may_leave(a, Leave::Quit)));
+
+    backend.lock().unwrap().holds = Some("POST /api/v1/datasets");
+    send(&mut rt);
+    rt.update(|s, a| {
+        assert!(!s.may_leave(a, Leave::Close));
+        s.do_it(a);
+        assert!(s.may_leave(a, Leave::Close), "the person said so");
+    });
+    backend.lock().unwrap().holds = None;
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn the_app_asks_before_it_ends_while_a_file_is_saved() {
+    let folder = folder("quits");
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "old.csv")];
+    rt.update(|s, a| s.open_dataset(a, 1));
+    datasets_read(&mut rt);
+    until(&mut rt, |s| first_rows(s).is_some());
+    backend.lock().unwrap().holds = Some("/datasets/1/download");
+    let paths = vec![folder.join("mine.csv")];
+    let choice = FileChoice { tag: "1".into(), kind: PanelKind::Save, paths };
+    rt.update(|s, a| {
+        s.file_chosen(a, &choice);
+        assert!(!s.may_leave(a, Leave::Quit), "quitting would lose the file");
+        s.close_question();
+    });
+    backend.lock().unwrap().holds = None;
+    until(&mut rt, |s| s.datasets.saving.is_none());
+    assert!(rt.update(|s, a| s.may_leave(a, Leave::Quit)));
     fs::remove_dir_all(folder).unwrap();
 }
 

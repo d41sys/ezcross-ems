@@ -127,6 +127,22 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                 Button::new("do-it", "Discard changes").danger(true),
             )
         }
+        Task::Stop { .. } => {
+            let words = "A dataset is still being uploaded or downloaded. If you quit now, it may \
+                         not arrive.";
+            (
+                ui::Dialog {
+                    key: "stop-question",
+                    name: "Quit now?",
+                    about: "A file is on its way.",
+                    glyph: "database",
+                    danger: true,
+                    first: "close-question",
+                },
+                col().child(ui::prose(words, cx)),
+                Button::new("do-it", "Quit").danger(true),
+            )
+        }
         Task::Delete { target, name, runs } => {
             let (title, what, rest) = match target {
                 Target::Environment => (
@@ -160,7 +176,7 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
             deleting("Delete schedule?", "Schedule", name, words.into(), cx)
         }
     };
-    // A copy is made without the person: closing the dialog does not stop it.
+    // A copy and an upload go on without the person: closing the dialog does not stop them.
     let close = if q.sending && !q.holds() { "Close" } else { "Cancel" };
     let cancel = Button::new("close-question", close)
         .disabled(q.holds())
