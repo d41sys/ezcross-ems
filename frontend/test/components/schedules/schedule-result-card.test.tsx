@@ -10,6 +10,7 @@ const BASE_SCHEDULE: Schedule = {
   templateConfig: { service: 'forecasting' },
   intervalSeconds: 86400,
   cronExpression: null,
+  timezone: 'UTC',
   enabled: true,
   lastRunExperimentId: 42,
   nextRunAt: new Date(Date.now() + 3600_000).toISOString(),
@@ -55,6 +56,27 @@ describe('ScheduleResultCard', () => {
     expect(screen.getByText('Daily at 06:00')).toBeInTheDocument()
     expect(screen.getByText('Paused')).toBeInTheDocument()
     expect(screen.queryByText(/^·/)).not.toBeInTheDocument()
+  })
+
+  it('names the time zone of a time of day only when it is another one than that of the browser', () => {
+    const card = (schedule: Partial<Schedule>) => (
+      <ScheduleResultCard
+        schedule={{ ...BASE_SCHEDULE, ...schedule }}
+        onRunNow={() => {}}
+        onToggle={() => {}}
+      />
+    )
+    const daily = { intervalSeconds: null, cronExpression: '0 6 * * *' }
+    // The tests run in UTC.
+    const { rerender } = render(card({ ...daily, timezone: 'America/New_York' }))
+    expect(screen.getByText('America/New York')).toBeInTheDocument()
+    rerender(card({ timezone: 'America/New_York' }))
+    expect(screen.getByText('America/New York')).toBeInTheDocument()
+
+    rerender(card({ intervalSeconds: 3600, timezone: 'America/New_York' }))
+    expect(screen.queryByText('America/New York')).not.toBeInTheDocument()
+    rerender(card({ ...daily, timezone: 'UTC' }))
+    expect(screen.queryByText('UTC')).not.toBeInTheDocument()
   })
 
   it('reveals run history on demand', () => {

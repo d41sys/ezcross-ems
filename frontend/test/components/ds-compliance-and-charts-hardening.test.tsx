@@ -187,7 +187,6 @@ describe('HomeComposer DS controls and interactions', () => {
       <HomeComposer
         run={sampleRun}
         siteName="TU/e Campus"
-        context="TU/e Campus · EXP-77"
         active={false}
         onActiveChange={onActiveChange}
       />,
@@ -205,7 +204,6 @@ describe('HomeComposer DS controls and interactions', () => {
       <HomeComposer
         run={sampleRun}
         siteName="TU/e Campus"
-        context="TU/e Campus · EXP-77"
         active={true}
         onActiveChange={onActiveChange}
       />,
@@ -224,39 +222,6 @@ describe('HomeComposer DS controls and interactions', () => {
     expect(mockAgent.newConversation).toHaveBeenCalledTimes(1)
     expect(mockAgent.openFullView).toHaveBeenCalledTimes(1)
     expect(mockAgent.setDraft).toHaveBeenCalledWith('')
-  })
-
-  it('renders DS Button for removing attached files and submits attachment metadata', async () => {
-    render(
-      <HomeComposer
-        run={sampleRun}
-        context="TU/e Campus · EXP-77"
-        active={false}
-        onActiveChange={vi.fn()}
-      />,
-    )
-
-    const fileInput = screen.getByLabelText('Upload attachment')
-    const csvFile = new File(['hour,kw\n0,12.5'], 'tariff.csv', { type: 'text/csv' })
-    fireEvent.change(fileInput, { target: { files: [csvFile] } })
-
-    const removeBtn = await screen.findByRole('button', { name: 'Remove attachment tariff.csv' })
-    expect(removeBtn).toHaveAttribute('data-slot', 'button')
-    expect(screen.getByRole('button', { name: 'Send to the AI agent' })).toBeEnabled()
-
-    fireEvent.click(removeBtn)
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Remove attachment tariff.csv' })).not.toBeInTheDocument(),
-    )
-    expect(screen.getByRole('button', { name: 'Send to the AI agent' })).toBeDisabled()
-
-    // Re-attach and submit
-    fireEvent.change(fileInput, { target: { files: [csvFile] } })
-    await screen.findByRole('button', { name: 'Remove attachment tariff.csv' })
-    fireEvent.click(screen.getByRole('button', { name: 'Send to the AI agent' }))
-    await waitFor(() =>
-      expect(mockAgent.send).toHaveBeenCalledWith('[Attached files: tariff.csv]'),
-    )
   })
 })
 

@@ -10,9 +10,12 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import update
 
+from app.models.environment import Environment
 from app.services import environment_file_storage
 from app.services.troef import site_profiles
+from tests.conftest import TestSession
 
 HOURS = 8760
 BUILDING_MODEL = "TROEF Building Model"
@@ -38,6 +41,7 @@ ROW = {
 @pytest.fixture(autouse=True)
 def _private_folders(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(environment_file_storage, "_STORAGE_ROOT", tmp_path / "files")
+    monkeypatch.setattr(environment_file_storage, "_OLD_STORAGE_ROOT", tmp_path / "old")
     monkeypatch.setattr(site_profiles, "SAMPLE_DIR", tmp_path / "samples")
 
 
@@ -128,9 +132,9 @@ async def test_run_uses_the_files_uploaded_for_the_site(
 async def test_files_uploaded_at_the_same_time_are_all_kept(
     client: AsyncClient,
 ) -> None:
-    headers, env = await create_site(client, "parallel@example.com")
-
     for attempt in range(5):
+        # A new site each time: it starts without records.
+        headers, env = await create_site(client, f"parallel-{attempt}@example.com")
         # The building parameters are a third writer of the same record list.
         await asyncio.gather(
             upload(client, headers, env["id"], "demand", year_csv(100 + attempt)),
@@ -145,19 +149,29 @@ async def test_files_uploaded_at_the_same_time_are_all_kept(
             "demand",
             "production",
         ]
-        # Start the next round without records, as on a new site.
-        if attempt < 4:
-            await client.patch(
-                f"/api/v1/environments/{env['id']}",
-                json={"metadata": {"round": attempt}},
-                headers=headers,
-            )
 
     run = await run_site(client, headers, env["id"])
     assert run["status"] == "COMPLETED", run["error_message"]
     series = run["result_summary"]["1"]["series"]
     assert series["demand"] == [104] * HOURS
     assert series["pv"] == [5] * HOURS
+
+
+async def test_saving_the_metadata_keeps_the_uploaded_files(
+    client: AsyncClient,
+) -> None:
+    headers, env = await create_site(client, "saved@example.com")
+    url = f"/api/v1/environments/{env['id']}"
+    await upload(client, headers, env["id"], "demand", year_csv(123))
+    await upload(client, headers, env["id"], "pv", year_csv(7))
+
+    # A page that was opened before the uploads does not know of them.
+    for metadata in ({"note": "a"}, {"note": "b", "uploaded_files": []}):
+        saved = await client.patch(url, json={"metadata": metadata}, headers=headers)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["metadata"]["note"] == metadata["note"]
+        files = (await client.get(f"{url}/files", headers=headers)).json()["files"]
+        assert {entry["category"] for entry in files} == {"demand", "production"}
 
 
 @pytest.mark.parametrize("key", ["path", "filePath"])
@@ -193,13 +207,30 @@ async def test_run_never_opens_a_path_sent_by_the_client(
         "This site has no demand file; upload one, or run a single building"
     )
 
-    # A forged upload record does not lead to the file either.
+    # Only an upload writes the upload records.
     await save_metadata({"asset_files": asset_files, "uploaded_files": records})
+    run = await run_site(client, headers, env["id"], asset_files=asset_files)
+    assert run["status"] == "FAILED"
+    assert "no demand file" in run["error_message"]
+
+    # The path in a record does not lead to a file either.
+    async with TestSession() as db:
+        await db.execute(
+            update(Environment)
+            .where(Environment.id == env["id"])
+            .values(metadata_={"uploaded_files": records})
+        )
+        await db.commit()
     run = await run_site(client, headers, env["id"], asset_files=asset_files)
     assert run["status"] == "FAILED"
     assert "no longer on the server" in run["error_message"]
     assert str(tmp_path) not in run["error_message"]
 
+    async with TestSession() as db:
+        await db.execute(
+            update(Environment).where(Environment.id == env["id"]).values(metadata_={})
+        )
+        await db.commit()
     await save_metadata({"asset_files": asset_files})
     await upload(client, headers, env["id"], "demand", year_csv(123))
     for algorithm in (BUILDING_MODEL, "ai_dispatch"):

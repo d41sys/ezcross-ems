@@ -22,7 +22,7 @@ from app.schemas.explanation_artifact import (
     CounterfactualRunResponse,
 )
 from app.services.explanations.counterfactual_service import (
-    approve_and_run_counterfactual,
+    check_counterfactual_approval,
     create_counterfactual_proposal_for_experiment,
 )
 from app.services.explanations.service import (
@@ -229,17 +229,15 @@ async def run_counterfactual(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> CounterfactualRunResponse:
-    """Approve and execute a counterfactual proposal atomically."""
+    """Answer 501: no worker can run a proposal yet. The proposal stays as it is."""
     try:
-        run = await approve_and_run_counterfactual(
+        await check_counterfactual_approval(
             db,
             proposal_id=proposal_id,
             proposal_version=payload.proposal_version,
             proposal_hash=payload.proposal_hash,
-            idempotency_key=payload.idempotency_key,
             owner_id=current_user.id,
         )
-        return CounterfactualRunResponse.model_validate(run)
     except LookupError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -250,3 +248,7 @@ async def run_counterfactual(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(e),
         )
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Running a counterfactual proposal is not supported yet.",
+    )

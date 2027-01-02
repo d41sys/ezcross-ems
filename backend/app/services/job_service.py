@@ -107,10 +107,15 @@ def _event_fingerprint(event: JobProgressEvent) -> tuple[Any, ...]:
 
 
 NO_WORKER = "The run could not be handed to a worker."
+_NO_TARGET = "The job does not say which run to start."
 
 
 def _default_dispatch_celery_task(job: JobResponse) -> str | None:
-    """Dispatch a known calculation kind to its Celery task when ``target_id`` is set."""
+    """Dispatch a known calculation kind to its Celery task when ``target_id`` is set.
+
+    The task is named after the job. The run has that name already: its worker knows by it that
+    the run is its own.
+    """
     if job.target_id is None:
         return None
 
@@ -118,17 +123,20 @@ def _default_dispatch_celery_task(job: JobResponse) -> str | None:
         if job.kind in {JobKind.SIMULATION, JobKind.OPTIMIZATION}:
             from app.tasks.simulation_task import run_simulation_task
 
-            async_result = run_simulation_task.delay(job.target_id)
+            async_result = run_simulation_task.apply_async(
+                (job.target_id,), task_id=job.job_id
+            )
             return str(async_result.id)
         if job.kind == JobKind.ENVIRONMENT_RUN:
             from app.tasks.environment_run_task import execute_environment_run_task
 
-            async_result = execute_environment_run_task.delay(job.target_id)
+            async_result = execute_environment_run_task.apply_async(
+                (job.target_id,), task_id=job.job_id
+            )
             return str(async_result.id)
         if job.kind in _EXPERIMENT_KINDS:
             from app.tasks.experiment_task import run_experiment_task
 
-            # The run has this name already: its worker knows by it that the run is its own.
             async_result = run_experiment_task.apply_async(
                 (job.target_id,), task_id=job.job_id
             )
@@ -180,12 +188,13 @@ def _dispatched(job: JobResponse, dispatcher: JobDispatcher) -> JobResponse:
     celery_task_id = dispatcher(job)
     if celery_task_id:
         return job.model_copy(update={"celery_task_id": celery_task_id})
+    why = _NO_TARGET if job.target_id is None else NO_WORKER
     return job.model_copy(
         update={
             "status": JobStatus.FAILED,
             "stage": "failed",
-            "message": NO_WORKER,
-            "error": NO_WORKER,
+            "message": why,
+            "error": why,
             "finished_at": job.created_at,
         }
     )
@@ -374,7 +383,7 @@ class JobService:
         elif db is not None and target_id is not None and kind in _RUN_OF_KIND:
             job = await self._start_run(db, job, target_id, active_dispatcher)
         else:
-            job = job.model_copy(update={"celery_task_id": active_dispatcher(job)})
+            job = _dispatched(job, active_dispatcher)
 
         await self._store.save(job)
         await self._store.append_event(
@@ -431,7 +440,7 @@ class JobService:
         """Hand a simulation or an environment run to a worker, unless it is done."""
         run = _RUN_OF_KIND[job.kind]
         again = job.trigger == JobTrigger.RETRY
-        if not await hand_over_run(db, run, run_id, again=again):
+        if not await hand_over_run(db, run, run_id, job.job_id, again=again):
             raise JobStateError("This run is under way or done already.")
         job = _dispatched(job, dispatcher)
         if job.status == JobStatus.FAILED:

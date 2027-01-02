@@ -76,7 +76,7 @@ services:
     command:
       - sh
       - -c
-      - alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*' --http h11
+      - alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='${LAB_INTERNAL_SUBNET:-10.203.36.0/24}' --http h11
     environment:
       <<: *backend-env
     volumes:
@@ -273,15 +273,20 @@ services:
     volumes:
       - ./deploy/lab/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ${LAB_TLS_CERT_DIR:-./deploy/lab/certs}:/etc/nginx/certs:ro
+    # nginx looks up these names once, when it starts: it has to start again after an update.
     depends_on:
       oauth2-proxy:
         condition: service_healthy
+        restart: true
       frontend:
         condition: service_healthy
+        restart: true
       backend:
         condition: service_healthy
+        restart: true
       ezc-server:
         condition: service_healthy
+        restart: true
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/gateway-healthz | grep -q ok"]
       interval: 15s
@@ -296,6 +301,10 @@ networks:
   lab_internal:
     driver: bridge
     internal: true
+    # Fixed, so the backend can trust the client address only from this network.
+    ipam:
+      config:
+        - subnet: ${LAB_INTERNAL_SUBNET:-10.203.36.0/24}
   # Edge network attached only to the sign-in boundary (gateway + oauth2-proxy).
   lab_edge:
     driver: bridge

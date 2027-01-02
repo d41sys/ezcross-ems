@@ -10,13 +10,15 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.experiment import Experiment
+from app.models.experiment import Experiment, ExperimentStatus
 from app.services import experiment_runner, forecast_task_service, library_service
-from app.services.job_service import create_in_memory_job_service
+from app.services.job_service import NO_WORKER, create_in_memory_job_service
 from app.services.schedule_service import run_due_schedules
+from app.tasks.experiment_task import run_experiment_task
 
 
 class _DummyResult:
@@ -58,7 +60,7 @@ def queued_runs(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         queued.append(experiment_id)
         return _DummyResult()
 
-    monkeypatch.setattr(forecast_task_service.run_experiment_task, "delay", _delay)
+    monkeypatch.setattr(run_experiment_task, "delay", _delay)
     return queued
 
 
@@ -99,6 +101,29 @@ async def _experiment(db: AsyncSession, experiment_id: int) -> Experiment:
     exp = await db.get(Experiment, experiment_id)
     assert exp is not None
     return exp
+
+
+@pytest.mark.asyncio
+async def test_a_forecast_run_that_can_not_be_queued_has_failed(
+    auth_client: AsyncClient,
+    db: AsyncSession,
+    upload_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task_id = await _create_task(
+        auth_client, model_id="seasonal_naive", advanced_config={}
+    )
+
+    def no_broker(_experiment_id: int) -> None:
+        raise ConnectionError("no broker")
+
+    monkeypatch.setattr(run_experiment_task, "delay", no_broker)
+    response = await auth_client.post(f"/api/v1/forecast-tasks/{task_id}/run")
+
+    assert response.status_code == 503, response.text
+    run = (await db.execute(select(Experiment))).scalar_one()
+    assert run.status == ExperimentStatus.FAILED
+    assert run.error_message == NO_WORKER
 
 
 @pytest.mark.asyncio

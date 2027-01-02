@@ -25,9 +25,10 @@ import {
 import { getDataset, getDatasets, type Dataset } from '@/lib/api/datasets'
 import { deleteExperiment } from '@/lib/api/experiments'
 import { toLocalDateString } from '@/components/ui'
+import { browserTimeZone } from '@/lib/formatters'
 import { DEFAULT_FEATURE_PACKS, FORECAST_TYPE_LABELS, IN_FILE_PROVIDER, SEASONAL_FEATURES, WEATHER_FEATURES, WEATHER_MODELS } from './forecast-options'
 import type { CovariateCrawlState } from './covariate-crawl'
-import { browserTimeZone, dateToZonedTime, zonedTimeToDate } from './workbench-pickers'
+import { dateToZonedTime, zonedTimeToDate } from './workbench-pickers'
 
 /** Local wall-clock `YYYY-MM-DDTHH:mm` (what `new Date(value)` parses back as local time). */
 function toLocalDateTimeString(date: Date): string {

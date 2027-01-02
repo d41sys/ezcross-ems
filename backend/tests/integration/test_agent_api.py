@@ -9,6 +9,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.enums import WorkspaceRole
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 
@@ -403,3 +404,76 @@ async def test_archive_restore_and_delete_conversation(
 
     after = await auth_client.get(f"/api/v1/agent/conversations/{conv_id}")
     assert after.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_conversations_stay_reachable_after_joining_an_older_workspace(
+    client: AsyncClient, db: AsyncSession
+) -> None:
+    """Joining a workspace with a lower id does not change what is the user's own."""
+    users: list[dict] = []
+    for name in ("host", "guest"):
+        resp = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": f"{name}-conversations@example.com",
+                "password": "testpassword123",
+                "name": name,
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        users.append(resp.json())
+    host, guest = users
+    headers = {"Authorization": f"Bearer {guest['access_token']}"}
+    url = "/api/v1/agent/conversations"
+    before = (await client.post(url, headers=headers, json={"title": "Before"})).json()
+
+    host_workspace = (
+        await db.execute(select(Workspace.id).where(Workspace.owner_id == host["id"]))
+    ).scalar_one()
+    db.add(
+        WorkspaceMember(
+            workspace_id=host_workspace,
+            user_id=guest["id"],
+            role=WorkspaceRole.MEMBER,
+        )
+    )
+    await db.commit()
+
+    listed = await client.get(url, headers=headers)
+    assert [item["id"] for item in listed.json()] == [before["id"]]
+    opened = await client.get(f"{url}/{before['id']}", headers=headers)
+    assert opened.status_code == 200
+    after = (await client.post(url, headers=headers, json={"title": "After"})).json()
+    assert after["workspace_id"] == before["workspace_id"]
+
+
+@pytest.mark.asyncio
+async def test_conversation_of_another_member_is_not_found(
+    auth_client: AsyncClient, client: AsyncClient, db: AsyncSession
+) -> None:
+    conversation = (await auth_client.post("/api/v1/agent/conversations")).json()
+    resp = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "other-member@example.com",
+            "password": "testpassword123",
+            "name": "Other member",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    db.add(
+        WorkspaceMember(
+            workspace_id=conversation["workspace_id"],
+            user_id=resp.json()["id"],
+            role=WorkspaceRole.MEMBER,
+        )
+    )
+    await db.commit()
+
+    opened = await client.get(
+        f"/api/v1/agent/conversations/{conversation['id']}",
+        headers={"Authorization": f"Bearer {resp.json()['access_token']}"},
+    )
+
+    assert opened.status_code == 404

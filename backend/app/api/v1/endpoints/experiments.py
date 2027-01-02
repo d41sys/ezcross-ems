@@ -32,16 +32,17 @@ from app.core.deps import get_current_user
 from app.models.enums import ExperimentStatus
 from app.models.experiment import Experiment
 from app.models.user import User
+from app.repositories import workspace_repository
 from app.repositories.experiment_repository import (
     create_experiment,
     delete_experiment,
     get_experiment,
     list_experiments,
     rename_experiment,
-    set_experiment_task,
 )
 from app.schemas._validators import STRICT_REQUEST_CONFIG, FiniteJsonDict
 from app.services.engine_registry import list_engines
+from app.services.experiment_command_service import enqueue_experiment
 from app.services.experiment_export import result_rows
 from app.services.experiment_service import (
     build_model_comparison_payload,
@@ -52,7 +53,6 @@ from app.services.forecast_accuracy_service import ForecastAccuracyService
 from app.services.library_service import LibraryService
 from app.services.monitoring.forecast_drift import compute_drift_report
 from app.services.run_limits import refuse_too_large_run
-from app.tasks.experiment_task import run_experiment_task
 
 logger = logging.getLogger(__name__)
 
@@ -544,10 +544,7 @@ async def create_experiment_endpoint(
 
     # Resolve the user's primary workspace so explanation artifacts and
     # other workspace-scoped rows don't FK-fail on a NULL workspace_id.
-    from app.repositories.workspace_repository import list_for_user
-
-    user_workspaces = await list_for_user(db, current_user.id)
-    workspace_id = user_workspaces[0].id if user_workspaces else None
+    workspace_id = await workspace_repository.get_home_workspace_id(db, current_user.id)
 
     ts_inputs_payload = [item.model_dump() for item in payload.time_series_inputs]
     provenance_cfg = await LibraryService.resolve_dataset_provenance_for_run(
@@ -592,8 +589,7 @@ async def create_experiment_endpoint(
         forecast_run_config=provenance_cfg,
     )
 
-    result = run_experiment_task.delay(exp.id)
-    exp = await set_experiment_task(db, exp, str(result.id))
+    exp = await enqueue_experiment(db, exp)
 
     logger.info("Experiment %d created and enqueued (user %d)", exp.id, current_user.id)
     return ExperimentOut.from_orm_model(exp)
@@ -848,8 +844,7 @@ async def clone_experiment_endpoint(
         parent_id=source.id,
     )
 
-    result = run_experiment_task.delay(clone.id)
-    clone = await set_experiment_task(db, clone, str(result.id))
+    clone = await enqueue_experiment(db, clone)
     logger.info(
         "Experiment %d cloned to %d (user %d)",
         experiment_id,
@@ -1034,6 +1029,8 @@ async def _sse_generator(
             yield ": keep-alive\n\n"
             last_heartbeat = ticks
 
+        # Gives the connection back, and the next look reads the run anew.
+        await db.rollback()
         await asyncio.sleep(_SSE_POLL_SECONDS)
         ticks += 1
 

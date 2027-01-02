@@ -16,6 +16,8 @@ export interface Schedule {
   templateConfig: Record<string, unknown>
   cronExpression: string | null
   intervalSeconds: number | null
+  /** IANA zone that a cron expression and an interval of whole days are read in. */
+  timezone: string
   enabled: boolean
   nextRunAt: string | null
   lastRunExperimentId: number | null
@@ -34,6 +36,7 @@ interface ScheduleApiResponse {
   template_config: Record<string, unknown>
   cron_expression: string | null
   interval_seconds: number | null
+  timezone: string
   enabled: boolean
   next_run_at: string | null
   last_run_experiment_id: number | null
@@ -97,6 +100,7 @@ function mapToSchedule(row: ScheduleApiResponse): Schedule {
     templateConfig: row.template_config,
     cronExpression: row.cron_expression,
     intervalSeconds: row.interval_seconds,
+    timezone: row.timezone,
     enabled: row.enabled,
     nextRunAt: row.next_run_at,
     lastRunExperimentId: row.last_run_experiment_id,
@@ -116,6 +120,7 @@ export async function createSchedule(
     templateConfig: Record<string, unknown>
     intervalSeconds?: number | null
     cronExpression?: string | null
+    timezone?: string
     startInSeconds?: number
   },
   token: string,
@@ -142,6 +147,7 @@ export async function createSchedule(
       template_config: payload.templateConfig,
       interval_seconds: intervalSeconds,
       cron_expression: cronExpression,
+      timezone: payload.timezone,
       start_in_seconds: startInSeconds,
     }),
   })

@@ -27,7 +27,8 @@ from app.services.agent.run_cancellation import (
     settle_conversation,
 )
 from app.services.agent.state import assert_run_transition
-from app.tasks.async_bridge import run_async_task
+from app.services.run_errors import RunStoppedError
+from app.tasks.async_bridge import run_once
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -256,7 +257,7 @@ def run_lead_agent(
             if async_engine is not None:
                 await async_engine.dispose()
 
-    return run_async_task(_execute, cleanup=None)
+    return run_once(run_lead_agent, f"agent_run:{run_id}", _execute)
 
 
 async def execute_lead_run(
@@ -285,7 +286,15 @@ async def execute_lead_run(
 
         # Locked re-read so a concurrent cancel cannot be overwritten by the start.
         await db.refresh(run, with_for_update=True)
-        if run.status != AgentRunState.QUEUED:
+        if (
+            run.status == AgentRunState.RUNNING
+            and run.cancellation_requested_at is None
+        ):
+            # Its worker was killed, and the task was handed out again.
+            stopped = str(RunStoppedError())
+            await _mark_run_failed(db, run_id, user_id, workspace_id, stopped)
+            return {"status": "failed", "run_id": run_id, "error": stopped}
+        if run.status not in (AgentRunState.QUEUED, AgentRunState.RUNNING):
             # Cancelled while queued (revoke raced the worker) or already handled.
             status = run.status
             await _safe_rollback(db)

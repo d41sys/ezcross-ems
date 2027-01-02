@@ -1,10 +1,24 @@
-import NextAuth from 'next-auth'
+import NextAuth, { CredentialsSignin } from 'next-auth'
 import Credentials from 'next-auth/providers/credentials'
 import { buildApiUrl, getServerApiBaseUrl } from '@/lib/api-url'
 
 const BACKEND_URL = getServerApiBaseUrl()
 const USE_SECURE_COOKIES = process.env.NODE_ENV === 'production'
 const SESSION_COOKIE_NAME = `${USE_SECURE_COOKIES ? '__Secure-' : ''}digires.authjs.session-token`
+
+/** Sign-in failed for a reason other than the credentials. The login form reads `code`. */
+class SignInProblem extends CredentialsSignin {
+  constructor(code: 'rate_limited' | 'unavailable') {
+    super()
+    this.code = code
+  }
+}
+
+/** The backend counts sign-ins per client, and only this server sees the client's address. */
+function clientAddressHeader(request: Request): Record<string, string> {
+  const address = request.headers.get('x-forwarded-for')
+  return address ? { 'X-Forwarded-For': address } : {}
+}
 
 export const { auth, handlers, signIn, signOut } = NextAuth({
   useSecureCookies: USE_SECURE_COOKIES,
@@ -19,23 +33,27 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, request) {
+        const client = clientAddressHeader(request)
         try {
           const res = await fetch(buildApiUrl('/auth/login', BACKEND_URL), {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...client },
             body: JSON.stringify({
               email: credentials.email,
               password: credentials.password,
             }),
           })
-          if (!res.ok) return null
+          // 422: not a valid email address, so no account has it either.
+          if (res.status === 401 || res.status === 422) return null
+          if (res.status === 429) throw new SignInProblem('rate_limited')
+          if (!res.ok) throw new SignInProblem('unavailable')
           const { access_token } = (await res.json()) as { access_token: string }
 
           const meRes = await fetch(buildApiUrl('/auth/me', BACKEND_URL), {
-            headers: { Authorization: `Bearer ${access_token}` },
+            headers: { Authorization: `Bearer ${access_token}`, ...client },
           })
-          if (!meRes.ok) return null
+          if (!meRes.ok) throw new SignInProblem('unavailable')
           const user = (await meRes.json()) as {
             id: number
             email: string
@@ -50,8 +68,9 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
             role: user.role,
             accessToken: access_token,
           }
-        } catch {
-          return null
+        } catch (error) {
+          if (error instanceof SignInProblem) throw error
+          throw new SignInProblem('unavailable')
         }
       },
     }),

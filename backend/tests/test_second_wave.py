@@ -87,7 +87,7 @@ async def test_create_and_list_and_delete_schedule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda _id: _DummyResult(),
     )
     payload = {
@@ -148,7 +148,7 @@ async def test_sse_stream_rejects_query_token_and_accepts_header(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda _id: _DummyResult(),
     )
     # One poll tick, then the generator ends with a timeout event.

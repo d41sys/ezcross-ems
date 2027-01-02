@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.outbound import AsyncCheckedTransport
 from app.core.security import PAT_PREFIX, hash_pat_token
 from app.models.integration import (
     PersonalAccessToken,
@@ -535,7 +536,7 @@ async def _deliver_to_subscription(
             "X-DigiRES-Signature": f"sha256={signature}",
         }
         async with httpx.AsyncClient(
-            transport=transport,
+            transport=transport or AsyncCheckedTransport(allow_private=allow_private),
             timeout=timeout_seconds,
             follow_redirects=False,
         ) as client:

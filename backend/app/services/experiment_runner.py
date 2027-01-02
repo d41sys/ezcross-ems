@@ -38,15 +38,14 @@ from app.repositories.building_timeseries import get_newest_building_profiles
 from app.repositories.dataset_repository import get_by_id as get_dataset_by_id
 from app.repositories.environment import get_environment
 from app.repositories.experiment_repository import (
-    RunTakenError,
     add_experiment_logs,
     get_experiment,
-    take_experiment,
     update_experiment_progress,
     update_experiment_results,
     update_experiment_status,
 )
 from app.repositories.lec import get_lec
+from app.repositories.run_handover import RunTakenError, take_run
 from app.services.alert_rule_service import AlertRuleService
 from app.services.asset_parameters import shares_as_fractions
 from app.services.config_service import ConfigService
@@ -1070,7 +1069,7 @@ async def run_experiment(
         if exp is None:
             raise ValueError(f"Experiment {experiment_id} not found")
         if task_id is not None:
-            take_experiment(exp, task_id)
+            take_run(exp, task_id)
 
         if (
             exp.status == ExperimentStatus.CANCELLED

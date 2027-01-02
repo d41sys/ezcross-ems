@@ -24,7 +24,7 @@ import {
   SlidingHighlight,
 } from '@/components/ui'
 import { cn } from '@/lib/utils'
-import { createLec, addBuildingToLec, type Building } from '@/lib/api/environments'
+import { createLec, addBuildingToLec, updateLec, type Building, type LEC } from '@/lib/api/environments'
 
 interface CreateLecDialogProps {
   open: boolean
@@ -46,8 +46,23 @@ export function CreateLecDialog({
   const [name, setName] = useState('')
   const [capacity, setCapacity] = useState('500')
   const [selectedBuildingIds, setSelectedBuildingIds] = useState<number[]>([])
+  /** Created, but not all its buildings were added yet: a retry goes on with this one. */
+  const [created, setCreated] = useState<LEC | null>(null)
   const [isPending, setIsPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  function resetForm() {
+    setName('')
+    setCapacity('500')
+    setSelectedBuildingIds([])
+    setCreated(null)
+    setError(null)
+  }
+
+  function handleClose() {
+    if (created) resetForm()
+    onClose()
+  }
 
   async function handleSubmit() {
     if (!name.trim()) {
@@ -63,19 +78,17 @@ export function CreateLecDialog({
     setError(null)
 
     try {
-      const newLec = await createLec(token, envId, {
-        name: name.trim(),
-        transformer_capacity_kw: parseFloat(capacity) || 500,
-      })
+      const details = { name: name.trim(), transformer_capacity_kw: parseFloat(capacity) || 500 }
+      const lec = created ? await updateLec(token, created.id, details) : await createLec(token, envId, details)
+      setCreated(lec)
+      try {
+        await Promise.all(selectedBuildingIds.map((buildingId) => addBuildingToLec(token, lec.id, buildingId)))
+      } finally {
+        // It exists, also when a building could not be added.
+        onSuccess()
+      }
 
-      await Promise.all(
-        selectedBuildingIds.map((buildingId) => addBuildingToLec(token, newLec.id, buildingId)),
-      )
-
-      setName('')
-      setCapacity('500')
-      setSelectedBuildingIds([])
-      onSuccess()
+      resetForm()
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create LEC')
@@ -93,7 +106,7 @@ export function CreateLecDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && !isPending && onClose()}>
+    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && !isPending && handleClose()}>
       <DialogContent size="sm" className="sm:max-w-md">
         <DialogHeader icon={<Users />}>
           <DialogTitle>New energy community</DialogTitle>
@@ -175,7 +188,7 @@ export function CreateLecDialog({
         </DialogBody>
 
         <DialogFooter>
-          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isPending}>
+          <Button type="button" variant="outline" size="sm" onClick={handleClose} disabled={isPending}>
             Cancel
           </Button>
           <Button type="submit" form="create-lec-form" size="sm" loading={isPending} className="min-w-20" aria-live="polite">

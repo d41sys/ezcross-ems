@@ -27,6 +27,7 @@ class EnvironmentRun(Base):
     input_metadata_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     result_summary: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     error_message: Mapped[str | None] = mapped_column(String(2000))
+    task_id: Mapped[str | None] = mapped_column(String(255))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(

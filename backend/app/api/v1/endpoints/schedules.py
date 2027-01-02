@@ -14,10 +14,10 @@ task ``app.tasks.schedule_task.dispatch_due_schedules``.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from app.api.v1.endpoints.jobs import get_job_service
 from app.core.database import get_db
@@ -38,6 +38,7 @@ from app.services.schedule_service import (
     create_user_schedule,
     delete_user_schedule,
     get_user_schedule_with_recent_runs,
+    known_timezone,
     list_user_schedules_with_recent_runs,
     run_schedule_now,
     update_user_schedule,
@@ -53,6 +54,11 @@ class ScheduleCreate(BaseModel):
     cron_expression: str | None = Field(default=None, max_length=128)
     start_in_seconds: int | None = Field(default=None, ge=0)
     relative_target_rule: RelativeTargetRule | None = None
+    timezone: Annotated[str, AfterValidator(known_timezone)] | None = Field(
+        default=None,
+        max_length=64,
+        description="IANA zone of the cron expression and of an interval of whole days. UTC when empty.",
+    )
 
 
 class ScheduleUpdate(BaseModel):
@@ -77,6 +83,7 @@ class ScheduleOut(BaseModel):
     template_config: dict[str, Any]
     cron_expression: str | None
     interval_seconds: int | None
+    timezone: str
     enabled: bool
     next_run_at: str | None
     last_run_experiment_id: int | None
@@ -96,6 +103,7 @@ class ScheduleOut(BaseModel):
             template_config=dict(s.template_config),
             cron_expression=s.cron_expression,
             interval_seconds=s.interval_seconds,
+            timezone=s.timezone or "UTC",
             enabled=s.enabled,
             next_run_at=s.next_run_at.isoformat() if s.next_run_at else None,
             last_run_experiment_id=s.last_run_experiment_id,
@@ -135,6 +143,7 @@ async def create_schedule(
             cron_expression=payload.cron_expression,
             start_in_seconds=payload.start_in_seconds,
             relative_target_rule=payload.relative_target_rule,
+            timezone=payload.timezone,
         )
     except ScheduleServiceError as exc:
         raise _to_http_error(exc) from exc

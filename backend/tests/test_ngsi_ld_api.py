@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 
+from app.core.config import settings
 from app.services import forecast_task_service, library_service
 from app.services.ioe import ngsi_ld_client
 
@@ -231,6 +232,7 @@ async def test_ngsi_ld_push_and_temporal_query_with_mocked_broker(
     headers = await _register_user(client)
     env_id = await _create_populated_environment(client, headers)
 
+    monkeypatch.setattr(settings, "NGSI_LD_AUTH_TOKEN", "server-token")
     captured_upsert: dict[str, Any] = {}
 
     def fake_upsert(
@@ -241,6 +243,7 @@ async def test_ngsi_ld_push_and_temporal_query_with_mocked_broker(
         captured_upsert["broker_url"] = broker_url
         captured_upsert["count"] = len(entities)
         captured_upsert["tenant"] = kwargs.get("tenant")
+        captured_upsert["auth_token"] = kwargs["auth_token"]
         return {
             "status_code": 201,
             "upserted_count": len(entities),
@@ -279,6 +282,7 @@ async def test_ngsi_ld_push_and_temporal_query_with_mocked_broker(
         "broker_url": "https://broker.example.org",
         "count": 4,
         "tenant": "tue",
+        "auth_token": None,
     }
 
     query_resp = await client.post(
@@ -307,6 +311,8 @@ async def test_forecast_task_historical_crawl_ingests_from_ngsi_ld_broker(
 ) -> None:
     monkeypatch.setattr(library_service, "UPLOAD_DIR", tmp_path)
     monkeypatch.setattr(forecast_task_service, "UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(settings, "NGSI_LD_AUTH_TOKEN", "server-token")
+    sent_tokens: list[str | None] = []
 
     def fake_fetch(
         broker_url: str,
@@ -317,6 +323,7 @@ async def test_forecast_task_historical_crawl_ingests_from_ngsi_ld_broker(
         end_iso: str,
         **kwargs: Any,
     ) -> list[tuple[str, float]]:
+        sent_tokens.append(kwargs["auth_token"])
         return [
             ("2026-04-01T00:00:00Z", 45.2),
             ("2026-04-01T01:00:00Z", 42.8),
@@ -346,6 +353,7 @@ async def test_forecast_task_historical_crawl_ingests_from_ngsi_ld_broker(
         },
     )
     assert crawl_resp.status_code == 200, crawl_resp.text
+    assert sent_tokens == [None]
     payload = crawl_resp.json()
     assert payload["status"] == "ingested"
     assert payload["point_count"] == 4

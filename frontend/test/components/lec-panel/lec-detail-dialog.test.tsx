@@ -211,4 +211,25 @@ describe('LecDetailDialog', () => {
       }))
     })
   })
+
+  it('creates a building once when adding it to the community has to be tried again', async () => {
+    vi.spyOn(envApi, 'getLecParameters').mockResolvedValue({ parameters: {} })
+    vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])
+    vi.spyOn(window, 'alert').mockImplementation(() => {})
+    const building = { id: 31, name: 'Gym', building_type: 'RESIDENTIAL', floor_area_m2: 100 } as envApi.Building
+    const create = vi.spyOn(envApi, 'createBuilding').mockResolvedValue(building)
+    vi.spyOn(envApi, 'updateBuilding').mockResolvedValue(building)
+    const add = vi.spyOn(envApi, 'addBuildingToLec').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(lec)
+
+    render(<LecDetailDialog lec={lec} envId={7} token="token" onClose={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /add building/i }))
+    fireEvent.change(await screen.findByLabelText('Building name'), { target: { value: 'Gym' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Create building' }))
+    await waitFor(() => expect(window.alert).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Create building' }))
+
+    expect(await screen.findByText('Gym')).toBeInTheDocument()
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(add).toHaveBeenCalledTimes(2)
+  })
 })

@@ -47,6 +47,7 @@ ROW = {
 def storage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     root = tmp_path / "files"
     monkeypatch.setattr(environment_file_storage, "_STORAGE_ROOT", root)
+    monkeypatch.setattr(environment_file_storage, "_OLD_STORAGE_ROOT", tmp_path / "old")
     monkeypatch.setattr(site_profiles, "SAMPLE_DIR", tmp_path / "samples")
     return root
 

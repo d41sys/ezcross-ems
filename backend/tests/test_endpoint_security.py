@@ -237,6 +237,33 @@ async def test_config_global_scope_read_and_admin_write(
     assert user_id != admin_id
 
 
+@pytest.mark.asyncio
+async def test_a_config_override_keeps_its_description_and_can_be_deleted(
+    client: AsyncClient, db: AsyncSession
+) -> None:
+    _, owner = await _register(client, "cfg-delete-owner@example.com")
+    member_id, member = await _register(client, "cfg-delete-member@example.com")
+    ws_id = await _first_workspace_id(client, owner)
+    await workspace_repository.add_member(db, ws_id, member_id, WorkspaceRole.MEMBER)
+    url = "/api/v1/config/tariffs.flat_import_eur_kwh"
+    scope = {"scope": "workspace", "scope_id": ws_id}
+
+    await client.patch(
+        url,
+        json={**scope, "value_json": 0.28, "description": "Import price"},
+        headers=owner,
+    )
+    changed = await client.patch(url, json={**scope, "value_json": 0.3}, headers=owner)
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["description"] == "Import price"
+
+    assert (await client.delete(url, params=scope, headers=member)).status_code == 403
+    assert (await client.delete(url, params=scope, headers=owner)).status_code == 204
+    left = await client.get("/api/v1/config", params=scope, headers=owner)
+    assert left.json() == []
+    assert (await client.delete(url, params=scope, headers=owner)).status_code == 404
+
+
 # ---------------------------------------------------------------------------
 # Config endpoints — workspace scope (membership + role enforcement)
 # ---------------------------------------------------------------------------

@@ -25,6 +25,7 @@ from app.services import (
     innova_m1_service,
     library_service,
 )
+from app.tasks.experiment_task import run_experiment_task
 
 
 class _DummyResult:
@@ -334,7 +335,7 @@ def queued_runs(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         queued.append(experiment_id)
         return _DummyResult()
 
-    monkeypatch.setattr(forecast_task_service.run_experiment_task, "delay", _delay)
+    monkeypatch.setattr(run_experiment_task, "delay", _delay)
     return queued
 
 

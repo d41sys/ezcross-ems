@@ -730,7 +730,6 @@ export function DashboardClient() {
           <HomeComposer
             run={failed ? undefined : run}
             siteName={failed ? undefined : site?.environment.name}
-            context={failed || !site ? null : [site.environment.name, run && `EXP-${run.id}`, building].filter(Boolean).join(' · ')}
             active={composerActive}
             onActiveChange={setComposerActive}
           />

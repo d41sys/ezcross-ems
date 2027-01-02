@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from collections.abc import AsyncGenerator
 
 from fastapi import Depends, HTTPException, status
@@ -29,12 +30,14 @@ from app.repositories import lec as lec_repo
 from app.repositories import scenario as scenario_repo
 from app.repositories import simulation as simulation_repo
 from app.repositories import strategy as strategy_repo
+from app.repositories.run_handover import fail_waiting_run
 from app.schemas.simulation import (
     EnvironmentSimulationCreate,
     EnvironmentSimulationResponse,
     SimulationCreate,
     SimulationResponse,
 )
+from app.services.job_service import NO_WORKER
 from app.tasks import simulation_task as simulation_task_module
 
 logger = logging.getLogger(__name__)
@@ -150,20 +153,38 @@ class SimulationEndpointService:
         scenario, sim = await simulation_repo.create_environment_simulation(
             self._db, environment_id, payload
         )
+        try:
+            self._enqueue(sim.id)
+        except HTTPException:
+            await scenario_repo.delete_scenario(self._db, scenario)
+            raise
+        await invalidate("environment_summary")
+        return sim
+
+    @staticmethod
+    def _enqueue(simulation_id: int, task_id: str | None = None) -> None:
+        """Hand a simulation to a worker, or answer 503."""
         task = simulation_task_module.run_simulation_task
         try:
             # The run reports through its own row. Asking for a Celery result as well would
             # subscribe to the result store, whose failure is not an OperationalError.
-            task.apply_async((sim.id,), ignore_result=True)
+            task.apply_async((simulation_id,), task_id=task_id, ignore_result=True)
         except task.OperationalError as exc:
-            logger.error("Failed to enqueue simulation %d: %s", sim.id, exc)
-            await scenario_repo.delete_scenario(self._db, scenario)
+            logger.error("Failed to enqueue simulation %d: %s", simulation_id, exc)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="The simulation could not be queued. Try again in a moment.",
             ) from exc
-        await invalidate("environment_summary")
-        return sim
+
+    async def _enqueue_or_fail(
+        self, simulation_id: int, task_id: str | None = None
+    ) -> None:
+        """Hand a simulation to a worker. One that can not be queued has failed."""
+        try:
+            self._enqueue(simulation_id, task_id)
+        except HTTPException:
+            await fail_waiting_run(self._db, Simulation, simulation_id, NO_WORKER)
+            raise
 
     async def _within_transformer(
         self, environment_id: int, lec_id: int, payload: EnvironmentSimulationCreate
@@ -220,8 +241,7 @@ class SimulationEndpointService:
             self._db, strategy_id=strategy_id, data=payload
         )
 
-        # Fire-and-forget — do NOT await
-        simulation_task_module.run_simulation_task.delay(sim.id)
+        await self._enqueue_or_fail(sim.id)
 
         logger.info(
             "Simulation %d created and enqueued for strategy %d (user %d)",
@@ -253,34 +273,23 @@ class SimulationEndpointService:
         simulation_id: int,
         user_id: int,
     ) -> Simulation:
-        """Reset an existing simulation to PENDING and re-enqueue the Celery task."""
+        """Make a simulation that is over wait for a worker again."""
         sim = await self._get_simulation_or_404(simulation_id, user_id)
-
-        # Clear previous run artefacts
-        sim.error_message = None
-        sim.started_at = None
-        sim.completed_at = None
-        sim.dispatch = None
-        sim.kpis = None
-        sim.forecast_data = None
-        sim.solve_time_s = None
-        sim.algorithm_used = None
-
-        # Persist reset state, then transition to PENDING via the shared helper
-        # (update_simulation_status handles the DB commit + refresh)
-        sim = await simulation_repo.update_simulation_status(
-            self._db, sim, SimulationStatus.PENDING
-        )
-
-        # Fire-and-forget re-enqueue
-        simulation_task_module.run_simulation_task.delay(sim.id)
+        task_id = str(uuid.uuid4())
+        requeued = await simulation_repo.requeue_simulation(self._db, sim, task_id)
+        if requeued is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This simulation is queued or running already.",
+            )
+        await self._enqueue_or_fail(simulation_id, task_id)
 
         logger.info(
             "Simulation %d re-run enqueued (user %d)",
-            sim.id,
+            simulation_id,
             user_id,
         )
-        return sim
+        return requeued
 
     async def verify_stream_access(
         self,
@@ -384,6 +393,8 @@ class SimulationEndpointService:
                 yield ": keep-alive\n\n"
                 last_heartbeat = ticks
 
+            # Gives the connection back, and the next look reads the run anew.
+            await self._db.rollback()
             await asyncio.sleep(poll_seconds)
             ticks += 1
 
@@ -396,7 +407,11 @@ class SimulationEndpointService:
     ) -> None:
         """Hard-delete a simulation row."""
         sim = await self._get_simulation_or_404(simulation_id, user_id)
-        await simulation_repo.delete_simulation(self._db, sim)
+        if not await simulation_repo.delete_simulation(self._db, sim):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This simulation is queued or running. Delete it when it is over.",
+            )
         logger.info(
             "Simulation %d deleted (user %d)",
             simulation_id,

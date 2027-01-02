@@ -33,7 +33,6 @@ import { CopyIcon } from '@solar-icons/react/linear/copy'
 import { CpuBoltIcon } from '@solar-icons/react/linear/cpu-bolt'
 import { DangerTriangleIcon } from '@solar-icons/react/linear/danger-triangle'
 import { DatabaseIcon } from '@solar-icons/react/linear/database'
-import { DocumentTextIcon } from '@solar-icons/react/linear/document-text'
 import { DownloadMinimalisticIcon } from '@solar-icons/react/linear/download-minimalistic'
 import { FlameIcon } from '@solar-icons/react/linear/flame'
 import { FolderWithFilesIcon } from '@solar-icons/react/linear/folder-with-files'
@@ -54,7 +53,6 @@ import { MinimalisticMagnifierIcon } from '@solar-icons/react/linear/minimalisti
 import { MinusIcon } from '@solar-icons/react/linear/minus'
 import { MonitorIcon } from '@solar-icons/react/linear/monitor'
 import { MoonIcon } from '@solar-icons/react/linear/moon'
-import { PaperclipIcon } from '@solar-icons/react/linear/paperclip'
 import { Pen2Icon } from '@solar-icons/react/linear/pen-2'
 import { PenNewSquareIcon } from '@solar-icons/react/linear/pen-new-square'
 import { PlugCircleIcon } from '@solar-icons/react/linear/plug-circle'
@@ -114,7 +112,6 @@ export const LogoutWorkbenchIcon = Logout2Icon
 export const SwitchWorkspaceIcon = TransferHorizontalIcon
 
 // ── Home Composer, Dispatch & Domain Marks ────────────────────────────────────
-export const AskScopeIcon = ChatRoundDotsIcon
 export const DispatchWaveIcon = GraphUpIcon
 export const DriversChartIcon = Chart2Icon
 export const CompareRunsIcon = LayersIcon
@@ -124,12 +121,10 @@ export const BuildingEnvIcon = Buildings2Icon
 export const MicrogridEnvIcon = Widget4Icon
 export const CustomPromptEnvIcon = AddSquareIcon
 export const LayersScopeIcon = LayersIcon
-export const AttachFileIcon = PaperclipIcon
 export const MicOnIcon = Microphone2Icon
 export const MicOffIcon = Microphone2OffIcon
 export const ExamplesIdeaIcon = LightbulbBoltIcon
 export const UsageMeterIcon = SpeedometerMiddleIcon
-export const FileChipIcon = DocumentTextIcon
 export const HistoryWorkbenchIcon = HistoryIcon
 export const NewChatWorkbenchIcon = PenNewSquareIcon
 export const MaximizeWorkbenchIcon = MaximizeSquareMinimalisticIcon

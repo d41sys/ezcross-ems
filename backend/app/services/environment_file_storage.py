@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.environment import Environment
 from app.repositories.environment import get_environment, update_environment
 from app.services.csv_parser import parse_demand_csv, parse_pv_generation_csv
+from app.services.library_service import UPLOAD_DIR
 
 StoredUploadKind = Literal["demand", "production", "building-parameter", "price"]
 
@@ -30,7 +31,10 @@ _STORED_SUFFIXES: dict[StoredUploadKind, str] = {
 _MAX_FILE_SIZE = 50 * 1024 * 1024
 _READ_CHUNK_SIZE = 64 * 1024
 _MAX_FILENAME_LENGTH = 255
-_STORAGE_ROOT = Path(gettempdir()) / "digires-environment-files"
+# The web server and the workers share the upload directory, and it outlives both.
+_STORAGE_ROOT = UPLOAD_DIR.resolve() / "environment-files"
+# Files uploaded before they were kept there. They are only read.
+_OLD_STORAGE_ROOT = Path(gettempdir()) / "digires-environment-files"
 
 
 def _validate_environment_id(environment_id: object) -> int:
@@ -344,13 +348,24 @@ class StoredInputFile:
     content: bytes
 
 
+def _open_stored_file(root: Path, environment_id: int, stored_name: str) -> int:
+    nofollow = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    dir_fd = os.open(
+        root / str(environment_id), nofollow | getattr(os, "O_DIRECTORY", 0)
+    )
+    try:
+        return os.open(stored_name, nofollow, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
 def read_environment_input_file(
     environment: Environment, category: StoredUploadKind
 ) -> StoredInputFile | None:
     """Read the file uploaded for *environment*, or None when there is no upload record.
 
-    The location follows from the environment id and the category alone. Metadata is
-    written by clients, so a path found in it is never opened.
+    The location follows from the environment id and the category alone. A path found in
+    the metadata is never opened.
     """
     metadata = environment.metadata_
     records = metadata.get("uploaded_files") if isinstance(metadata, dict) else None
@@ -372,16 +387,11 @@ def read_environment_input_file(
     name = _sanitize_filename(
         raw_name if isinstance(raw_name, str) else None, stored_name
     )
-    nofollow = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        dir_fd = os.open(
-            _STORAGE_ROOT / str(environment.id),
-            nofollow | getattr(os, "O_DIRECTORY", 0),
-        )
         try:
-            file_fd = os.open(stored_name, nofollow, dir_fd=dir_fd)
-        finally:
-            os.close(dir_fd)
+            file_fd = _open_stored_file(_STORAGE_ROOT, environment.id, stored_name)
+        except FileNotFoundError:
+            file_fd = _open_stored_file(_OLD_STORAGE_ROOT, environment.id, stored_name)
     except OSError:
         raise ValueError(
             f"The uploaded file {name} is no longer on the server; upload it again"

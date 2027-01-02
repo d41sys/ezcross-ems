@@ -385,6 +385,8 @@ export function BuildingDetailDialog({
   const [assets, setAssets] = useState<Asset[]>([])
   const [paramDrafts, setParamDrafts] = useState<Record<number, Record<string, unknown>>>({})
   const [dirtyIds, setDirtyIds] = useState<ReadonlySet<number>>(new Set())
+  /** Assets edited since the last save started. */
+  const editedIdsRef = useRef(new Set<number>())
   const [section, setSection] = useState<Section>('building')
   /** Expanded asset in the editor accordion ('' = all collapsed). */
   const [openAssetId, setOpenAssetId] = useState('')
@@ -615,6 +617,7 @@ export function BuildingDetailDialog({
 
   async function handleDeleteAsset(asset: Asset) {
     setDeletingId(asset.id)
+    setSaveError(null)
     try {
       await deleteAsset(token, asset.id)
       const nextAssets = assets.filter((a) => a.id !== asset.id)
@@ -626,6 +629,8 @@ export function BuildingDetailDialog({
       })
       setDirtyIds((prev) => new Set([...prev].filter((id) => id !== asset.id)))
       setOpenAssetId('')
+    } catch (err) {
+      setSaveError(err instanceof Error ? `Could not remove ${asset.name}: ${err.message}` : `Could not remove ${asset.name}.`)
     } finally {
       setDeletingId(null)
     }
@@ -651,14 +656,28 @@ export function BuildingDetailDialog({
         setAddressBase(address)
         setAddressDraft(address)
       }
+      const sent = paramDrafts
+      editedIdsRef.current.clear()
       const saved = await Promise.all(
         [...dirtyIds].map(async (id) => {
           const r = await setAssetParameters(token, id, paramDrafts[id] ?? {})
           return [id, r.parameters] as const
         })
       )
-      setParamDrafts((p) => ({ ...p, ...Object.fromEntries(saved) }))
-      setDirtyIds(new Set())
+      // What was typed while this was being saved stays, and stays unsaved.
+      setParamDrafts((p) => ({
+        ...p,
+        ...Object.fromEntries(
+          saved.map(([id, stored]) => [
+            id,
+            {
+              ...stored,
+              ...Object.fromEntries(Object.entries(p[id] ?? {}).filter(([key, value]) => value !== sent[id]?.[key])),
+            },
+          ]),
+        ),
+      }))
+      setDirtyIds(new Set(editedIdsRef.current))
       setEditingIdentity(null)
       if (saved.length > 0) {
         // Saving parameters can change an asset's size. The save stands if reading it back fails.
@@ -713,6 +732,7 @@ export function BuildingDetailDialog({
         [asset.id]: updatedDraft,
       }
     })
+    editedIdsRef.current.add(asset.id)
     setDirtyIds((prev) => new Set(prev).add(asset.id))
   }
 

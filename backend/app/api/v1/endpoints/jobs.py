@@ -177,14 +177,18 @@ async def get_job_endpoint(
 async def stream_job_events_endpoint(
     job_id: str,
     x_workspace_id: int | None = Header(default=None, alias="X-Workspace-ID"),
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
     job_service: JobService = Depends(get_job_service),
 ) -> StreamingResponse:
     """Stream live job progress via Server-Sent Events using header auth only."""
+    user_id = current_user.id
+    # The stream reads the job store only. It must not keep a database connection for hours.
+    await db.rollback()
     try:
         await job_service.get_job(
             job_id=job_id,
-            user_id=current_user.id,
+            user_id=user_id,
             workspace_id=x_workspace_id,
         )
     except JobNotFoundError as exc:
@@ -195,7 +199,7 @@ async def stream_job_events_endpoint(
     return StreamingResponse(
         job_service.stream_events(
             job_id=job_id,
-            user_id=current_user.id,
+            user_id=user_id,
             workspace_id=x_workspace_id,
         ),
         media_type="text/event-stream",

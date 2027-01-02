@@ -5,11 +5,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import ExplanationArtifactStatus
-from app.models.workspace import WorkspaceMember
+from app.repositories import workspace_repository
 from app.repositories.experiment_repository import get_experiment
 from app.repositories.explanation_artifact_repository import (
     create_artifact,
@@ -32,18 +31,12 @@ async def resolve_explanation_workspace(
     """Workspace an explanation artifact belongs to.
 
     The experiment's own workspace when it has one; experiments created before
-    workspaces existed fall back to the owner's first workspace membership. ``None``
+    workspaces existed fall back to the owner's own workspace. ``None``
     when the owner belongs to no workspace (artifacts require one).
     """
     if experiment_workspace_id is not None:
         return experiment_workspace_id
-    result = await db.execute(
-        select(WorkspaceMember.workspace_id)
-        .where(WorkspaceMember.user_id == owner_id)
-        .order_by(WorkspaceMember.workspace_id)
-        .limit(1)
-    )
-    return result.scalar_one_or_none()
+    return await workspace_repository.get_home_workspace_id(db, owner_id)
 
 
 async def generate_explanation(

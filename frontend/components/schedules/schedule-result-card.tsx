@@ -24,7 +24,7 @@ import {
   Timeline,
   type TimelineItem,
 } from '@/components/ui'
-import { formatCurrency, formatDuration, formatRelativeTime } from '@/lib/formatters'
+import { browserTimeZone, formatCurrency, formatDuration, formatRelativeTime } from '@/lib/formatters'
 import { formatCron, formatInterval, formatNextRun } from './cron-utils'
 
 export interface ScheduleResultCardProps {
@@ -74,6 +74,8 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
   }
 
   const cronLabel = schedule.cronExpression ? formatCron(schedule.cronExpression) : null
+  const hasTimeOfDay = schedule.cronExpression != null || (schedule.intervalSeconds ?? 1) % 86_400 === 0
+  const otherZone = hasTimeOfDay && schedule.timezone !== browserTimeZone() ? schedule.timezone : null
 
   const ended = recentRuns.filter((r) => !isUnderWay(r))
   const completedCount = ended.filter((r) => r.status === 'completed').length
@@ -163,6 +165,11 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
                 ) : (
                   <Text size="xs" tone="muted" className="whitespace-nowrap">
                     {formatInterval(schedule.intervalSeconds)}
+                  </Text>
+                )}
+                {otherZone && (
+                  <Text size="xs" tone="muted" className="whitespace-nowrap">
+                    {otherZone.replaceAll('_', ' ')}
                   </Text>
                 )}
                 {schedule.enabled && (

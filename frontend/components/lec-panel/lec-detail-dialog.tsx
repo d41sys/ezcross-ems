@@ -40,6 +40,7 @@ import {
   getAssetsByBuilding,
   createBuilding,
   addBuildingToLec,
+  updateBuilding,
   type Asset,
   type LEC,
   type Building,
@@ -89,6 +90,8 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
   const [saving, setSaving] = useState(false)
   const [addingBuilding, setAddingBuilding] = useState(false)
   const [buildingDraft, setBuildingDraft] = useState({ name: '', floorArea: '100' })
+  /** Created, but not added to the community yet: a retry goes on with this one. */
+  const [createdBuilding, setCreatedBuilding] = useState<Building | null>(null)
   const { selectedBuildingId, setSelectedBuildingId } = useEnvironmentEditorStore()
   const params = { ...storedParams, ...paramChanges }
   const capacity = params['lec.transformer_kw'] ?? lec.transformer_capacity_kw
@@ -150,12 +153,12 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
     const floorArea = Number(buildingDraft.floorArea)
     if (!name || Number.isNaN(floorArea) || floorArea <= 0) return
     try {
-      const building = await createBuilding(token, envId, {
-        name,
-        building_type: 'RESIDENTIAL',
-        floor_area_m2: floorArea,
-      })
+      const building = createdBuilding
+        ? await updateBuilding(token, createdBuilding.id, { name, floor_area_m2: floorArea })
+        : await createBuilding(token, envId, { name, building_type: 'RESIDENTIAL', floor_area_m2: floorArea })
+      setCreatedBuilding(building)
       await addBuildingToLec(token, lec.id, building.id)
+      setCreatedBuilding(null)
       setBuildings((prev) => [...prev, building])
       setBuildingAssetsById((prev) => ({ ...prev, [building.id]: [] }))
       setBuildingDraft({ name: '', floorArea: '100' })
@@ -254,7 +257,7 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
                         }
                       />
                       <div className="flex items-center gap-2">
-                        <Button type="button" variant="ghost" size="sm" onClick={() => setAddingBuilding(false)}>
+                        <Button type="button" variant="ghost" size="sm" onClick={() => { setAddingBuilding(false); setCreatedBuilding(null) }}>
                           Cancel
                         </Button>
                         <Button

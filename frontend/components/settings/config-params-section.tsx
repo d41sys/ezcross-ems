@@ -40,7 +40,7 @@ import {
   ToolbarSearch,
   useToast,
 } from '@/components/ui'
-import { getConfigParams, updateConfigParam } from '@/lib/api'
+import { deleteConfigParam, getConfigParams, updateConfigParam } from '@/lib/api'
 import type { ConfigParameterRead } from '@/lib/api'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -117,9 +117,10 @@ interface ParamRowProps {
   token: string
   workspaceId: number | null
   onUpdated: (updated: ConfigParameterRead) => void
+  onRemoved: (key: string) => void
 }
 
-function ParamRow({ param, token, workspaceId, onUpdated }: ParamRowProps) {
+function ParamRow({ param, token, workspaceId, onUpdated, onRemoved }: ParamRowProps) {
   const [state, dispatch] = useReducer(rowReducer, {
     editing: false,
     draftValue: '',
@@ -146,6 +147,12 @@ function ParamRow({ param, token, workspaceId, onUpdated }: ParamRowProps) {
   const handleSave = useCallback(async () => {
     dispatch({ type: 'SAVE_START' })
     try {
+      if (state.draftValue.trim() === '') {
+        await deleteConfigParam(token, param.key, 'workspace', workspaceId ?? undefined)
+        onRemoved(param.key)
+        toast('success', `${displayKey} uses the global default again`)
+        return
+      }
       const coerced = parseValue(state.draftValue, valueType)
       const updated = await updateConfigParam(
         token,
@@ -161,7 +168,7 @@ function ParamRow({ param, token, workspaceId, onUpdated }: ParamRowProps) {
       dispatch({ type: 'SAVE_ERR' })
       toast('error', err instanceof Error ? err.message : 'Failed to save parameter')
     }
-  }, [state.draftValue, valueType, token, param.key, workspaceId, onUpdated, displayKey, toast])
+  }, [state.draftValue, valueType, token, param.key, workspaceId, onUpdated, onRemoved, displayKey, toast])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -349,6 +356,10 @@ export function ConfigParamsSection({ token, workspaceId, id, className }: Props
     )
   }, [])
 
+  const handleRemoved = useCallback((key: string) => {
+    setParams((prev) => prev.filter((p) => p.key !== key))
+  }, [])
+
   const namespaces = useMemo(() => {
     const set = new Set<string>()
     for (const p of params) {
@@ -489,6 +500,7 @@ export function ConfigParamsSection({ token, workspaceId, id, className }: Props
                       token={token}
                       workspaceId={workspaceId}
                       onUpdated={handleUpdated}
+                      onRemoved={handleRemoved}
                     />
                   ))}
                 </TableBody>

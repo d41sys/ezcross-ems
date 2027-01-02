@@ -9,16 +9,18 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.enums import ExperimentStatus
+from app.models.experiment import Experiment
 from app.repositories.environment import get_environment
 from app.repositories.experiment_repository import (
     create_experiment,
+    fail_waiting_experiment,
     set_experiment_task,
-    update_experiment_status,
 )
 from app.services.engine_registry import list_engines
+from app.services.job_service import NO_WORKER
 from app.services.library_service import LibraryService
 from app.services.run_limits import refuse_too_large_run
 from app.tasks.experiment_task import run_experiment_task
@@ -26,6 +28,22 @@ from app.tasks.experiment_task import run_experiment_task
 logger = logging.getLogger(__name__)
 
 _VALID_ENGINE_IDS = frozenset({e.id for e in list_engines()})
+
+
+async def enqueue_experiment(db: AsyncSession, exp: Experiment) -> Experiment:
+    """Hand a new run to a worker. One that can not be queued has failed, and is answered 503."""
+    try:
+        result = run_experiment_task.delay(exp.id)
+    except (
+        Exception
+    ) as exc:  # the broker and the result store raise errors of their own
+        logger.exception("Failed to enqueue experiment %d", exp.id)
+        await fail_waiting_experiment(db, exp.id, NO_WORKER)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The run could not be queued. Try again in a moment.",
+        ) from exc
+    return await set_experiment_task(db, exp, str(result.id))
 
 
 async def create_and_enqueue(
@@ -107,19 +125,12 @@ async def create_and_enqueue(
     )
 
     try:
-        result = run_experiment_task.delay(exp.id)
-        task_id = str(result.id)
-    except Exception as exc:
-        logger.error("Failed to enqueue experiment %d: %s", exp.id, exc)
-        exp = await update_experiment_status(db, exp, ExperimentStatus.FAILED)
-        await db.commit()
-        raise RuntimeError(f"Failed to enqueue experiment: {exc}") from exc
-
-    exp = await set_experiment_task(db, exp, task_id)
-    await db.commit()
+        exp = await enqueue_experiment(db, exp)
+    except HTTPException as exc:
+        raise RuntimeError(f"Failed to enqueue experiment: {exc.detail}") from exc
 
     return {
         "id": exp.id,
         "status": "queued",
-        "task_id": task_id,
+        "task_id": exp.task_id,
     }

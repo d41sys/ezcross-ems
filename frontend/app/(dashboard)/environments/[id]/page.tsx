@@ -37,7 +37,7 @@ import { CreateLecDialog } from '@/components/energy-system/create-lec-dialog'
 import { DeleteTargetDialog, type DeleteTarget } from '@/components/energy-system/delete-target-dialog'
 import { calculateDistance, formatDistance } from '@/lib/spatial-utils'
 import { generateSuggestions, type Suggestion } from '@/lib/spatial-suggestions'
-import { connectInChain, arrangeInGrid, distributeEvenly } from '@/lib/bulk-operations'
+import { connectInChain } from '@/lib/bulk-operations'
 import { SuggestionPanel } from '@/components/energy-system/suggestion-panel'
 import { MultiSelectToolbar, type BulkAction } from '@/components/energy-system/multi-select-toolbar'
 import { EditorDock } from '@/components/energy-system/editor-dock'
@@ -56,7 +56,7 @@ import { useEnvironmentData } from './hooks/use-environment-data'
 import { useCanvasHistory } from './hooks/use-canvas-history'
 import { useEnvironmentAutosave } from './hooks/use-environment-autosave'
 import { useEditorKeyboardShortcuts } from './hooks/use-editor-keyboard-shortcuts'
-import { snapshotGridPositions, useGridCanvas } from './hooks/use-grid-canvas'
+import { drawnPositions, snapshotGridPositions, useGridCanvas } from './hooks/use-grid-canvas'
 import { useEnvironmentMutations } from './hooks/use-environment-mutations'
 import { useSpatialTemplates } from './hooks/use-spatial-templates'
 import { useSimulationRun } from './hooks/use-simulation-run'
@@ -221,6 +221,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     runConfig,
     onSaved: setEnv,
     onUnauthorized: () => router.push('/auth/login'),
+    onError,
   })
 
   // ── Header ────────────────────────────────────────────────────────────────
@@ -300,7 +301,9 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     gridCanvasState,
     setEnv,
     setBuildings,
+    setAssets,
     commitGridCanvasUpdate,
+    onError,
   })
 
   // ── Simulation run ────────────────────────────────────────────────────────
@@ -558,7 +561,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
   const nodeMenuNearby: NearbyNode[] = (() => {
     if (!nodeMenu || !nodeMenu.nodeId.startsWith('building-')) return []
-    const allPositions = { ...gridCanvasState.buildingNodePositions, ...gridCanvasState.nodePositions }
+    const allPositions = drawnPositions(buildings, gridCanvasState)
     const sourcePos = allPositions[nodeMenu.nodeId]
     if (!sourcePos) return []
     const gridScale = gridCanvasState.grid_scale_meters || 10
@@ -596,17 +599,13 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
   const handleBulkAction = (action: BulkAction) => {
     if (selectedNodeIds.length < 2) return
-    const allPositions = { ...gridCanvasState.buildingNodePositions, ...gridCanvasState.nodePositions }
-    const gridScale = gridCanvasState.grid_scale_meters || 10
-
     if (action === 'connect-chain') {
+      const allPositions = drawnPositions(buildings, gridCanvasState)
+      const gridScale = gridCanvasState.grid_scale_meters || 10
       for (const edge of connectInChain(selectedNodeIds, allPositions, gridScale)) grid.handleCustomEdgeCreate(edge)
-    } else if (action === 'arrange-grid') {
-      const newPositions = arrangeInGrid(selectedNodeIds, allPositions)
-      commitGridCanvasUpdate((prev) => ({ ...prev, buildingNodePositions: { ...prev.buildingNodePositions, ...newPositions } }))
-    } else if (action === 'distribute') {
-      const newPositions = distributeEvenly(selectedNodeIds, allPositions)
-      commitGridCanvasUpdate((prev) => ({ ...prev, buildingNodePositions: { ...prev.buildingNodePositions, ...newPositions } }))
+    } else if (action === 'arrange-grid' || action === 'distribute') {
+      grid.handleArrangeNodes(selectedNodeIds, action)
+      setPositionSyncVersion((version) => version + 1)
     } else if (action === 'save-template') {
       templates.requestSaveTemplate(selectedNodeIds)
     }

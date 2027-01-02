@@ -1,23 +1,51 @@
-"""Gives a simulation or an environment run to a worker, and takes it back when there is none."""
+"""Gives a run to a worker, lets only that worker write to it, and takes it back."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import update
+from sqlalchemy import inspect, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import SimulationStatus
 from app.models.environment_run import EnvironmentRun
+from app.models.experiment import Experiment
 from app.models.simulation import Simulation
 
 type Run = type[Simulation] | type[EnvironmentRun]
 
 
+class RunTakenError(RuntimeError):
+    """The run was given to another worker."""
+
+
+def take_run(run: Experiment | Simulation | EnvironmentRun, task_id: str) -> None:
+    """Let the worker of ``task_id`` write to the run for as long as it is its own."""
+    if run.task_id not in (None, task_id):
+        raise RunTakenError
+    inspect(run).info["task_id"] = task_id
+
+
+async def lock_run(
+    db: AsyncSession, run: Experiment | Simulation | EnvironmentRun
+) -> None:
+    """Lock the run and read its status anew. A worker that it was taken from stops."""
+    state = inspect(run)
+    if not state.persistent:
+        return
+    await db.refresh(run, attribute_names=["status", "task_id"], with_for_update=True)
+    own = state.info.get("task_id")
+    if own is not None and run.task_id not in (None, own):
+        await db.rollback()
+        raise RunTakenError
+
+
 async def hand_over_run(
-    db: AsyncSession, run: Run, run_id: int, *, again: bool
+    db: AsyncSession, run: Run, run_id: int, task_id: str, *, again: bool
 ) -> bool:
-    """Make a run wait for a worker. False when it is done, or is under way already.
+    """Make a run wait for the worker of ``task_id``.
+
+    False when it is done, or is under way already.
 
     With ``again`` its job was cancelled or failed. Then a run that is still called running may
     have lost its worker.
@@ -30,6 +58,7 @@ async def hand_over_run(
         .where(run.id == run_id, run.status.in_(ready))
         .values(
             status=SimulationStatus.PENDING,
+            task_id=task_id,
             error_message=None,
             started_at=None,
             completed_at=None,

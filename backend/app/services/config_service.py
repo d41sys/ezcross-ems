@@ -272,9 +272,16 @@ class ConfigService:
         scope_id: int | None,
         updated_by: int | None = None,
         description: str | None = None,
+        keep_description: bool = False,
     ) -> ConfigParameter:
-        """Upsert a config parameter (INSERT … ON CONFLICT DO UPDATE)."""
+        """Upsert a config parameter (INSERT … ON CONFLICT DO UPDATE).
+
+        ``keep_description`` leaves the description of an existing row as it is.
+        """
         _validate_scope_invariants(scope, scope_id)
+        changes: dict[str, Any] = {"value_json": value, "updated_by": updated_by}
+        if not keep_description:
+            changes["description"] = description
         stmt = (
             pg_insert(ConfigParameter)
             .values(
@@ -287,11 +294,7 @@ class ConfigService:
             )
             .on_conflict_do_update(
                 constraint="uq_config_scope_key",
-                set_={
-                    "value_json": value,
-                    "updated_by": updated_by,
-                    "description": description,
-                },
+                set_=changes,
             )
         )
         await db.execute(stmt)
@@ -329,63 +332,25 @@ class ConfigService:
         if not parameters:
             return {}
 
-        if scope_id is not None:
-            rows = [
-                {
-                    "scope": scope,
-                    "scope_id": scope_id,
-                    "key": key,
-                    "value_json": value,
-                    "updated_by": updated_by,
-                }
-                for key, value in parameters.items()
-            ]
-            insert_stmt = pg_insert(ConfigParameter).values(rows)
-            upsert_stmt = insert_stmt.on_conflict_do_update(
-                constraint="uq_config_scope_key",
-                set_={
-                    "value_json": insert_stmt.excluded.value_json,
-                    "updated_by": insert_stmt.excluded.updated_by,
-                },
-            )
-            await db.execute(upsert_stmt)
-            await db.commit()
-            return parameters
-
-        # Postgres UNIQUE (scope, scope_id, key) treats NULL scope_id values as
-        # distinct, so global-scope batch upserts cannot rely on ON CONFLICT.
-        keys = list(parameters.keys())
-        existing_result = await db.execute(
-            select(ConfigParameter).where(
-                ConfigParameter.scope == scope,
-                ConfigParameter.scope_id.is_(None),
-                ConfigParameter.key.in_(keys),
-            )
+        rows = [
+            {
+                "scope": scope,
+                "scope_id": scope_id,
+                "key": key,
+                "value_json": value,
+                "updated_by": updated_by,
+            }
+            for key, value in parameters.items()
+        ]
+        insert_stmt = pg_insert(ConfigParameter).values(rows)
+        upsert_stmt = insert_stmt.on_conflict_do_update(
+            constraint="uq_config_scope_key",
+            set_={
+                "value_json": insert_stmt.excluded.value_json,
+                "updated_by": insert_stmt.excluded.updated_by,
+            },
         )
-        existing_by_key: dict[str, list[ConfigParameter]] = {}
-        for row in existing_result.scalars().all():
-            existing_by_key.setdefault(row.key, []).append(row)
-
-        new_rows: list[ConfigParameter] = []
-        for key, value in parameters.items():
-            matched = existing_by_key.get(key)
-            if matched:
-                for row in matched:
-                    row.value_json = value
-                    row.updated_by = updated_by
-            else:
-                new_rows.append(
-                    ConfigParameter(
-                        scope=scope,
-                        scope_id=None,
-                        key=key,
-                        value_json=value,
-                        updated_by=updated_by,
-                    )
-                )
-
-        if new_rows:
-            db.add_all(new_rows)
+        await db.execute(upsert_stmt)
         await db.commit()
         return parameters
 
@@ -518,6 +483,7 @@ class ConfigService:
         scope: str,
         scope_id: int | None = None,
         description: str | None = None,
+        keep_description: bool = False,
     ) -> ConfigParameter:
         """Authorize and upsert a config parameter for a user-accessible scope."""
         await ConfigService.authorize_write(db, user, scope, scope_id)
@@ -529,4 +495,31 @@ class ConfigService:
             scope_id=scope_id,
             updated_by=user.id,
             description=description,
+            keep_description=keep_description,
         )
+
+    @staticmethod
+    async def delete_param_for_user(
+        db: AsyncSession,
+        user: User,
+        *,
+        key: str,
+        scope: str,
+        scope_id: int | None = None,
+    ) -> None:
+        """Authorize and delete a config parameter, so the next lower scope applies."""
+        await ConfigService.authorize_write(db, user, scope, scope_id)
+        row = await db.scalar(
+            select(ConfigParameter).where(
+                ConfigParameter.scope == scope,
+                ConfigParameter.scope_id.is_not_distinct_from(scope_id),
+                ConfigParameter.key == key,
+            )
+        )
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Config parameter not found",
+            )
+        await db.delete(row)
+        await db.commit()

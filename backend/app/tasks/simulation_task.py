@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from celery.exceptions import Retry  # type: ignore[import-untyped]
+from celery.exceptions import Reject, Retry  # type: ignore[import-untyped]
 
 from app.tasks.async_bridge import (
     how_it_ended,
@@ -26,7 +26,9 @@ from app.tasks.celery_app import celery_app
 logger = logging.getLogger(__name__)
 
 
-def _mark_failed(simulation_id: int, error_message: str) -> None:
+def _mark_failed(
+    simulation_id: int, error_message: str, task_id: str | None = None
+) -> None:
     from app.core.database import AsyncSessionLocal
     from app.models.enums import SimulationStatus
     from app.repositories.simulation import get_simulation, update_simulation_status
@@ -37,6 +39,8 @@ def _mark_failed(simulation_id: int, error_message: str) -> None:
         async with AsyncSessionLocal() as db:
             sim = await get_simulation(db, simulation_id)
             if sim is None or sim.status in terminal_statuses:
+                return
+            if task_id is not None and sim.task_id not in (None, task_id):
                 return
             await update_simulation_status(
                 db,
@@ -69,6 +73,7 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
 
         {"status": "COMPLETED", "simulation_id": 42}
         {"status": "FAILED",    "simulation_id": 42, "error": "..."}
+        {"status": "CANCELLED", "simulation_id": 42}
 
     If an unhandled exception (including ``SoftTimeLimitExceeded``) escapes
     before :func:`run_simulation` records a terminal status, a best-effort
@@ -76,13 +81,14 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
     already-terminal records.
     """
     from app.core.database import AsyncSessionLocal
+    from app.repositories.run_handover import RunTakenError
     from app.repositories.simulation import get_simulation
     from app.services.simulation_runner import run_simulation
 
     async def _run() -> dict[str, Any]:
         # AsyncSessionLocal is an async_sessionmaker — works as async ctx manager
         async with AsyncSessionLocal() as db:
-            await run_simulation(simulation_id, db)
+            await run_simulation(simulation_id, db, task_id=self.request.id)
             sim = await get_simulation(db, simulation_id)
             return how_it_ended(sim, simulation_id=simulation_id)
 
@@ -99,7 +105,12 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
         logger.info("Simulation task ended: %s", answer)
         return answer
 
-    except Retry:
+    except RunTakenError:
+        # It was cancelled and started again. What is stored is of the other worker.
+        logger.info("Simulation %d has another worker now", simulation_id)
+        return {"status": "CANCELLED", "simulation_id": simulation_id}
+
+    except (Retry, Reject):
         raise
 
     except Exception as exc:
@@ -110,7 +121,7 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
             error_message,
         )
 
-        _mark_failed(simulation_id, error_message)
+        _mark_failed(simulation_id, error_message, self.request.id)
 
         return {
             "status": "FAILED",
