@@ -938,3 +938,23 @@ class TestDatasetValidationHardening:
         monkeypatch.setattr(math, "isfinite", lambda _v: False)
         report = validate_dataset_frame(p)
         assert report["nanRatio"] == 0.0
+
+
+@pytest.mark.parametrize("folder", ["new", "old"])
+def test_an_upload_is_read_from_the_folder_it_is_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, folder: str
+) -> None:
+    """Files that were uploaded before they moved are still in the old folder."""
+    monkeypatch.setattr(environment_file_storage, "_STORAGE_ROOT", tmp_path / "new")
+    monkeypatch.setattr(environment_file_storage, "_OLD_STORAGE_ROOT", tmp_path / "old")
+    stored = tmp_path / folder / "7" / "7_demand.csv"
+    stored.parent.mkdir(parents=True)
+    stored.write_text("timestamp,load\n2026-01-01 00:00,1\n")
+    environment: Any = SimpleNamespace(
+        id=7, metadata_={"uploaded_files": [{"category": "demand"}]}
+    )
+
+    found = environment_file_storage.read_environment_input_file(environment, "demand")
+
+    assert found is not None
+    assert found.content == stored.read_bytes()
