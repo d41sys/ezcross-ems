@@ -2108,9 +2108,9 @@ class StudyPipelineService:
             if env is None or env.user_id != user_id:
                 raise HTTPException(status_code=404, detail="Environment not found")
 
-            db_buildings = await get_buildings(db, env.id, limit=200)
-            db_assets = await get_assets(db, env.id, limit=200)
-            db_lecs = await get_lecs_by_environment(db, env.id, limit=50)
+            db_buildings = await get_buildings(db, env.id)
+            db_assets = await get_assets(db, env.id)
+            db_lecs = await get_lecs_by_environment(db, env.id)
 
             country: StudyCountry = (
                 request.country
@@ -2158,7 +2158,7 @@ class StudyPipelineService:
             demand_accum: list[float] | None = None
             pv_accum: list[float] | None = None
             for b in db_buildings:
-                ts_rows = await list_building_timeseries(db, building_id=b.id, limit=20)
+                ts_rows = await list_building_timeseries(db, building_id=b.id)
                 latest_demand = next(
                     (
                         r

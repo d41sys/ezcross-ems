@@ -108,9 +108,9 @@ async def _load_authorized_environment(
         if member is None:
             raise AgriBipvDesalinationNotFoundError("Environment not found")
 
-    assets = await asset_repo.get_assets(db, env.id, limit=1000, user_id=user_id)
-    buildings = await building_repo.get_buildings(db, env.id, limit=1000)
-    lecs = await lec_repo.get_lecs_by_environment(db, env.id, limit=1000)
+    assets = await asset_repo.get_assets(db, env.id, user_id=user_id)
+    buildings = await building_repo.get_buildings(db, env.id)
+    lecs = await lec_repo.get_lecs_by_environment(db, env.id)
 
     return _EnvironmentHydrationContext(
         environment=env,

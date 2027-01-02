@@ -72,7 +72,7 @@ async def _load_environment_hydration(
         raise GridCodeVvoNotFoundError(f"Environment {environment_id} not found")
 
     lecs = await get_lecs_by_environment(db, environment_id)
-    assets = await get_assets(db, environment_id, limit=1000, user_id=user_id)
+    assets = await get_assets(db, environment_id, user_id=user_id)
 
     transformer_caps = [
         float(lec.transformer_capacity_kw)

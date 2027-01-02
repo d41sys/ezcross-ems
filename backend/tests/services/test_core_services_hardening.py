@@ -606,9 +606,6 @@ class TestSizingServiceHardening:
         buildings = [_building(environment_id=7)]
 
         monkeypatch.setattr(
-            sizing_service, "count_buildings", AsyncMock(return_value=1)
-        )
-        monkeypatch.setattr(
             sizing_service, "get_buildings", AsyncMock(return_value=buildings)
         )
         monkeypatch.setattr(
@@ -662,15 +659,6 @@ class TestSizingServiceHardening:
             )
 
         monkeypatch.setattr(
-            sizing_service, "count_buildings", AsyncMock(return_value=True)
-        )
-        with pytest.raises(ValueError, match="invalid count"):
-            await recommend_environment_sizing(fake_db, env)
-
-        monkeypatch.setattr(
-            sizing_service, "count_buildings", AsyncMock(return_value=1)
-        )
-        monkeypatch.setattr(
             sizing_service,
             "get_buildings",
             AsyncMock(return_value=[_building(environment_id=999)]),
@@ -678,9 +666,7 @@ class TestSizingServiceHardening:
         with pytest.raises(ValueError, match="target environment"):
             await recommend_environment_sizing(fake_db, env)
 
-        monkeypatch.setattr(
-            sizing_service, "count_buildings", AsyncMock(return_value=0)
-        )
+        monkeypatch.setattr(sizing_service, "get_buildings", AsyncMock(return_value=[]))
         with pytest.raises(NoBuildingsError):
             await recommend_environment_sizing(fake_db, env)
 

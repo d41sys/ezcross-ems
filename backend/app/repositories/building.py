@@ -28,11 +28,6 @@ _MUTABLE_BUILDING_FIELDS: frozenset[str] = frozenset(
 )
 
 
-def _clamp_pagination(skip: int, limit: int) -> tuple[int, int]:
-    """Clamp offset and limit into safe, bounded SQL pagination values."""
-    return max(0, skip), max(1, min(limit, MAX_PAGE_LIMIT))
-
-
 def _normalize_building_fields(kwargs: dict[str, object]) -> dict[str, object]:
     """Validate and normalize building column kwargs against the mutable allowlist."""
     if "metadata" in kwargs and "metadata_" in kwargs:
@@ -84,17 +79,18 @@ async def get_buildings(
     db: AsyncSession,
     environment_id: int,
     skip: int = 0,
-    limit: int = 50,
+    limit: int | None = None,
     ids: Sequence[int] | None = None,
 ) -> list[Building]:
-    """List buildings in an environment with clamped pagination or explicit ID filter."""
+    """List the buildings in an environment: all of them, a page, or those with these IDs."""
     query = select(Building).where(Building.environment_id == environment_id)
     if ids:
         unique_ids = list(dict.fromkeys(ids))
         query = query.where(Building.id.in_(unique_ids)).order_by(Building.id)
     else:
-        safe_skip, safe_limit = _clamp_pagination(skip, limit)
-        query = query.order_by(Building.id).offset(safe_skip).limit(safe_limit)
+        query = query.order_by(Building.id).offset(max(0, skip))
+        if limit is not None:
+            query = query.limit(max(1, min(limit, MAX_PAGE_LIMIT)))
     result = await db.execute(query)
     return list(result.scalars().all())
 

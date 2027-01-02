@@ -522,7 +522,7 @@ class MarketComplianceService:
                 detail="Environment not found",
             )
 
-        assets = await get_assets(db, environment_id, limit=500, user_id=user_id)
+        assets = await get_assets(db, environment_id, user_id=user_id)
         lecs = await get_lecs_by_environment(db, environment_id)
 
         pv_kw = math.fsum(

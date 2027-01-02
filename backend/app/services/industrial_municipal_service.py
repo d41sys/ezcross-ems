@@ -99,10 +99,8 @@ async def _load_hydration_context(
     if env is None:
         raise EnvironmentNotFoundError("Environment not found")
 
-    assets = await asset_repo.get_assets(
-        db, environment_id, skip=0, limit=1000, user_id=user_id
-    )
-    lecs = await lec_repo.get_lecs_by_environment(db, environment_id, skip=0, limit=100)
+    assets = await asset_repo.get_assets(db, environment_id, user_id=user_id)
+    lecs = await lec_repo.get_lecs_by_environment(db, environment_id)
 
     boiler_kw = math.fsum(
         float(a.capacity_kw) for a in assets if a.asset_type == AssetType.BOILER

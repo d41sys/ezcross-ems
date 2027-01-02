@@ -1339,7 +1339,7 @@ async def evaluate_revenue_stack(
         environment_name = env.name
         country = request.country or _normalize_country(str(env.country))
 
-        db_assets = await asset_repo.get_assets(db, env.id, limit=1000)
+        db_assets = await asset_repo.get_assets(db, env.id)
         lecs = await lec_repo.get_lecs_by_environment(db, env.id)
         lec_limits = [
             float(lec.transformer_capacity_kw)
@@ -1710,7 +1710,7 @@ async def evaluate_portfolio_prequalification(
                 f"Evaluated {len(included_assets)} user-supplied DER assets in context of environment '{env.name}'."
             )
         else:
-            db_assets = await asset_repo.get_assets(db, env.id, limit=1000)
+            db_assets = await asset_repo.get_assets(db, env.id)
             included_assets, excluded_assets = _map_db_assets_to_vpp(db_assets)
             if not included_assets:
                 raise AncillaryMarketsError(

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.building import Building
 from app.models.enums import AssetType
 from app.models.environment import Environment
-from app.repositories.building import count_buildings, get_buildings
+from app.repositories.building import get_buildings
 from app.schemas.sizing import SizingRecommendation, SizingResponse
 from app.services.calculations.demand_electricity import generate_electricity_profile
 from app.services.calculations.demand_heating import generate_heating_profile
@@ -388,10 +388,7 @@ async def recommend_environment_sizing(
         else:
             temperatures = _validate_temperatures(raw_temps)
 
-    total = await count_buildings(db, env_id)
-    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
-        raise ValueError("count_buildings returned an invalid count")
-    buildings = await get_buildings(db, env_id, limit=total) if total else []
+    buildings = await get_buildings(db, env_id)
     for building in buildings:
         b_env_id = getattr(building, "environment_id", None)
         if b_env_id is not None and b_env_id != env_id:

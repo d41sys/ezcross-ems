@@ -130,14 +130,10 @@ class CommunityMarketsService:
                 detail=f"Environment {environment_id} not found",
             )
 
-        buildings = await get_buildings(
-            self.db, environment_id=env.id, skip=0, limit=100
-        )
+        buildings = await get_buildings(self.db, environment_id=env.id)
         assets = await get_assets(
             self.db,
             environment_id=env.id,
-            skip=0,
-            limit=500,
             user_id=user_id,
         )
 

@@ -84,7 +84,7 @@ async def _load_hydration_context(
     if env is None or env.user_id != user_id:
         raise EnvironmentNotFoundError(environment_id)
 
-    assets = await get_assets(db, environment_id, skip=0, limit=500, user_id=user_id)
+    assets = await get_assets(db, environment_id, user_id=user_id)
     totals: dict[AssetType, list[float]] = {atype: [] for atype in _TRACKED_ASSET_TYPES}
     for asset in assets:
         if asset.asset_type in totals and math.isfinite(asset.capacity_kw):
