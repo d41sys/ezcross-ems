@@ -62,6 +62,7 @@ fn setup(rt: &mut Runtime<App>) {
     // middle of the bar.
     rt.set_window_options(window.traffic_lights(14.0, 22.0).min_size(760.0, 520.0));
     rt.on_credential(App::credential);
+    rt.on_file_choice(App::file_chosen);
     rt.on_close_request(|s, a| s.may_leave(a, app::Leave::Close) && s.end());
     rt.on_quit(|s, a, why| {
         (why != weft::QuitReason::User || s.may_leave(a, app::Leave::Quit)) && s.end()

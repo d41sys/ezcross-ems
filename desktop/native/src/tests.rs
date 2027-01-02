@@ -1,12 +1,15 @@
 //! The app as a person uses it, against a backend that is a few lines of this file.
 
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use weft::prelude::*;
+use weft::{FileChoice, PanelKind};
 
 use crate::api::{Community, Status};
 use crate::app::{App, Editor, Leave, Listing, Loaded, Save, Screen, Tab};
@@ -47,6 +50,8 @@ struct Backend {
     /// What was asked of the activity log.
     asked: Vec<String>,
     datasets: Vec<Value>,
+    /// The form that a dataset was made with.
+    form: String,
     /// What uses every dataset.
     uses: Vec<Value>,
     schedules: Vec<Value>,
@@ -79,7 +84,7 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         return (200, json!({ "items": page, "total": b.changes.len() }));
     }
     if let Some(rest) = path.strip_prefix("/api/v1/datasets") {
-        return dataset(b, method, rest);
+        return dataset(b, method, rest, body);
     }
     if let Some(rest) = path.strip_prefix("/api/v1/schedules") {
         return schedule(b, method, rest, body);
@@ -225,9 +230,14 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
     }
 }
 
-/// What is asked of the datasets: all of them, or `/3` and `/3/preview`.
-fn dataset(b: &mut Backend, method: &str, rest: &str) -> (u16, Value) {
+/// What is asked of the datasets: all of them, or `/3`, `/3/preview` and `/3/download`.
+fn dataset(b: &mut Backend, method: &str, rest: &str, body: &Value) -> (u16, Value) {
     let Some(id) = rest.split('/').nth(1).and_then(|id| id.parse::<i64>().ok()) else {
+        if method == "POST" {
+            b.form = body.as_str().unwrap().into();
+            b.datasets.push(file(9, "made.csv"));
+            return (201, file(9, "made.csv"));
+        }
         return (200, b.datasets.clone().into());
     };
     let Some(at) = b.datasets.iter().position(|d| d["id"] == id) else {
@@ -241,6 +251,7 @@ fn dataset(b: &mut Backend, method: &str, rest: &str) -> (u16, Value) {
             b.datasets.remove(at);
             (204, Value::Null)
         }
+        _ if rest.ends_with("/download") => (200, "time,kW\n00:00,2.5\n".into()),
         _ if b.datasets[at]["name"] == "no-header.csv" => {
             (200, json!({ "columns": [], "rows": [{}] }))
         }
@@ -321,7 +332,9 @@ fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
     }
     let mut body = vec![0; length];
     read.read_exact(&mut body).ok()?;
-    let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    // A form with a file is no JSON.
+    let body =
+        serde_json::from_slice(&body).unwrap_or_else(|_| String::from_utf8(body).unwrap().into());
     while path.ends_with("/copy") && backend.lock().unwrap().holds_copies {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -342,7 +355,11 @@ fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
-    let text = if status == 204 { String::new() } else { value.to_string() };
+    let text = match value {
+        _ if status == 204 => String::new(),
+        Value::String(file) => file,
+        value => value.to_string(),
+    };
     let mut stream = stream;
     write!(
         stream,
@@ -379,6 +396,7 @@ fn start() -> (Shared, Runtime<App>) {
         changes: Vec::new(),
         asked: Vec::new(),
         datasets: Vec::new(),
+        form: String::new(),
         uses: Vec::new(),
         schedules: Vec::new(),
     }));
@@ -1969,6 +1987,128 @@ fn a_deleted_dataset_does_not_come_back_with_a_list_read_before() {
     backend.lock().unwrap().holds = None;
     datasets_read(&mut rt);
     assert_eq!(names(rt.state()), ["new.csv"]);
+}
+
+/// An empty place for the files of one test.
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("ezcross-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir(&folder).unwrap();
+    folder
+}
+
+#[test]
+fn a_file_is_uploaded_with_what_is_said_of_it_and_is_looked_at() {
+    let folder = folder("upload");
+    let csv = folder.join("Roof \"PV\" 2025.csv");
+    fs::write(&csv, "time,kW\n00:00,2.5\n").unwrap();
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "old.csv")];
+    rt.update(|s, a| s.leave(a, Leave::Datasets));
+    datasets_read(&mut rt);
+    rt.update(|s, _| s.ask_to_upload());
+    assert!(!rt.state().can_do(), "there is no file yet");
+    rt.update(|s, a| {
+        s.take_files(a, std::slice::from_ref(&csv));
+        let upload = s.upload().expect("the person is asked for a file");
+        assert_eq!((&*upload.name, upload.kind), ("Roof \"PV\" 2025", 1));
+        s.type_name("Roof");
+        s.type_about("  From the meter ");
+    });
+    answered(&mut rt);
+    assert!(rt.state().question.is_none());
+    assert_eq!(rt.state().datasets.chosen, Some(9));
+    assert_eq!(names(rt.state()), ["made.csv", "old.csv"]);
+
+    let form = std::mem::take(&mut backend.lock().unwrap().form);
+    let mark = form.lines().next().unwrap();
+    let part = |about: &str, what: &str| {
+        format!("{mark}\r\ncontent-disposition: form-data; {about}\r\n\r\n{what}\r\n")
+    };
+    let wanted = [
+        part("name=\"name\"", "Roof"),
+        part("name=\"category\"", "PV"),
+        part("name=\"description\"", "From the meter"),
+        part("name=\"file\"; filename=\"Roof %22PV%22 2025.csv\"", "time,kW\n00:00,2.5\n"),
+        format!("{mark}--\r\n"),
+    ];
+    assert_eq!(form, wanted.concat());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_file_that_the_backend_does_not_take_is_refused_before_it_is_sent() {
+    let folder = folder("refused");
+    let (csv, text, large) =
+        (folder.join("a.CSV"), folder.join("notes.txt"), folder.join("large.csv"));
+    fs::write(&csv, "a").unwrap();
+    fs::write(&text, "a").unwrap();
+    fs::File::create(&large).unwrap().set_len(50 * 1024 * 1024 + 1).unwrap();
+    fs::create_dir(folder.join("folder.csv")).unwrap();
+    let (_backend, mut rt) = opened();
+    rt.update(|s, _| s.ask_to_upload());
+    for (files, said) in [
+        (vec![text], "Choose a CSV or a JSON file."),
+        (vec![large], "The file is larger than 50 MB."),
+        (vec![folder.join("folder.csv")], "Choose a file, not a folder."),
+        (vec![csv.clone(), csv.clone()], "Choose one file at a time."),
+    ] {
+        rt.update(|s, a| s.take_files(a, &files));
+        assert_eq!(rt.state().question.as_ref().unwrap().error.as_deref(), Some(said));
+        assert!(!rt.state().can_do());
+    }
+    rt.update(|s, a| s.take_files(a, &[csv]));
+    assert_eq!(rt.state().question.as_ref().unwrap().error, None);
+    assert!(rt.state().can_do());
+    rt.update(|s, a| s.drop_file(a));
+    assert!(!rt.state().can_do());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_upload_without_an_answer_is_looked_for_in_the_list() {
+    let folder = folder("silent");
+    let csv = folder.join("load.csv");
+    fs::write(&csv, "a").unwrap();
+    let (backend, mut rt) = opened();
+    rt.update(|s, a| s.leave(a, Leave::Datasets));
+    datasets_read(&mut rt);
+    rt.update(|s, a| {
+        s.ask_to_upload();
+        s.take_files(a, &[csv]);
+    });
+    backend.lock().unwrap().silent = true;
+    answered(&mut rt);
+    datasets_read(&mut rt);
+    assert!(rt.state().question.as_ref().unwrap().error.is_some());
+    assert_eq!(names(rt.state()), ["made.csv"]);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn the_file_of_a_dataset_is_saved_and_a_refusal_leaves_what_was_there() {
+    let folder = folder("download");
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "old.csv")];
+    rt.update(|s, a| s.open_dataset(a, 1));
+    datasets_read(&mut rt);
+    until(&mut rt, |s| first_rows(s).is_some());
+    let to = folder.join("mine.csv");
+    fs::write(&to, "what was there").unwrap();
+    let save = |rt: &mut Runtime<App>| {
+        let paths = vec![to.clone()];
+        let choice = FileChoice { tag: "1".into(), kind: PanelKind::Save, paths };
+        rt.update(|s, a| s.file_chosen(a, &choice));
+        assert_eq!(rt.state().datasets.saving, Some(1));
+        until(rt, |s| s.datasets.saving.is_none());
+        fs::read_to_string(&to).unwrap()
+    };
+    backend.lock().unwrap().refuses = Some(500);
+    assert_eq!(save(&mut rt), "what was there");
+    backend.lock().unwrap().refuses = None;
+    assert_eq!(save(&mut rt), "time,kW\n00:00,2.5\n");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "nothing else is left there");
+    fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]

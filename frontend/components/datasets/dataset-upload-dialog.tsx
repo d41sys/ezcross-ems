@@ -143,18 +143,18 @@ export function DatasetUploadDialog({
               variant="dropzone"
               dropzoneLabel="Upload dataset — File drop zone — click or drop a file"
               inputLabel="Upload CSV file"
-              accept=".csv,text/csv,.xlsx,.xls,.json"
-              maxSize={500 * 1024 * 1024}
+              accept=".csv,text/csv,.json"
+              maxSize={50 * 1024 * 1024}
               showFileList={false}
               onSelect={selectFile}
               hint={
                 <Text variant="caption" tone="muted">
-                  Max <Text as="span" mono>500 MB</Text> · CSV format
+                  Max <Text as="span" mono>50 MB</Text> · CSV or JSON
                 </Text>
               }
             >
               <Text>
-                Drag &amp; drop a CSV file here, or{' '}
+                Drag &amp; drop a file here, or{' '}
                 <Text as="span" tone="brand">
                   click to browse
                 </Text>

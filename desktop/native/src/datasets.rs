@@ -1,9 +1,14 @@
 //! The files that runs are made with: demand, PV, weather and tariffs.
 
+use std::path::{Path, PathBuf};
+
 use weft::prelude::*;
+use weft::{FileChoice, OpenOptions, PanelKind, SaveOptions};
+use weft_kit::{Toast, Tone};
 
 use crate::api::{ApiError, Dataset, Preview};
 use crate::app::{App, Leave, Loaded};
+use crate::manage::{LONGEST_NAME, Question, Task, cut};
 
 /// The kinds of datasets: what the backend calls them, and their name here.
 pub const KINDS: [(&str, &str); 5] = [
@@ -14,6 +19,14 @@ pub const KINDS: [(&str, &str); 5] = [
     ("OTHER", "Other"),
 ];
 
+/// The place of `OTHER` in [`KINDS`].
+const OTHER: usize = KINDS.len() - 1;
+
+/// The files that the backend reads.
+const READS: [&str; 2] = ["csv", "json"];
+/// The backend's `MAX_FILE_SIZE`, in bytes.
+const MOST: u64 = 50 * 1024 * 1024;
+
 /// What the list can be put in order by.
 pub const ORDERS: [&str; 5] = ["Newest", "Oldest", "Name A–Z", "Name Z–A", "Most rows"];
 
@@ -22,6 +35,63 @@ pub const ORDERS: [&str; 5] = ["Newest", "Oldest", "Name A–Z", "Name Z–A", "
 pub enum Chooser {
     Kind,
     Order,
+}
+
+/// A file that is to be uploaded, and what is said of it.
+pub struct Upload {
+    /// With its size in bytes.
+    pub file: Option<(PathBuf, u64)>,
+    pub name: String,
+    /// The place in [`KINDS`].
+    pub kind: usize,
+    pub about: String,
+    /// The list of kinds is open.
+    pub choosing: bool,
+    /// A file is held over the place to drop it.
+    pub over: bool,
+}
+
+impl Upload {
+    pub fn new() -> Upload {
+        Upload {
+            file: None,
+            name: String::new(),
+            kind: OTHER,
+            about: String::new(),
+            choosing: false,
+            over: false,
+        }
+    }
+}
+
+/// The size of a file that can be uploaded, or why it can not be.
+fn weigh(file: &Path) -> Result<u64, String> {
+    let kind = file.extension().unwrap_or_default().to_ascii_lowercase();
+    if !READS.iter().any(|read| kind == *read) {
+        return Err("Choose a CSV or a JSON file.".into());
+    }
+    let known = file.metadata().map_err(|why| format!("The file can't be read: {why}."))?;
+    if !known.is_file() {
+        return Err("Choose a file, not a folder.".into());
+    }
+    if known.len() > MOST {
+        return Err("The file is larger than 50 MB.".into());
+    }
+    Ok(known.len())
+}
+
+/// The kind of dataset that a file of this name is likely to be. It is a port of
+/// `frontend/components/datasets/dataset-upload-dialog.tsx`: change both together.
+fn kind_of(name: &str) -> usize {
+    let name = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| name.contains(word));
+    let words: [&[&str]; OTHER] = [
+        &["demand", "load"],
+        &["pv", "solar"],
+        &["weather", "meteo", "temp"],
+        &["tariff", "price", "epex"],
+    ];
+    words.iter().position(|words| has(words)).unwrap_or(OTHER)
 }
 
 #[derive(Default)]
@@ -40,6 +110,8 @@ pub struct Datasets {
     pub chosen: Option<i64>,
     /// Its first rows.
     pub preview: Loaded<Preview>,
+    /// The one whose file is being saved.
+    pub saving: Option<i64>,
     asked: u64,
 }
 
@@ -118,6 +190,104 @@ impl App {
                 }
             },
         );
+    }
+
+    /// The file that is to be uploaded, while the person can change what is said of it.
+    pub fn upload(&mut self) -> Option<&mut Upload> {
+        match &mut self.question {
+            Some(Question { task: Task::Upload(upload), sending: false, .. }) => Some(upload),
+            _ => None,
+        }
+    }
+
+    /// Lets the person choose the file to upload.
+    pub fn browse(&mut self, a: &mut Act) {
+        a.open_panel("dataset", OpenOptions::new().title("Choose a file").extensions(READS));
+    }
+
+    /// Takes the file that the person chose or dropped, and names the dataset after it.
+    pub fn take_files(&mut self, a: &mut Act, files: &[PathBuf]) {
+        let Some(upload) = self.upload() else { return };
+        let one = match files {
+            [file] => weigh(file).map(|size| (file, size)),
+            _ => Err("Choose one file at a time.".into()),
+        };
+        let error = match one {
+            Ok((file, size)) => {
+                let name = file.file_stem().unwrap_or_default().to_string_lossy();
+                upload.name = cut(&name, LONGEST_NAME);
+                upload.kind = kind_of(&name);
+                upload.file = Some((file.clone(), size));
+                a.focus("environment-name:input");
+                None
+            }
+            Err(why) => Some(why),
+        };
+        if let Some(q) = &mut self.question {
+            q.error = error;
+        }
+    }
+
+    /// Takes the file out of the form, so that another can be chosen.
+    pub fn drop_file(&mut self, a: &mut Act) {
+        if let Some(upload) = self.upload() {
+            upload.file = None;
+            a.focus("dataset-file");
+        }
+        if let Some(q) = &mut self.question {
+            q.error = None;
+        }
+    }
+
+    /// The person chose a file, or where to save one.
+    pub fn file_chosen(&mut self, a: &mut Act, choice: &FileChoice) {
+        match (choice.kind, choice.paths.as_slice()) {
+            // The panel was closed.
+            (_, []) => {}
+            (PanelKind::Open, files) => self.take_files(a, files),
+            (PanelKind::Save, [to, ..]) => {
+                let id = choice.tag.parse().expect("a save panel is tagged with a dataset");
+                self.save_dataset(id, to.clone());
+            }
+        }
+    }
+
+    /// Asks where the file of the dataset that is looked at is to be saved.
+    pub fn ask_where_to_save(&mut self, a: &mut Act) {
+        if let Some(d) = self.datasets.chosen() {
+            a.save_panel(d.id.to_string(), SaveOptions::new().name(d.file_name()));
+        }
+    }
+
+    fn save_dataset(&mut self, id: i64, to: PathBuf) {
+        self.datasets.saving = Some(id);
+        let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.work_anywhere(
+            move |api| api.download(id, &to),
+            move |s, a, answer| {
+                s.datasets.saving.take_if(|saving| *saving == id);
+                s.toasts.push(match answer {
+                    Ok(()) => Toast::new(Tone::Success, name).title("File saved"),
+                    Err(ApiError::SignedOut) => return s.session_ended(a),
+                    Err(why) => {
+                        Toast::new(Tone::Danger, why.to_string()).title("The file isn't saved")
+                    }
+                });
+            },
+        );
+    }
+
+    /// Shows a dataset that was just made.
+    pub fn take_dataset(&mut self, made: Dataset) {
+        let id = made.id;
+        if let Loaded::Ready(all) = &mut self.datasets.all {
+            all.insert(0, made);
+        }
+        // The list that is on its way can be without it.
+        if self.datasets.reading || !matches!(self.datasets.all, Loaded::Ready(_)) {
+            self.read_datasets();
+        }
+        self.look_at_dataset(id);
     }
 
     /// Takes one that the backend has no more out of the list.

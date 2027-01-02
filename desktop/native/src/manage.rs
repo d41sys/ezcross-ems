@@ -5,12 +5,13 @@ use serde_json::json;
 use weft::prelude::*;
 use weft_kit::{NumberModel, Toast, Tone};
 
-use crate::api::{ApiError, Community, Environment};
+use crate::api::{ApiError, Community, Environment, NewDataset};
 use crate::app::{App, Editor, Leave, Listing, Loaded, Save};
+use crate::datasets::{KINDS, Upload};
 
 /// The backend lists no more experiments than this, so that many is not a count.
 const MOST_LISTED: usize = 1000;
-const LONGEST_NAME: usize = 200;
+pub const LONGEST_NAME: usize = 200;
 const LONGEST_ABOUT: usize = 2000;
 /// What the web app gives the transformer of a new community, in kW.
 const NEW_CAPACITY: f64 = 500.0;
@@ -52,6 +53,7 @@ pub enum Task {
         /// The experiments that go with it. `Failed` when they can not be counted.
         runs: Loaded<usize>,
     },
+    Upload(Upload),
     DeleteDataset {
         id: i64,
         name: String,
@@ -84,7 +86,7 @@ impl Question {
     }
 }
 
-fn cut(words: &str, most: usize) -> String {
+pub fn cut(words: &str, most: usize) -> String {
     words.chars().take(most).collect()
 }
 
@@ -226,6 +228,10 @@ impl App {
         );
     }
 
+    pub fn ask_to_upload(&mut self) {
+        self.ask_person(Task::Upload(Upload::new()));
+    }
+
     /// Asks before the dataset that is looked at is deleted.
     pub fn ask_to_delete_dataset(&mut self) {
         if let Some(d) = self.datasets.chosen() {
@@ -244,14 +250,15 @@ impl App {
         self.ask_person(Task::Discard { to });
     }
 
-    /// The person types a name: of an environment or of a community.
+    /// The person types a name: of an environment, a community or a dataset.
     pub fn type_name(&mut self, words: &str) {
         let Some(q) = &mut self.question else { return };
         match &mut q.task {
             Task::New { name, .. }
             | Task::Copy { name, .. }
             | Task::Rename { name }
-            | Task::Community { name, .. } => *name = cut(words, LONGEST_NAME),
+            | Task::Community { name, .. }
+            | Task::Upload(Upload { name, .. }) => *name = cut(words, LONGEST_NAME),
             Task::Delete { .. }
             | Task::DeleteDataset { .. }
             | Task::DeleteSchedule { .. }
@@ -260,7 +267,11 @@ impl App {
     }
 
     pub fn type_about(&mut self, words: &str) {
-        if let Some(Question { task: Task::New { about, .. }, .. }) = &mut self.question {
+        if let Some(Question {
+            task: Task::New { about, .. } | Task::Upload(Upload { about, .. }),
+            ..
+        }) = &mut self.question
+        {
             *about = cut(words, LONGEST_ABOUT);
         }
     }
@@ -285,6 +296,7 @@ impl App {
             Task::Community { id, name, members, .. } => {
                 !name.trim().is_empty() && (id.is_some() || !members.is_empty())
             }
+            Task::Upload(upload) => upload.file.is_some() && !upload.name.trim().is_empty(),
             Task::DeleteDataset { .. } | Task::DeleteSchedule { .. } | Task::Discard { .. } => true,
             Task::Delete { runs: Loaded::Loading, .. } => false,
             Task::Delete { target: Target::Environment | Target::Community(_), .. } => true,
@@ -431,6 +443,25 @@ impl App {
                                 s.save(false);
                             }
                         });
+                    },
+                );
+            }
+            (Task::Upload(upload), _) => {
+                let Some((file, _)) = &upload.file else { return };
+                let new = NewDataset {
+                    file: file.clone(),
+                    name: upload.name.trim().into(),
+                    category: KINDS[upload.kind].0,
+                    description: upload.about.trim().into(),
+                };
+                self.work(
+                    move |api| api.add_dataset(&new),
+                    |s, a, answer| {
+                        // It may be there all the same.
+                        if matches!(answer, Err(ApiError::NoAnswer)) {
+                            s.read_datasets();
+                        }
+                        s.done(a, answer, |s, _, made| s.take_dataset(made));
                     },
                 );
             }

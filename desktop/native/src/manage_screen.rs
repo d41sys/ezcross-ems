@@ -1,13 +1,15 @@
-//! The dialogs of `manage`: a new environment, a copy, another name, a community, and whether to
-//! delete something.
+//! The dialogs of `manage`: a new environment, a copy, another name, a community, a dataset, and
+//! whether to delete something.
 
-use weft::Nav;
 use weft::prelude::*;
+use weft::{DropAction, DropPayload, DropPhase, Nav};
 use weft_kit::{
     Banner, Button, InputSize, NumberInput, NumberModel, OptionRow, TextInput, Textarea, Tone,
 };
 
 use crate::app::{App, Editor, Loaded, Save};
+use crate::datasets::{KINDS, Upload};
+use crate::datasets_screen::size;
 use crate::icons::art;
 use crate::manage::{Question, Target, Task};
 use crate::ui::{self, NEAR, PART};
@@ -93,6 +95,18 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                 Some(_) => Button::new("do-it", "Save"),
                 None => Button::new("do-it", "Create community").icon(Builtin::Plus),
             },
+        ),
+        Task::Upload(upload) => (
+            ui::Dialog {
+                key: "upload-dataset",
+                name: "Upload dataset",
+                about: "A file of demand, PV, weather or prices that runs are made with.",
+                glyph: "upload",
+                danger: false,
+                first: "dataset-file",
+            },
+            upload_form(q, upload, cx),
+            Button::new("do-it", "Upload").icon(art("upload")),
         ),
         Task::Discard { .. } => {
             let of = s.editor.as_ref().map_or("the diagram", |e| e.name.as_str());
@@ -207,6 +221,7 @@ fn name_field(q: &Question, name: &str, cx: &Cx) -> El<App> {
             .size(InputSize::Small)
             .placeholder(match q.task {
                 Task::Community { .. } => "e.g. Dommelstraat",
+                Task::Upload(_) => "e.g. Street demand 2025",
                 _ => "e.g. Eindhoven North",
             })
             .disabled(q.sending)
@@ -286,7 +301,10 @@ fn members_list(q: &Question, e: &Editor, id: Option<i64>, members: &[i64], cx: 
 fn about_field(q: &Question, about: &str, cx: &Cx) -> El<App> {
     ui::area("environment-about", cx.theme().text.xs.size, cx, |cx| {
         Textarea::new("environment-about", "Description", about)
-            .placeholder("Optional: the scope, the place or the goals of the study")
+            .placeholder(match q.task {
+                Task::Upload(_) => "Optional: where it is from, or what is in it",
+                _ => "Optional: the scope, the place or the goals of the study",
+            })
             .min_height(76.0)
             .disabled(q.sending)
             .on_change(|s: &mut App, _, v| s.type_about(&v))
@@ -295,4 +313,58 @@ fn about_field(q: &Question, about: &str, cx: &Cx) -> El<App> {
             // What is typed begins where it does in the field above.
             .pad_start(6.0)
     })
+}
+
+/// The place to drop a file, and once there is one, that file and what is said of it. A file that
+/// is dropped on that takes its place.
+fn upload_form(q: &Question, upload: &Upload, cx: &Cx) -> El<App> {
+    let place = upload.file.is_none().then(|| {
+        ui::drop_place(
+            "dataset-file",
+            "Drop a file here, or click to choose one",
+            "CSV or JSON, up to 50 MB",
+            upload.over,
+            cx,
+        )
+        .on_press_with(|s: &mut App, a| s.browse(a))
+    });
+    let form = upload.file.as_ref().map(|(file, bytes)| {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let other = ui::tool("other-file", "Remove the file", Builtin::Close, cx, |b| {
+            b.disabled(q.sending).on_press(App::drop_file)
+        });
+        let kinds = ui::Picker {
+            key: "upload-kind",
+            name: "Type",
+            names: KINDS.iter().map(|(_, name)| *name).collect(),
+            at: upload.kind,
+            open: upload.choosing && !q.sending,
+        };
+        let kinds = kinds.build(
+            cx,
+            |s, open| s.upload().into_iter().for_each(|upload| upload.choosing = open),
+            |s, at| s.upload().into_iter().for_each(|upload| upload.kind = at),
+        );
+        // As pale as weft draws a field that is off.
+        let shade = if q.sending { 0.55 } else { 1.0 };
+        col()
+            .w_full()
+            .gap(PART + 4.0)
+            .child(ui::file(&name, size(*bytes, cx), upload.over, other, cx))
+            .child(name_field(q, &upload.name, cx))
+            .child(ui::labelled("Type", kinds.w_full().disabled(q.sending).opacity(shade), cx))
+            .child(ui::labelled("Description", about_field(q, &upload.about, cx), cx))
+    });
+    col()
+        .w_full()
+        .child(ui::fold("file-place".into(), place))
+        .child(ui::fold("file-form".into(), form))
+        .accepts_drop(|what| matches!(what, DropPayload::Files(_)).then_some(DropAction::Copy))
+        .on_drop_with(|s: &mut App, a, drop| {
+            if drop.phase == DropPhase::Drop {
+                s.take_files(a, &drop.paths);
+            } else if let Some(upload) = s.upload() {
+                upload.over = drop.phase == DropPhase::Enter;
+            }
+        })
 }
