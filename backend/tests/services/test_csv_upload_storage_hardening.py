@@ -26,7 +26,7 @@ from app.services.csv_parser import (
     _normalise,
     _parse_timestamp,
     _parse_value,
-    _resample_15min_to_hourly,
+    _resample_to_hourly,
     parse_demand_csv,
     parse_pv_generation_csv,
 )
@@ -675,10 +675,10 @@ class TestCsvParserHardening:
         # Column with only non-finite returns None
         assert _find_numeric_column(["c0", "c1"], [["inf", "nan"]]) is None
 
-    def test_resample_15min_to_hourly_excludes_non_finite_and_uses_fsum(self) -> None:
+    def test_resample_to_hourly_excludes_non_finite_and_uses_fsum(self) -> None:
         # Catastrophic cancellation case: bare sum([1e16, 1.0, -1e16, 3.0]) == 3.0 (avg 0.75),
         # whereas math.fsum gives exact 4.0 (avg 1.0).
-        result = _resample_15min_to_hourly(
+        result = _resample_to_hourly(
             [
                 1e16,
                 1.0,
@@ -692,7 +692,8 @@ class TestCsvParserHardening:
                 float("nan"),
                 float("-inf"),
                 float("nan"),
-            ]
+            ],
+            4,
         )
         assert result == [1.0, 8.0, 0.0]
 

@@ -7,7 +7,10 @@ returns structured parse results (Pydantic models).
 import csv
 import io
 import math
-from datetime import UTC, datetime
+import re
+from bisect import bisect_left
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, Field
 
@@ -18,7 +21,7 @@ class CSVParseResult(BaseModel):
     values: list[float] = Field(
         description="Parsed kW values (hourly up to 8760, or native 15-min up to 35040)"
     )
-    resolution_minutes: int = Field(description="Detected input resolution: 15 or 60")
+    resolution_minutes: int = Field(description="Minutes between two rows of the file")
     output_resolution_minutes: int = Field(
         default=60,
         description="Resolution of returned values: 15 when preserved, 60 otherwise",
@@ -33,17 +36,35 @@ class CSVParseResult(BaseModel):
 # ---------------------------------------------------------------------------
 
 _TIMESTAMP_NAMES = {"timestamp", "time", "datetime", "date", "date_time", "dt"}
-_DEMAND_NAMES = {"demand", "kw", "power", "load", "consumption", "demand_kw", "value"}
-_PV_NAMES = {
-    "generation",
-    "pv",
-    "solar",
-    "pv_kw",
-    "generation_kw",
+_DEMAND_NAMES = {
+    "demand",
+    "electricity_demand",
+    "load",
+    "consumption",
+    "electricity_consumption",
     "power",
     "kw",
     "value",
 }
+_PV_NAMES = {
+    "pv",
+    "solar",
+    "generation",
+    "pv_generation",
+    "solar_generation",
+    "production",
+    "pv_production",
+    "power",
+    "kw",
+    "value",
+}
+# These say that it is the value, not of what: another name goes before them.
+_GENERIC_NAMES = {"power", "kw", "value"}
+_ROW_NUMBER_NAMES = {"", "hour", "index", "id", "row", "step", "unnamed:_0"}
+_UNIT = re.compile(r"[_-]*[\[(]?(kwh/h|kwh|kw)[\])]?$")
+
+_HOURS_PER_YEAR = 8760
+_SUB_HOURLY_MINUTES = (1, 5, 10, 15, 20, 30)
 
 
 def _normalise(name: str) -> str:
@@ -70,39 +91,57 @@ def _detect_delimiter(sample: str) -> str:
 
 def _find_column(headers: list[str], candidates: set[str]) -> int | None:
     """Return the index of the first header that matches a candidate name."""
-    for idx, h in enumerate(headers):
-        if _normalise(h) in candidates:
-            return idx
+    names = [_normalise(h) for h in headers]
+    plain = [_UNIT.sub("", name) for name in names]
+    for wanted in (candidates - _GENERIC_NAMES, candidates & _GENERIC_NAMES):
+        for idx, (name, without_unit) in enumerate(zip(names, plain, strict=True)):
+            if name in wanted or without_unit in wanted:
+                return idx
     return None
+
+
+def _numeric_columns(headers: list[str], rows: list[list[str]]) -> list[int]:
+    """The columns whose sampled cells are finite numbers."""
+    found: list[int] = []
+    for idx in range(len(headers)):
+        cells = [row[idx] for row in rows[:10] if idx < len(row)]
+        try:
+            numbers = [float(cell.replace(",", ".").strip()) for cell in cells]
+        except ValueError:
+            continue
+        if numbers and all(math.isfinite(number) for number in numbers):
+            found.append(idx)
+    return found
 
 
 def _find_numeric_column(headers: list[str], rows: list[list[str]]) -> int | None:
-    """Find the first column whose sampled cells are finite numbers."""
-    sample_rows = rows[:10]
-    if not sample_rows:
-        return None
-    for idx in range(len(headers)):
-        parsed_count = 0
-        valid_column = True
-        for row in sample_rows:
-            if idx >= len(row):
-                continue
-            cell = row[idx].replace(",", ".").strip()
-            if not cell:
-                valid_column = False
-                break
-            try:
-                val = float(cell)
-            except ValueError:
-                valid_column = False
-                break
-            if not math.isfinite(val):
-                valid_column = False
-                break
-            parsed_count += 1
-        if valid_column and parsed_count > 0:
-            return idx
-    return None
+    """The only column with numbers, next to one that counts the rows.
+
+    With more of them it is not known which one is meant, and a guess would be stored as
+    if it were right.
+    """
+    columns = _numeric_columns(headers, rows)
+    if len(columns) > 1:
+        columns = [idx for idx in columns if not _counts_rows(headers, rows, idx)]
+    if len(columns) > 1:
+        names = ", ".join(headers[idx] for idx in columns)
+        raise ValueError(
+            f"Several columns have numbers: {names}. Give the one to use a name that is "
+            "recognised, such as demand_kw or pv_kw"
+        )
+    return columns[0] if columns else None
+
+
+def _counts_rows(headers: list[str], rows: list[list[str]], idx: int) -> bool:
+    if headers[idx] in _ROW_NUMBER_NAMES:
+        return True
+    numbers = [
+        float(row[idx].replace(",", ".").strip()) for row in rows[:10] if idx < len(row)
+    ]
+    return len(numbers) > 2 and all(
+        later - earlier == 1.0
+        for earlier, later in zip(numbers, numbers[1:], strict=False)
+    )
 
 
 def _parse_value(raw: str) -> float:
@@ -129,76 +168,108 @@ def _to_naive_utc(dt: datetime) -> datetime:
 
 
 def _detect_resolution(timestamps: list[datetime]) -> int:
-    """Detect if data is 15-min (returns 15) or hourly (returns 60).
+    """Minutes between two rows, from the median of the first gaps.
 
-    Checks median gap between first consecutive timestamps.
+    Raises when there is less than about one row per hour.
     """
-    if len(timestamps) < 2:
-        return 60
-
     normalised = [_to_naive_utc(ts) for ts in timestamps[:21]]
-
-    # Sample up to 20 gaps
-    gaps_minutes: list[float] = []
-    for i in range(len(normalised) - 1):
-        delta = (normalised[i + 1] - normalised[i]).total_seconds() / 60.0
-        if delta > 0:
-            gaps_minutes.append(delta)
-
-    if not gaps_minutes:
+    gaps = sorted(
+        gap
+        for earlier, later in zip(normalised, normalised[1:], strict=False)
+        if (gap := (later - earlier).total_seconds() / 60.0) > 0
+    )
+    if not gaps:
         return 60
+    median_gap = gaps[len(gaps) // 2]
+    if median_gap > 90:
+        raise ValueError(
+            f"The rows are {median_gap:g} minutes apart. At least one row per hour is needed"
+        )
+    return min(
+        (*_SUB_HOURLY_MINUTES, 60), key=lambda minutes: abs(minutes - median_gap)
+    )
 
-    median_gap = sorted(gaps_minutes)[len(gaps_minutes) // 2]
 
-    if median_gap <= 20:  # 15-min data (allow some tolerance)
-        return 15
-    return 60
+def _in_time_order(
+    values: list[float], timestamps: list[datetime]
+) -> tuple[list[float], list[datetime]]:
+    """The rows from the first moment to the last.
+
+    An hour back is the clock that changes: those rows are in order already.
+    """
+    hour = timedelta(hours=1)
+    if all(
+        later >= earlier - hour
+        for earlier, later in zip(timestamps, timestamps[1:], strict=False)
+    ) and (timestamps[-1] >= timestamps[0]):
+        return values, timestamps
+    order = sorted(range(len(values)), key=timestamps.__getitem__)
+    return [values[i] for i in order], [timestamps[i] for i in order]
 
 
-def _resample_15min_to_hourly(values: list[float]) -> list[float]:
-    """Average every 4 consecutive 15-min values into 1 hourly value."""
+def _from_new_year(
+    values: list[float], timestamps: list[datetime]
+) -> tuple[list[float], bool]:
+    """A year of values from 1 January, for a file that starts in another month.
+
+    Everything that reads a profile takes its first value as the first hour of the year.
+    """
+    first = timestamps[0]
+    # A file in local time can start in the last hours of December in UTC.
+    if (first + timedelta(days=1)).timetuple().tm_yday <= 2:
+        return values, False
+    new_year = datetime(first.year + 1, 1, 1)
+    start = bisect_left(timestamps, new_year)
+    return values[start:] + values[:start], True
+
+
+def _resample_to_hourly(values: list[float], rows_per_hour: int) -> list[float]:
+    """Average the rows of each hour into one value."""
     hourly: list[float] = []
-    for i in range(0, len(values), 4):
-        chunk = values[i : i + 4]
-        valid = [v for v in chunk if math.isfinite(v)]
-        if valid:
-            hourly.append(math.fsum(valid) / len(valid))
-        else:
-            hourly.append(0.0)
+    for i in range(0, len(values), rows_per_hour):
+        valid = [v for v in values[i : i + rows_per_hour] if math.isfinite(v)]
+        hourly.append(math.fsum(valid) / len(valid) if valid else 0.0)
     return hourly
+
+
+_TIMESTAMP_FORMATS = (
+    "%d/%m/%Y %H:%M:%S",
+    "%d/%m/%Y %H:%M",
+    "%d-%m-%Y %H:%M:%S",
+    "%d-%m-%Y %H:%M",
+    "%m/%d/%Y %H:%M:%S",
+    "%m/%d/%Y %H:%M",
+)
+
+
+def _parse_iso(raw: str) -> datetime:
+    cleaned = raw.strip().strip('"').strip("'")
+    if cleaned.endswith(("Z", "z")):
+        cleaned = f"{cleaned[:-1]}+00:00"
+    return _to_naive_utc(datetime.fromisoformat(cleaned))
+
+
+def _parse_as(fmt: str) -> Callable[[str], datetime]:
+    return lambda raw: datetime.strptime(raw.strip().strip('"').strip("'"), fmt)
 
 
 def _parse_timestamp(raw: str) -> datetime | None:
     """Parse ISO-8601 (including UTC/offset & fractional seconds) and common formats."""
-    cleaned = raw.strip().strip('"').strip("'")
-    if not cleaned:
-        return None
+    parsed = _parse_timestamps([raw])
+    return parsed[0] if parsed else None
 
-    iso_candidate = f"{cleaned[:-1]}+00:00" if cleaned.endswith(("Z", "z")) else cleaned
-    try:
-        return _to_naive_utc(datetime.fromisoformat(iso_candidate))
-    except ValueError:
-        pass
 
-    formats = [
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%dT%H:%M:%S",
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%dT%H:%M",
-        "%d/%m/%Y %H:%M:%S",
-        "%d/%m/%Y %H:%M",
-        "%d-%m-%Y %H:%M:%S",
-        "%d-%m-%Y %H:%M",
-        "%m/%d/%Y %H:%M:%S",
-        "%m/%d/%Y %H:%M",
-        "%Y-%m-%d",
-    ]
-    for fmt in formats:
+def _parse_timestamps(cells: list[str]) -> list[datetime]:
+    """The time of every row, or nothing when they are not all written in one known way.
+
+    Day and month are told apart by the whole column: 01/02 alone could be either.
+    """
+    for parse in (_parse_iso, *(_parse_as(fmt) for fmt in _TIMESTAMP_FORMATS)):
         try:
-            return datetime.strptime(cleaned, fmt)
+            return [parse(cell) for cell in cells]
         except ValueError:
             continue
-    return None
+    return []
 
 
 # ---------------------------------------------------------------------------
@@ -206,9 +277,16 @@ def _parse_timestamp(raw: str) -> datetime | None:
 # ---------------------------------------------------------------------------
 
 
+def _is_number(cell: str) -> bool:
+    try:
+        float(cell.replace(",", ".").strip())
+    except ValueError:
+        return False
+    return True
+
+
 def _read_csv(
     file_content: bytes,
-    value_candidates: set[str],
 ) -> tuple[list[str], list[list[str]], str]:
     """Read CSV bytes, auto-detect delimiter, return (headers, rows, delimiter)."""
     if not file_content:
@@ -237,23 +315,17 @@ def _read_csv(
     if not non_empty_rows:
         raise ValueError("CSV file is empty")
 
-    # Determine if first row is a header
+    # Numbers under a number or a time are data. A file of values can come without names.
+    # Non-finite literals (inf, nan, 1e500) count as numbers, so that validation rejects
+    # them instead of dropping the first row.
     first_row = non_empty_rows[0]
-    has_header = False
-    for cell in first_row:
-        norm = _normalise(cell)
-        if norm in _TIMESTAMP_NAMES | value_candidates | {"hour", "index"}:
-            has_header = True
-            break
-
-    # Also treat as header if first row has a non-numeric first value.
-    # Non-finite float literals (inf, -inf, Infinity, nan, 1e500) parse via float()
-    # and remain in data_rows so validation rejects them instead of dropping row 0.
-    if not has_header:
-        try:
-            float(first_row[0].replace(",", ".").strip())
-        except ValueError:
-            has_header = True
+    has_header = not (
+        _is_number(first_row[0])
+        or (
+            _parse_timestamp(first_row[0]) is not None
+            and any(_is_number(cell) for cell in first_row[1:])
+        )
+    )
 
     if has_header:
         headers = [_normalise(h) for h in first_row]
@@ -286,12 +358,16 @@ def _extract_values(
             f"Expected one of: {sorted(value_candidates)}"
         )
 
-    # Find timestamp column
-    ts_col = _find_column(headers, _TIMESTAMP_NAMES)
+    # Find timestamp column. Without names it is the first one, if that has times.
+    ts_col = next(
+        (idx for idx, name in enumerate(headers) if name in _TIMESTAMP_NAMES), None
+    )
+    if ts_col is None and value_col != 0 and not _is_number(data_rows[0][0]):
+        ts_col = 0
 
     # Parse values and timestamps
     values: list[float] = []
-    timestamps: list[datetime] = []
+    times: list[str] = []
 
     for row_idx, row in enumerate(data_rows):
         if value_col >= len(row):
@@ -302,10 +378,9 @@ def _extract_values(
         values.append(val)
 
         if ts_col is not None and ts_col < len(row):
-            ts = _parse_timestamp(row[ts_col])
-            if ts is not None:
-                timestamps.append(ts)
+            times.append(row[ts_col])
 
+    timestamps = _parse_timestamps(times) if len(times) == len(values) else []
     return values, timestamps, value_col, warnings
 
 
@@ -342,7 +417,7 @@ def _parse_series_csv(
     preserve_resolution: bool,
 ) -> CSVParseResult:
     """Shared validation and parsing pipeline for demand and PV CSV profiles."""
-    headers, data_rows, _delim = _read_csv(file_content, value_candidates)
+    headers, data_rows, _delim = _read_csv(file_content)
 
     if not data_rows:
         raise ValueError("CSV contains no data rows")
@@ -381,21 +456,29 @@ def _parse_series_csv(
     raw_row_count = len(values)
 
     # Detect resolution and optionally preserve native 15-min MTU cadence
-    resolution = (
-        _detect_resolution(timestamps)
-        if timestamps
-        else _guess_resolution(len(values), expected_hours)
-    )
-
-    if resolution == 15 and not preserve_resolution:
-        warnings.append(
-            f"Detected 15-min resolution ({raw_row_count} rows). "
-            "Resampling to hourly by averaging groups of 4."
-        )
-        values = _resample_15min_to_hourly(values)
-        output_resolution = 60
+    if timestamps:
+        values, timestamps = _in_time_order(values, timestamps)
+        resolution = _detect_resolution(timestamps)
+        rows_per_hour = 60 // resolution
+        if expected_hours >= _HOURS_PER_YEAR <= len(values) // rows_per_hour:
+            values, moved = _from_new_year(values, timestamps)
+            if moved:
+                warnings.append(
+                    f"The file starts on {timestamps[0]:%-d %B %Y}. Its values were put in "
+                    "the order of a calendar year, from 1 January."
+                )
     else:
+        resolution = _guess_resolution(len(values), expected_hours)
+
+    if resolution == 60 or (resolution == 15 and preserve_resolution):
         output_resolution = resolution
+    else:
+        warnings.append(
+            f"Detected {resolution}-min resolution ({raw_row_count} rows). "
+            f"Resampling to hourly by averaging groups of {60 // resolution}."
+        )
+        values = _resample_to_hourly(values, 60 // resolution)
+        output_resolution = 60
 
     expected_steps = expected_hours * 4 if output_resolution == 15 else expected_hours
     unit_label = "15-min" if output_resolution == 15 else "hourly"
