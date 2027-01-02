@@ -11,7 +11,9 @@ use weft::{CredentialAnswer, CredentialKind, Proxy};
 use weft_kit::{ContextMenuModel, Toast, Toasts, Tone};
 
 use crate::activity::Activity;
-use crate::api::{Api, ApiError, Asset, Building, Environment, Opened, SaveError};
+use crate::api::{
+    Api, ApiError, Asset, Building, Environment, KNOWN_EMAIL, NewAccount, Opened, SaveError,
+};
 use crate::datasets::Datasets;
 use crate::details::{Address, Edit, Panel};
 use crate::diagram::{Diagram, Refusal, building_of};
@@ -24,7 +26,7 @@ use crate::schedules::Schedules;
 use crate::shapes::{LonLat, point};
 
 const SERVICE: &str = "ezcross-ems";
-const DEMO: (&str, &str) = ("demo@digires.eu", "demo1234");
+pub const DEMO: (&str, &str) = ("demo@digires.eu", "demo1234");
 /// How long the diagram rests before it is saved, as in the web editor.
 const SAVE_AFTER: f32 = 0.45;
 
@@ -233,12 +235,27 @@ impl Editor {
     }
 }
 
+/// What is typed on the sign-in screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Name,
+    Email,
+    Password,
+}
+
+pub const NOT_SURE: &str =
+    "The server gave no answer. The account may have been made: try to sign in with it.";
+pub const TAKEN: &str = "There is an account with this email.";
+
 pub struct App {
     api: Api,
     backend: String,
     pub geocoder: Geocoder,
     link: Option<Proxy<App>>,
     pub screen: Screen,
+    /// The sign-in screen makes an account.
+    pub joining: bool,
+    pub name: String,
     pub email: String,
     pub password: String,
     pub reveal: bool,
@@ -246,6 +263,8 @@ pub struct App {
     pub sign_in_error: Option<String>,
     /// The error is of what is in the fields.
     pub fields_wrong: bool,
+    /// What is wrong with one field of a new account.
+    pub fault: Option<(Entry, &'static str)>,
     /// How often signing in failed: a field shakes when it grows.
     pub failures: u64,
     pub list: Listing,
@@ -281,6 +300,23 @@ pub struct App {
     pub filling: Filling,
 }
 
+/// What the backend would refuse of a new account, in the order of the fields.
+fn fault(name: &str, email: &str, password: &str) -> Option<(Entry, &'static str)> {
+    let an_address = email.trim().split_once('@').is_some_and(|(who, at)| {
+        let parts = || at.split('.');
+        !who.is_empty() && parts().count() > 1 && parts().all(|part| !part.is_empty())
+    });
+    if name.trim().is_empty() {
+        Some((Entry::Name, "Enter your name."))
+    } else if !an_address {
+        Some((Entry::Email, "Enter an email address, like you@example.com."))
+    } else if password.trim().is_empty() || password.chars().count() < 8 {
+        Some((Entry::Password, "Use at least 8 characters."))
+    } else {
+        None
+    }
+}
+
 /// A building of the site as a place to go to.
 pub fn place_of(b: &Building) -> Place {
     let at = point(b.latitude, b.longitude);
@@ -296,12 +332,15 @@ impl App {
             geocoder: Geocoder::new(NOMINATIM),
             link: None,
             screen: Screen::Starting,
-            email: DEMO.0.into(),
-            password: DEMO.1.into(),
+            joining: false,
+            name: String::new(),
+            email: String::new(),
+            password: String::new(),
             reveal: false,
             signing_in: false,
             sign_in_error: None,
             fields_wrong: false,
+            fault: None,
             failures: 0,
             list: Listing::Loading,
             loads: 0,
@@ -437,6 +476,7 @@ impl App {
     fn show_sign_in(&mut self, a: &mut Act) {
         self.session += 1;
         self.filling = None;
+        self.joining = false;
         self.go(Screen::SignIn);
         a.focus("email:input");
     }
@@ -466,11 +506,7 @@ impl App {
         self.work(
             move |api| (api.sign_in(&email, &password), email),
             |s, a, (answer, email)| match answer {
-                Ok(token) => {
-                    let session = json!({ "email": email, "token": token }).to_string();
-                    a.credential_set("session", SERVICE, &s.backend, session);
-                    s.enter(email, token);
-                }
+                Ok(token) => s.begin(a, email, token),
                 Err(ApiError::SignedOut) => s.fail_sign_in(
                     "That email and password don't match an account. Check both and try again.",
                     true,
@@ -478,6 +514,58 @@ impl App {
                 Err(why) => s.fail_sign_in(&why.to_string(), false),
             },
         );
+    }
+
+    /// Goes from signing in to making an account, or back. What was typed stays.
+    pub fn join(&mut self, a: &mut Act, joining: bool) {
+        self.joining = joining;
+        (self.sign_in_error, self.fault) = (None, None);
+        a.focus(if joining { "name:input" } else { "email:input" });
+    }
+
+    pub fn use_demo(&mut self, a: &mut Act) {
+        (self.email, self.password) = (DEMO.0.into(), DEMO.1.into());
+        self.sign_in_error = None;
+        a.focus("submit");
+    }
+
+    /// Makes an account of what was typed, and begins its first session.
+    pub fn register(&mut self, _: &mut Act) {
+        if self.signing_in {
+            return;
+        }
+        self.sign_in_error = None;
+        self.fault = fault(&self.name, &self.email, &self.password);
+        if self.fault.is_some() {
+            self.failures += 1;
+            return;
+        }
+        self.signing_in = true;
+        let who = NewAccount {
+            name: self.name.trim().into(),
+            email: self.email.trim().into(),
+            password: self.password.clone(),
+        };
+        self.work(
+            move |api| api.register(&who),
+            |s, a, answer| match answer {
+                Ok((email, token)) => s.begin(a, email, token),
+                Err(ApiError::Refused(why)) if why == KNOWN_EMAIL => {
+                    s.signing_in = false;
+                    s.failures += 1;
+                    s.fault = Some((Entry::Email, TAKEN));
+                }
+                Err(ApiError::NoAnswer) => s.fail_sign_in(NOT_SURE, false),
+                Err(why) => s.fail_sign_in(&why.to_string(), false),
+            },
+        );
+    }
+
+    /// Keeps the session for the next start, and begins it.
+    fn begin(&mut self, a: &mut Act, email: String, token: String) {
+        let session = json!({ "email": email, "token": token }).to_string();
+        a.credential_set("session", SERVICE, &self.backend, session);
+        self.enter(email, token);
     }
 
     fn fail_sign_in(&mut self, why: &str, fields_wrong: bool) {
@@ -491,6 +579,7 @@ impl App {
     fn enter(&mut self, email: String, token: String) {
         self.api = Api::new(&self.backend).with_token(token);
         self.password.clear();
+        self.name.clear();
         self.reveal = false;
         self.sign_in_error = None;
         let unsaved = self.owner == email && self.editor.is_some();

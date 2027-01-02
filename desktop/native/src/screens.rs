@@ -1,23 +1,23 @@
 //! What the person sees: signing in, and the environments. An open one is in `editor_screen`.
 
+use weft::Size;
 use weft::motion::Motion;
 use weft::prelude::*;
-use weft::{Size, TextAlign};
 use weft_kit::{
-    Banner, Button, ButtonSize, EmptyState, InputSize, Segmented, Spinner, TextInput, ToastStack,
-    Tone,
+    Banner, Button, ButtonSize, ButtonVariant, EmptyState, InputSize, Segmented, Spinner,
+    TextInput, ToastStack, Tone,
 };
 
 use crate::activity_screen::activity;
 use crate::api::Environment;
-use crate::app::{App, Kinds, Listing, Screen};
+use crate::app::{App, Entry, Kinds, Listing, Screen, TAKEN};
 use crate::datasets_screen::datasets;
 use crate::editor_screen::editor;
 use crate::icons::art;
 use crate::manage_screen;
 use crate::schedules_screen::schedules;
 use crate::shell;
-use crate::ui::{self, Figure, GAP, Mark, PART, Tint};
+use crate::ui::{self, Figure, GAP, Mark, NEAR, PART, Tint};
 
 pub fn view(s: &App, cx: &Cx) -> El<App> {
     let screen = match s.screen {
@@ -48,48 +48,104 @@ fn alone(what: El<App>) -> El<App> {
     el().w_full().h_full().child(ui::middle(what)).child(bar)
 }
 
+/// A field of the sign-in screen with its name over it, and what is wrong with it under it.
+fn typed(
+    s: &App,
+    field: Entry,
+    cx: &Cx,
+    finish: impl FnOnce(TextInput<App>, &Cx) -> El<App>,
+) -> El<App> {
+    let t = cx.theme();
+    let (key, label, value) = match field {
+        Entry::Name => ("name", "Name", &s.name),
+        Entry::Email => ("email", "Email", &s.email),
+        Entry::Password => ("password", "Password", &s.password),
+    };
+    let fault = s.fault.filter(|(of, _)| *of == field);
+    let wrong = fault.is_some() || s.sign_in_error.is_some() && s.fields_wrong;
+    let input = ui::field(key, t.text.sm.size, cx, |cx| {
+        let input = TextInput::new(key, label, value)
+            .size(InputSize::Small)
+            .invalid(wrong)
+            .disabled(s.signing_in)
+            .on_change(move |s: &mut App, _, v| {
+                s.fault.take_if(|(of, _)| *of == field);
+                *match field {
+                    Entry::Name => &mut s.name,
+                    Entry::Email => &mut s.email,
+                    Entry::Password => &mut s.password,
+                } = v;
+            })
+            .on_submit(|s: &mut App, a| if s.joining { s.register(a) } else { s.sign_in(a) });
+        finish(input, cx)
+    });
+    let under = fault.map(|(_, why)| {
+        let why = ui::note(why, cx).color(Tint::Danger.hue(t).ink).role(Role::Alert);
+        let way = (s.fault == Some((Entry::Email, TAKEN)))
+            .then(|| small("sign-in-instead", "Sign in", cx, |s, a| s.join(a, false)));
+        // The button is higher than the words, and what is under it stays where it is.
+        let line = row().h(t.text.xs.line).gap(NEAR).align(Align::Center);
+        line.child(why).children(way).shake(s.failures)
+    });
+    let hint = (s.joining && field == Entry::Password && fault.is_none())
+        .then(|| ui::note("At least 8 characters.", cx));
+    ui::labelled(label, input, cx).w_full().children(under).children(hint)
+}
+
+/// A way on from the sign-in screen that is not its main one.
+fn small(key: &str, words: &str, cx: &Cx, does: fn(&mut App, &mut Act)) -> El<App> {
+    Button::new(key, words)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::XSmall)
+        .on_press(does)
+        .build(cx)
+}
+
 fn sign_in(s: &App, cx: &Cx) -> El<App> {
     let t = cx.theme();
-    let wrong = s.sign_in_error.is_some() && s.fields_wrong;
-    let words = t.text.sm.size;
-    let email = ui::field("email", words, cx, |cx| {
-        TextInput::new("email", "Email", &s.email)
-            .size(InputSize::Small)
-            .invalid(wrong)
-            .disabled(s.signing_in)
-            .on_change(|s: &mut App, _, v| s.email = v)
-            .on_submit(App::sign_in)
-            .build(cx)
-    });
-    let password = ui::field("password", words, cx, |cx| {
-        TextInput::new("password", "Password", &s.password)
-            .size(InputSize::Small)
-            .password(true)
-            .revealed(s.reveal)
-            .invalid(wrong)
-            .disabled(s.signing_in)
-            .on_toggle_reveal(|s: &mut App, _| s.reveal = !s.reveal)
-            .on_change(|s: &mut App, _, v| s.password = v)
-            .on_submit(App::sign_in)
-            .build(cx)
-            .pad_end(1.0)
-    });
     let said = s
         .sign_in_error
         .as_ref()
         .map(|why| Banner::new("sign-in-error", Tone::Danger, why).build(cx).shake(s.failures));
-    let why = if s.unsaved() {
-        "Your last changes are not saved yet. Sign in to save them."
+    let (title, why, does) = if s.joining {
+        ("Create account", "Start planning district flexibility.", "Create account")
+    } else if s.unsaved() {
+        ("Welcome back", "Your last changes are not saved yet. Sign in to save them.", "Sign in")
     } else {
-        "Sign in to continue to your workspace"
+        ("Welcome back", "Sign in to continue to your workspace", "Sign in")
     };
-    let welcome = text("Welcome back")
+    let welcome = text(title)
         .role(Role::Heading)
         .font_size(t.text.xl.size)
         .weight(t.text.weight.semibold)
         .color(t.colors.text_strong);
+    let name = s.joining.then(|| typed(s, Entry::Name, cx, TextInput::build));
+    let password = typed(s, Entry::Password, cx, |input, cx| {
+        input
+            .password(true)
+            .revealed(s.reveal)
+            .on_toggle_reveal(|s: &mut App, _| s.reveal = !s.reveal)
+            .build(cx)
+            .pad_end(1.0)
+    });
+    let submit = Button::new("submit", does)
+        .size(ButtonSize::Large)
+        .loading(s.signing_in)
+        .on_press(|s: &mut App, a| if s.joining { s.register(a) } else { s.sign_in(a) });
+    // Changes that wait for their owner are not left for another account.
+    let ways = (!s.unsaved()).then(|| {
+        let ways = if s.joining {
+            vec![small("have-account", "I have an account", cx, |s, a| s.join(a, false))]
+        } else {
+            vec![
+                small("create-account", "Create an account", cx, |s, a| s.join(a, true)),
+                small("use-demo", "Use the demo account", cx, App::use_demo),
+            ]
+        };
+        row().w_full().justify(Justify::Center).gap(NEAR).children(ways)
+    });
     let form = ui::card(cx)
-        .key("sign-in")
+        .key(if s.joining { "register" } else { "sign-in" })
         .w(414.0)
         .pad(24.0)
         .gap(PART + 4.0)
@@ -97,20 +153,11 @@ fn sign_in(s: &App, cx: &Cx) -> El<App> {
         .child(shell::lockup(cx))
         .child(col().align(Align::Center).gap(3.0).child(welcome).child(ui::prose(why, cx)))
         .children(said.map(|said| said.w_full()))
-        .child(ui::labelled("Email", email, cx).w_full())
-        .child(ui::labelled("Password", password, cx).w_full())
-        .child(
-            Button::new("submit", "Sign in")
-                .size(ButtonSize::Large)
-                .loading(s.signing_in)
-                .on_press(App::sign_in)
-                .build(cx)
-                .radius(8.0)
-                .w_full(),
-        )
-        .child(
-            ui::note("Demo: demo@digires.eu / demo1234", cx).w_full().text_align(TextAlign::Center),
-        );
+        .children(name)
+        .child(typed(s, Entry::Email, cx, TextInput::build))
+        .child(password)
+        .child(submit.build(cx).radius(8.0).w_full())
+        .children(ways);
     alone(form)
 }
 
