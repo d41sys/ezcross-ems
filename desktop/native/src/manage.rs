@@ -67,7 +67,7 @@ pub enum Task {
         /// Where the person goes then. `None` signs in as somebody else.
         to: Option<Leave>,
     },
-    /// Whether to end the app while a file is sent or saved.
+    /// Whether to end the app, or to sign out, while a file is sent or saved.
     Stop {
         to: Leave,
     },

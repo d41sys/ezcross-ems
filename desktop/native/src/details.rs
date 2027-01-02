@@ -7,9 +7,10 @@ use serde_json::{Map, Value, json};
 use weft::prelude::*;
 use weft_kit::{NumberEvent, Toast, Tone};
 
-use crate::api::{Api, ApiError, Asset, Building};
-use crate::app::{App, Editor, Screen, place_of};
+use crate::api::{Api, ApiError, Asset, Building, Dataset};
+use crate::app::{App, Editor, Loaded, Screen, place_of};
 use crate::editor_screen;
+use crate::profiles::{Profile, ProfileKind};
 
 /// The types of a building: what the API calls them, and what people do.
 pub const TYPES: [(&str, &str); 8] = [
@@ -125,6 +126,16 @@ pub struct Panel {
     draft: Option<Draft>,
     /// The street address of each building that was looked at.
     pub addresses: HashMap<i64, Address>,
+    /// The profiles of each building that was looked at.
+    pub profiles: HashMap<i64, Loaded<Vec<Profile>>>,
+    /// What a profile can be taken from, once that was asked.
+    pub datasets: Option<Loaded<Vec<Dataset>>>,
+    /// What this profile can be taken from is being looked through.
+    pub picking: Option<ProfileKind>,
+    /// The profile that the person chooses a file for.
+    pub wanted: Option<(i64, ProfileKind)>,
+    /// The profile that is on its way to the backend.
+    pub filling: Option<(i64, ProfileKind)>,
     /// The types of a building are being looked through.
     pub choosing_type: bool,
     /// The kinds of asset that can be added are.
@@ -143,9 +154,17 @@ impl Panel {
         (d.building == building && d.field == field).then_some(&d.text)
     }
 
+    /// Whether the address and the profiles of a building are still to be asked for.
+    pub fn lacks(&self, building: i64) -> [bool; 2] {
+        [!self.addresses.contains_key(&building), !self.profiles.contains_key(&building)]
+    }
+
     /// What was asked with the session that ended is asked again.
     pub fn ask_again(&mut self) {
         self.addresses.retain(|_, a| matches!(a, Address::Known(_)));
+        self.profiles.retain(|_, p| matches!(p, Loaded::Ready(_)));
+        self.datasets = None;
+        self.filling = None;
     }
 }
 
@@ -475,6 +494,18 @@ impl App {
                 let said = Toast::new(Tone::Danger, why.to_string());
                 self.toasts.push(said.title(why.title("The change isn't saved")));
             }
+        }
+    }
+
+    /// Asks for what is not known yet of a building that is looked at.
+    pub fn look_into(&mut self, building: i64) {
+        let Some(e) = &self.editor else { return };
+        let [address, profiles] = e.panel.lacks(building);
+        if address {
+            self.ask_address(building);
+        }
+        if profiles {
+            self.ask_profiles(building);
         }
     }
 

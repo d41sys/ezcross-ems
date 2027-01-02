@@ -7,7 +7,7 @@ use weft_kit::{
     Banner, Button, InputSize, NumberInput, NumberModel, OptionRow, TextInput, Textarea, Tone,
 };
 
-use crate::app::{App, Editor, Loaded, Save};
+use crate::app::{App, Editor, Leave, Loaded, Save};
 use crate::datasets::{KINDS, Upload};
 use crate::datasets_screen::size;
 use crate::icons::art;
@@ -127,20 +127,31 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                 Button::new("do-it", "Discard changes").danger(true),
             )
         }
-        Task::Stop { .. } => {
-            let words = "A dataset is still being uploaded or downloaded. If you quit now, it may \
-                         not arrive.";
+        Task::Stop { to } => {
+            let (name, go, words) = match to {
+                Leave::SignIn => (
+                    "Sign out now?",
+                    "Sign out",
+                    "It is still being sent or saved. If you sign out now, you won't be told whether \
+                     it arrived.",
+                ),
+                _ => (
+                    "Quit now?",
+                    "Quit",
+                    "It is still being sent or saved. If you quit now, it may not arrive.",
+                ),
+            };
             (
                 ui::Dialog {
                     key: "stop-question",
-                    name: "Quit now?",
+                    name,
                     about: "A file is on its way.",
                     glyph: "database",
                     danger: true,
                     first: "close-question",
                 },
                 col().child(ui::prose(words, cx)),
-                Button::new("do-it", "Quit").danger(true),
+                Button::new("do-it", go).danger(true),
             )
         }
         Task::Delete { target, name, runs } => {
