@@ -2316,7 +2316,7 @@ fn a_profile_that_was_saved_is_shown_when_the_person_came_back_or_heard_nothing(
     backend.lock().unwrap().silent = true;
     save(&mut rt);
     until(&mut rt, |s| years(s) == Some(vec![2025]));
-    assert!(rt.tree().to_string().contains("The profile isn't saved"));
+    assert!(rt.tree().to_string().contains("The change was not confirmed"));
 }
 
 #[test]
