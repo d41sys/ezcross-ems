@@ -65,8 +65,9 @@ impl Schedules {
 
 /// `Forecast · Daily at 06:00 UTC`.
 pub fn about(s: &Schedule) -> String {
+    // The backend forecasts when it is not told what to run.
     let kind = match s.template["service"].as_str() {
-        Some("forecast") => "Forecast",
+        None | Some("forecasting") => "Forecast",
         Some("optimisation" | "optimization") => "Optimisation",
         _ => "Run",
     };
@@ -84,6 +85,7 @@ fn cadence(s: &Schedule) -> String {
     let rule = &s.template["relative_target_rule"];
     match (rule["execute_time"].as_str(), rule["timezone"].as_str()) {
         (Some(time), zone) => format!("Daily at {time} {}", zone.unwrap_or("UTC")),
+        _ if s.next_run_at.is_some() => "Once".into(),
         _ => "No times set".into(),
     }
 }
@@ -199,8 +201,12 @@ impl App {
                     }
                     Err(ApiError::SignedOut) => return s.session_ended(a),
                     Err(why) => {
+                        let title = match why {
+                            ApiError::Refused(_) => "The schedule isn't changed",
+                            _ => "The change was not confirmed",
+                        };
                         let said = Toast::new(Tone::Danger, why.to_string());
-                        s.toasts.push(said.title("The schedule isn't changed"));
+                        s.toasts.push(said.title(title));
                         // It may be changed after all, or gone.
                         true
                     }
@@ -249,25 +255,31 @@ mod tests {
     fn how_often_a_schedule_runs_is_said_in_plain_words() {
         let interval = |n: u64| json!({ "interval_seconds": n });
         let cron = |words: &str| json!({ "cron_expression": words });
-        let rule = json!({ "template_config": { "service": "forecast", "relative_target_rule": {
+        let rule = json!({ "template_config": { "service": "forecasting", "relative_target_rule": {
             "execute_time": "09:00", "timezone": "Europe/Amsterdam" } } });
         for (of, wanted) in [
-            (interval(60), "Run · Every minute"),
-            (interval(5400), "Run · Every 90 min"),
-            (interval(21_600), "Run · Every 6 h"),
-            (interval(86_400), "Run · Every day"),
-            (interval(604_800), "Run · Every 7 days"),
-            (interval(90), "Run · Every 90 s"),
-            (cron("5 * * * *"), "Run · Hourly at :05 UTC"),
-            (cron("0 6 * * *"), "Run · Daily at 06:00 UTC"),
-            (cron("30 7 * * 1-5"), "Run · Weekdays at 07:30 UTC"),
-            (cron("0 6 * * 1,0"), "Run · Every Mon, Sun at 06:00 UTC"),
-            (cron("0 6 1 * *"), "Run · Monthly on day 1 at 06:00 UTC"),
-            (cron("*/15 * * * *"), "Run · Cron */15 * * * * UTC"),
-            (cron("0 6 1 * 1"), "Run · Cron 0 6 1 * 1 UTC"),
-            (cron("0 6 * * 9"), "Run · Cron 0 6 * * 9 UTC"),
+            (interval(60), "Forecast · Every minute"),
+            (interval(5400), "Forecast · Every 90 min"),
+            (interval(21_600), "Forecast · Every 6 h"),
+            (interval(86_400), "Forecast · Every day"),
+            (interval(604_800), "Forecast · Every 7 days"),
+            (interval(90), "Forecast · Every 90 s"),
+            (cron("5 * * * *"), "Forecast · Hourly at :05 UTC"),
+            (cron("0 6 * * *"), "Forecast · Daily at 06:00 UTC"),
+            (cron("30 7 * * 1-5"), "Forecast · Weekdays at 07:30 UTC"),
+            (cron("0 6 * * 1,0"), "Forecast · Every Mon, Sun at 06:00 UTC"),
+            (cron("0 6 1 * *"), "Forecast · Monthly on day 1 at 06:00 UTC"),
+            (cron("*/15 * * * *"), "Forecast · Cron */15 * * * * UTC"),
+            (cron("0 6 1 * 1"), "Forecast · Cron 0 6 1 * 1 UTC"),
+            (cron("0 6 * * 9"), "Forecast · Cron 0 6 * * 9 UTC"),
             (rule, "Forecast · Daily at 09:00 Europe/Amsterdam"),
-            (json!({}), "Run · No times set"),
+            (json!({}), "Forecast · No times set"),
+            (json!({ "next_run_at": "2027-01-04T06:00:00Z" }), "Forecast · Once"),
+            (
+                json!({ "template_config": { "service": "optimisation" } }),
+                "Optimisation · No times set",
+            ),
+            (json!({ "template_config": { "service": "archive" } }), "Run · No times set"),
         ] {
             assert_eq!(about(&schedule(1, "x", true, of)), wanted);
         }

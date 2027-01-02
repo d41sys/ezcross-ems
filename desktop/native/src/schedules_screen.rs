@@ -199,8 +199,8 @@ fn chosen(x: &Schedules, room: f32, cx: &Cx) -> Vec<El<App>> {
     let values = vec![
         figure("Next run", next(d)),
         figure("Last run", last.map_or_else(|| "–".into(), when)),
-        figure("Completed", of("completed")),
-        figure("Failed", of("failed")),
+        figure("Recently completed", of("completed")),
+        figure("Recently failed", of("failed")),
     ];
     let values = ui::figures(values, if room < 640.0 { 2 } else { 4 }, cx);
     let head = ui::head_of_one(back, named, about(d), does, values, cx);

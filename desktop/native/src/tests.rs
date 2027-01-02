@@ -1993,7 +1993,7 @@ fn the_log_opens_a_dataset_and_says_when_it_is_gone() {
 }
 
 fn plan(id: i64, name: &str) -> Value {
-    json!({ "id": id, "owner_id": 1, "name": name, "template_config": { "service": "forecast" },
+    json!({ "id": id, "owner_id": 1, "name": name, "template_config": { "service": "forecasting" },
         "cron_expression": "0 6 * * *", "interval_seconds": null, "enabled": true,
         "next_run_at": "2026-12-06T06:00:00Z", "created_at": "2026-12-01T10:00:00Z",
         "recent_runs": [{ "id": 40 + id, "status": "completed", "created_at": "",
