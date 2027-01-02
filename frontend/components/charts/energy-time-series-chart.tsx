@@ -11,7 +11,7 @@ import { useEnergyTimeSeriesLink, type ChartCursor, type EnergyTimeSeriesView, t
 import { readDataZoomWindow } from '@/lib/visualization-utils'
 import { buildVisualizationChartOption } from '@/lib/visualization-chart-options'
 import { formatEnergy } from '@/lib/formatters'
-import { useChartTheme } from '@/hooks/use-chart-theme'
+import { useChartTheme, withAlpha } from '@/hooks/use-chart-theme'
 import { cn } from '@/lib/utils'
 
 export interface EnergyTimeSeriesSeries {
@@ -234,15 +234,6 @@ const STATE_FILL_OPACITY = 0.25
 /** Share of that opacity kept at the zero baseline, so low stretches of a line still read as filled. */
 export const FILL_FLOOR = 0.35
 
-/** `#rgb` / `#rrggbb` → `rgba(…, alpha)`; any other colour string is returned unchanged. */
-function withAlpha(color: string, alpha: number): string {
-  const hex = color.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)?.[1]
-  if (!hex) return color
-  const full = hex.length === 3 ? hex.replace(/./g, '$&$&') : hex
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16))
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`
-}
-
 function parseHex(color: string): [number, number, number] | null {
   const hex = color.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)?.[1]
   if (!hex) return null
@@ -289,7 +280,7 @@ export function fadeFill(color: string, values: number[], alpha: number, axisPea
   const peak = Math.max(axisPeak, high, -low)
   const at = (height: number) => {
     const share = peak > 0 ? Math.abs(height) / peak : 0
-    return +(alpha * (FILL_FLOOR + (1 - FILL_FLOOR) * share)).toFixed(4)
+    return alpha * (FILL_FLOOR + (1 - FILL_FLOOR) * share)
   }
   const zero = high - low > 0 ? high / (high - low) : 1
   return {

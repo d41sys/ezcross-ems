@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useState } from "react";
 import NextLink from "next/link";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -76,6 +76,8 @@ import { cn } from "@/lib/utils";
 import { getLatestCompletedRunForRow } from "@/lib/simulation-runs";
 import { BATTERY_RESET_EXPLANATION } from "@/lib/visualization-utils";
 import { EnergyTimeSeriesLink } from './energy-time-series-link'
+import { YearOverview, yearScale, type YearQuantity, type YearScale } from './year-overview'
+import { MIN_OVERVIEW_HOURS } from '@/lib/year-overview'
 
 const TOOLBAR_SELECT_CLASS = 'w-auto min-w-32 gap-2 text-xs'
 
@@ -395,6 +397,32 @@ function buildHourlySeries({ series: s, config }: HourlyRun, flows: BatteryFlowS
   return lines.filter((line): line is EnergyTimeSeriesSeries => line.values != null)
 }
 
+/** What the year cards can show of a run: the same values as its lines. Nothing for a run under a week. */
+function buildYearQuantities({ series: s, config }: HourlyRun): YearQuantity[] {
+  if (s.demand.length < MIN_OVERVIEW_HOURS) return []
+  const quantities: YearQuantity[] = []
+  const grid = netSeries(s.grid_import, s.grid_export)
+  const battery = config.batteryCapacityKwh > 0 ? netSeries(s.battery_charge, s.battery_discharge) : undefined
+  if (grid) quantities.push({ id: 'grid', label: 'Grid', values: grid, more: 'Import', less: 'Export' })
+  quantities.push({ id: 'load', label: 'Base load', values: s.demand, more: 'Base load' })
+  if (s.pv?.some((value) => value > 0)) quantities.push({ id: 'pv', label: 'PV', values: s.pv, more: 'PV' })
+  if (battery) quantities.push({ id: 'battery', label: 'Battery', values: battery, more: 'Charge', less: 'Discharge' })
+  return quantities
+}
+
+const scaleOfRuns = (runs: Array<HourlyRun | null>) =>
+  yearScale(runs.map((run) => (run ? buildYearQuantities(run) : [])))
+
+/** The year cards of a run; nothing when it is too short for them. */
+function RunYear({ hourly, scale, name, chartId }: { hourly: HourlyRun; scale: YearScale; name?: string; chartId: string }) {
+  const quantities = useMemo(() => buildYearQuantities(hourly), [hourly])
+  const startDate = useMemo(() => new Date(hourly.config.year, 0, 1), [hourly.config.year])
+  if (quantities.length === 0) return null
+  return (
+    <YearOverview quantities={quantities} scale={scale} startDate={startDate} gridLimitKw={hourly.config.gridLimitKw} name={name} chartId={chartId} />
+  )
+}
+
 /** SoC band of the run on the state axis; none without a SoC line to read it against. */
 function buildSocReferenceLines({ series, config }: HourlyRun): EnergyTimeSeriesReferenceLine[] {
   const lines: EnergyTimeSeriesReferenceLine[] = []
@@ -614,6 +642,7 @@ function DataUsed({ items }: { items: DataUsedItem[] }) {
 }
 
 function VisualizationChartCard({
+  id,
   data,
   hourly,
   kpis,
@@ -622,6 +651,7 @@ function VisualizationChartCard({
   label,
   showSampleBadge = true,
 }: {
+  id?: string;
   /** Monthly estimates are only available in the unpinned preview. */
   data: ChartDatum[] | null;
   hourly: HourlyRun | null;
@@ -661,6 +691,7 @@ function VisualizationChartCard({
 
   return (
     <ChartCard
+      id={id}
       title={label}
       description={
         hourly
@@ -820,11 +851,13 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
     }
   }, [attempt, envId, router, runId, status, token])
 
+  const chartId = useId()
   const invalid = !Number.isSafeInteger(runId) || runId < 1
   if (!invalid && !run && !error) return <VisualizationLoadingSkeleton />
   const snapshot = { metadata: run?.input_metadata_snapshot ?? {} }
   const rows = extractStoredSimulationRows(snapshot)
   const selectedKpis = extractStoredRunConfig(snapshot).selectedKpis
+  const scale = scaleOfRuns(run ? run.selected_simulation_ids.map((rowId) => extractHourlyRun(run, rowId)) : [])
 
   return (
     <div className="look-grid flex h-full min-h-0 flex-col gap-3 overflow-y-auto bg-(--surface-canvas) p-2.5">
@@ -863,18 +896,25 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
             const row = rows.find((entry) => entry.id === rowId)
             const hourly = extractHourlyRun(run, rowId)
             const kpis = getLatestCompletedRunForRow([run], rowId)?.kpis ?? null
+            const label = row?.description || `Experiment ${rowId}`
             return (
-              <div key={rowId} className={cn('shrink-0', CHART_MIN_CLASS, hourly && 'h-[calc(max(min(34rem,65vh),var(--chart-min))+var(--data-used))]')}>
-                <VisualizationChartCard
-                  label={row?.description || `Experiment ${rowId}`}
-                  hourly={hourly}
-                  data={null}
-                  kpis={null}
-                  realKpis={kpis}
-                  selectedKpis={selectedKpis}
-                  showSampleBadge={index === 0}
-                />
-              </div>
+              <Fragment key={rowId}>
+                <div className={cn('shrink-0', CHART_MIN_CLASS, hourly && 'h-[calc(max(min(34rem,65vh),var(--chart-min))+var(--data-used))]')}>
+                  <VisualizationChartCard
+                    id={`${chartId}-${rowId}`}
+                    label={label}
+                    hourly={hourly}
+                    data={null}
+                    kpis={null}
+                    realKpis={kpis}
+                    selectedKpis={selectedKpis}
+                    showSampleBadge={index === 0}
+                  />
+                </div>
+                {hourly && (
+                  <RunYear hourly={hourly} scale={scale} name={run.selected_simulation_ids.length > 1 ? label : undefined} chartId={`${chartId}-${rowId}`} />
+                )}
+              </Fragment>
             )
           })}
           {run.selected_simulation_ids.length === 0 && <EmptyState title="No experiment results stored" />}
@@ -908,6 +948,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
   /** Error message from a FAILED run. */
   const [runError, setRunError] = useState<string | null>(null);
   const [isPlotting, setIsPlotting] = useState(false);
+  const chartId = useId();
   const [comparisonMode, setComparisonMode] = useState(true);
   const [selectedPrimaryId, setSelectedPrimaryId] = useState<string>("");
   const [selectedSecondaryId, setSelectedSecondaryId] = useState<string>("");
@@ -1111,6 +1152,11 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
   );
   const primaryHourly = hourlyRuns?.[selectedPrimaryId] ?? null;
   const secondaryHourly = hourlyRuns?.[selectedSecondaryId] ?? null;
+  const comparing = comparisonMode && secondaryOption != null
+  const scale = useMemo(
+    () => scaleOfRuns([primaryHourly, comparing ? secondaryHourly : null]),
+    [primaryHourly, comparing, secondaryHourly],
+  )
 
   useEffect(() => {
     if (!env) return;
@@ -1179,7 +1225,10 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
 
   const handleExportPdf = () => { window.print(); };
 
-  const comparing = comparisonMode && secondaryOption != null
+  /** Year cards follow the charts, which then leave a strip of them in view. */
+  const hasYear = [primaryHourly, comparing ? secondaryHourly : null].some(
+    (run) => run != null && run.series.demand.length >= MIN_OVERVIEW_HOURS,
+  )
   const primaryRealKpis = runKpis?.[selectedPrimaryId] ?? null
   const secondaryRealKpis = runKpis?.[selectedSecondaryId] ?? null
   const showingSamplePreview =
@@ -1297,29 +1346,37 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
                 secondaryRealKpis={secondaryRealKpis}
               />
             )}
-            <div className={cn('grid flex-1 gap-3', CHART_MIN_CLASS, comparing ? 'grid-rows-[repeat(2,minmax(calc(var(--chart-min)+var(--data-used)),1fr))]' : 'grid-rows-[minmax(calc(var(--chart-min)+var(--data-used)),1fr)]')}>
-              <EnergyTimeSeriesLink key={envId}>
-                <VisualizationChartCard
-                  data={primaryData}
-                  hourly={primaryHourly}
-                  kpis={primaryOption.kpis}
-                  realKpis={primaryRealKpis}
-                  selectedKpis={storedRunConfig.selectedKpis}
-                  label={primaryOption.label}
-                />
-                {comparing && (
+            <EnergyTimeSeriesLink key={envId}>
+              <div className={cn('grid gap-3', hasYear ? 'min-h-[calc(100%-4rem)] shrink-0' : 'flex-1', CHART_MIN_CLASS, comparing ? 'grid-rows-[repeat(2,minmax(calc(var(--chart-min)+var(--data-used)),1fr))]' : 'grid-rows-[minmax(calc(var(--chart-min)+var(--data-used)),1fr)]')}>
                   <VisualizationChartCard
-                    data={secondaryData}
-                    hourly={secondaryHourly}
-                    kpis={secondaryOption.kpis}
-                    realKpis={secondaryRealKpis}
+                    id={`${chartId}-primary`}
+                    data={primaryData}
+                    hourly={primaryHourly}
+                    kpis={primaryOption.kpis}
+                    realKpis={primaryRealKpis}
                     selectedKpis={storedRunConfig.selectedKpis}
-                    label={secondaryOption.label}
-                    showSampleBadge={!primaryHourly?.sampleInputs}
+                    label={primaryOption.label}
                   />
-                )}
-              </EnergyTimeSeriesLink>
-            </div>
+                  {comparing && (
+                    <VisualizationChartCard
+                      id={`${chartId}-secondary`}
+                      data={secondaryData}
+                      hourly={secondaryHourly}
+                      kpis={secondaryOption.kpis}
+                      realKpis={secondaryRealKpis}
+                      selectedKpis={storedRunConfig.selectedKpis}
+                      label={secondaryOption.label}
+                      showSampleBadge={!primaryHourly?.sampleInputs}
+                    />
+                  )}
+              </div>
+              {primaryHourly && (
+                <RunYear hourly={primaryHourly} scale={scale} name={comparing ? primaryOption.label : undefined} chartId={`${chartId}-primary`} />
+              )}
+              {comparing && secondaryHourly && (
+                <RunYear hourly={secondaryHourly} scale={scale} name={secondaryOption.label} chartId={`${chartId}-secondary`} />
+              )}
+            </EnergyTimeSeriesLink>
           </>
         ) : (
           <div className="flex flex-1 rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none">

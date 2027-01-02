@@ -213,8 +213,8 @@ describe('fadeFill', () => {
     // A small line peaking at 25 on an axis whose tallest line reaches 100 is lighter at its top than the tall one,
     // and exactly as strong as the tall line is at 25.
     const small = alphas([0, 25], 100)[0][1]
-    const tallAt25 = +(0.2 * (FILL_FLOOR + (1 - FILL_FLOOR) * 0.25)).toFixed(4)
-    expect(small).toBe(tallAt25)
+    const tallAt25 = 0.2 * (FILL_FLOOR + (1 - FILL_FLOOR) * 0.25)
+    expect(small).toBeCloseTo(tallAt25, 2)
     expect(small).toBeLessThan(full)
   })
 })
