@@ -13,7 +13,7 @@ which energy assets it has, changes them, and deletes the building. The panel al
 and deletes energy communities. Its activity log says what changed, by day. It lists the datasets,
 shows the first rows of one, and deletes one that nothing uses. It runs the rule-based simulation of a
 building, shows what came of it, and puts up to three of them side by side. The rest (profiles,
-uploading datasets, a community's own parameters, the editor's own runs, archive, agent) is in the web app only.
+uploading and downloading datasets, a community's own parameters, the editor's own runs, archive, agent) is in the web app only.
 
 It runs on macOS only: the map is drawn with Metal.
 

@@ -29,7 +29,7 @@ struct Backend {
     silent: bool,
     /// A copy is not made while this is on.
     holds_copies: bool,
-    /// What has this in its path is done, and not answered while this is so.
+    /// What has this in its method and path is done, and not answered while this is so.
     holds: Option<&'static str>,
     /// How many answers were held.
     held: usize,
@@ -236,6 +236,9 @@ fn dataset(b: &mut Backend, method: &str, rest: &str) -> (u16, Value) {
             b.datasets.remove(at);
             (204, Value::Null)
         }
+        _ if b.datasets[at]["name"] == "no-header.csv" => {
+            (200, json!({ "columns": [], "rows": [{}] }))
+        }
         _ => (
             200,
             json!({ "id": id, "name": "x", "total_rows": 1, "columns": ["time", "kW"],
@@ -308,7 +311,8 @@ fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
         }
         answer
     };
-    let holds = || backend.lock().unwrap().holds.is_some_and(|part| path.contains(part));
+    let asked = format!("{method} {path}");
+    let holds = || backend.lock().unwrap().holds.is_some_and(|part| asked.contains(part));
     if holds() {
         backend.lock().unwrap().held += 1;
         while holds() {
@@ -1884,6 +1888,33 @@ fn a_dataset_whose_deletion_was_not_answered_can_be_deleted_again() {
     answered(&mut rt);
     assert!(rt.state().question.is_none());
     assert!(names(rt.state()).is_empty());
+}
+
+#[test]
+fn a_deleted_dataset_does_not_come_back_with_a_list_read_before() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "old.csv"), file(2, "new.csv")];
+    rt.update(|s, a| s.open_dataset(a, 1));
+    datasets_read(&mut rt);
+    backend.lock().unwrap().holds = Some("GET /api/v1/datasets");
+    rt.update(|s, _| s.read_datasets());
+    until(&mut rt, |_| backend.lock().unwrap().held == 1);
+    rt.update(|s, _| s.ask_to_delete_dataset());
+    answered(&mut rt);
+    backend.lock().unwrap().holds = None;
+    datasets_read(&mut rt);
+    assert_eq!(names(rt.state()), ["new.csv"]);
+}
+
+#[test]
+fn a_file_without_column_names_has_no_rows_to_show() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "no-header.csv")];
+    rt.update(|s, a| s.open_dataset(a, 1));
+    datasets_read(&mut rt);
+    until(&mut rt, |s| first_rows(s).is_some());
+    rt.frame();
+    assert!(rt.rect_of("preview-empty").is_some());
 }
 
 #[test]

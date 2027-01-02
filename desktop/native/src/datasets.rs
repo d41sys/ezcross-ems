@@ -69,14 +69,6 @@ impl Datasets {
         let Loaded::Ready(all) = &self.all else { return None };
         all.iter().find(|d| Some(d.id) == self.chosen)
     }
-
-    /// Takes one that the backend has no more out of the list.
-    pub fn forget(&mut self, id: i64) {
-        if let Loaded::Ready(all) = &mut self.all {
-            all.retain(|d| d.id != id);
-        }
-        self.chosen.take_if(|chosen| *chosen == id);
-    }
 }
 
 impl App {
@@ -126,6 +118,19 @@ impl App {
                 }
             },
         );
+    }
+
+    /// Takes one that the backend has no more out of the list.
+    pub fn forget_dataset(&mut self, id: i64) {
+        let x = &mut self.datasets;
+        if let Loaded::Ready(all) = &mut x.all {
+            all.retain(|d| d.id != id);
+        }
+        x.chosen.take_if(|chosen| *chosen == id);
+        // The list that is on its way can still have it.
+        if x.reading {
+            self.read_datasets();
+        }
     }
 
     /// Goes to a dataset from elsewhere.

@@ -39,11 +39,15 @@ fn list(x: &Datasets, cx: &Cx) -> Vec<El<App>> {
         .on_press(|s: &mut App, _| s.read_datasets());
     let head = ui::head(
         ui::title("Datasets", cx),
-        ui::prose("The files that runs are made with. Upload and edit them in the web app.", cx),
+        ui::prose(
+            "The files that runs are made with. Upload and download them in the web app.",
+            cx,
+        ),
         Some(ui::second_button(again, cx)),
         None,
         cx,
     );
+    let found = x.found();
     let body = match &x.all {
         Loaded::Loading => instead(Spinner::new("reading-datasets", "Loading").build(cx)),
         Loaded::Failed(why) => instead(
@@ -59,25 +63,19 @@ fn list(x: &Datasets, cx: &Cx) -> Vec<El<App>> {
                 .message("Files that you upload in the web app are listed here.")
                 .build(cx),
         ),
-        Loaded::Ready(_) => {
-            let found = x.found();
-            if found.is_empty() {
-                instead(
-                    EmptyState::new("no-dataset-found", "No matching datasets")
-                        .icon(Builtin::Search)
-                        .message("Look for something else, or show all datasets.")
-                        .action("Show all", |s: &mut App, _| {
-                            (s.datasets.words, s.datasets.kind) = (String::new(), None);
-                        })
-                        .build(cx),
-                )
-            } else {
-                lines(&found, cx)
-            }
-        }
+        Loaded::Ready(_) if found.is_empty() => instead(
+            EmptyState::new("no-dataset-found", "No matching datasets")
+                .icon(Builtin::Search)
+                .message("Look for something else, or show all datasets.")
+                .action("Show all", |s: &mut App, _| {
+                    (s.datasets.words, s.datasets.kind) = (String::new(), None);
+                })
+                .build(cx),
+        ),
+        Loaded::Ready(_) => lines(&found, cx),
     };
     let card = ui::card(cx).w_full().shrink(0.0);
-    vec![head, card.child(choosers(x, cx)).child(ui::across(cx)).child(body)]
+    vec![head, card.child(choosers(x, found.len(), cx)).child(ui::across(cx)).child(body)]
 }
 
 fn chooser(
@@ -108,7 +106,7 @@ fn chooser(
     .shrink(1.0)
 }
 
-fn choosers(x: &Datasets, cx: &Cx) -> El<App> {
+fn choosers(x: &Datasets, found: usize, cx: &Cx) -> El<App> {
     let kinds = chooser(
         Chooser::Kind,
         x,
@@ -129,7 +127,7 @@ fn choosers(x: &Datasets, cx: &Cx) -> El<App> {
             .pad_end(1.0)
     });
     let count = match &x.all {
-        Loaded::Ready(_) => Some(ui::count(x.found().len(), cx)),
+        Loaded::Ready(_) => Some(ui::count(found, cx)),
         _ => None,
     };
     row()
@@ -298,7 +296,7 @@ fn chosen(x: &Datasets, room: f32, cx: &Cx) -> Vec<El<App>> {
                 .action("Try again", move |s: &mut App, _| s.look_at_dataset(id));
             (None, instead(failed.build(cx)))
         }
-        Loaded::Ready(p) if p.rows.is_empty() => {
+        Loaded::Ready(p) if p.rows.is_empty() || p.columns.is_empty() => {
             let none = EmptyState::new("preview-empty", "No rows to show")
                 .icon(Builtin::File)
                 .message("The file is empty, or is not a CSV file.");
@@ -359,6 +357,18 @@ fn table(p: &Preview, cx: &Cx) -> El<App> {
     let (before, after) = cx.scroll("first-rows").map_or((false, false), |s| {
         (s.offset.x > 0.5, s.offset.x + s.viewport.w < s.content.w - 0.5)
     });
+    let corners = [0.0, 0.0, 11.0, 11.0];
+    // The arrow keys scroll it while it has the focus.
+    let all = row()
+        .key("first-rows")
+        .role(Role::Group)
+        .label("First rows")
+        .w_full()
+        .scroll_x()
+        .radius_corners(corners)
+        .focusable()
+        .focus_ring(t.colors.focus_ring)
+        .child(all);
     let fades = |over: El<App>, base| {
         let fade = |edge| Fade::new(edge).size(20.0).base(base).build(cx);
         over.absolute()
@@ -368,12 +378,11 @@ fn table(p: &Preview, cx: &Cx) -> El<App> {
             .children(before.then(|| fade(FadeEdge::Start)))
             .children(after.then(|| fade(FadeEdge::End)))
     };
+    let body = fades(el().top(LINE).bottom(0.0), t.colors.raised);
     el().w_full()
-        .clip()
-        .radius_corners([0.0, 0.0, 11.0, 11.0])
-        .child(row().key("first-rows").w_full().scroll_x().child(all))
+        .child(all)
         .child(fades(el().top(0.0).h(LINE), t.colors.sunken))
-        .child(fades(el().top(LINE).bottom(0.0), t.colors.raised))
+        .child(body.clip().radius_corners(corners))
 }
 
 #[cfg(test)]

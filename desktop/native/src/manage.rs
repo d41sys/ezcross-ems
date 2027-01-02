@@ -424,7 +424,7 @@ impl App {
                 let id = *id;
                 self.work(
                     move |api| api.remove_dataset(id),
-                    move |s, a, answer| s.done(a, answer, |s, _, ()| s.datasets.forget(id)),
+                    move |s, a, answer| s.done(a, answer, |s, _, ()| s.forget_dataset(id)),
                 );
             }
             (Task::Discard { to }, _) => {
