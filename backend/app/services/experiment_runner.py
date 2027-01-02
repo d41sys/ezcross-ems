@@ -49,6 +49,13 @@ from app.repositories.run_handover import RunTakenError, take_run
 from app.services.alert_rule_service import AlertRuleService
 from app.services.asset_parameters import shares_as_fractions
 from app.services.config_service import ConfigService
+from app.services.energy_prices import (
+    FLAT_EXPORT_EUR_KWH,
+    FLAT_IMPORT_EUR_KWH,
+    EnergyPrices,
+    cost_without_batteries,
+    energy_prices,
+)
 from app.services.environment_file_storage import read_environment_input_file
 from app.services.library_service import UPLOAD_DIR
 from app.services.run_errors import RunStoppedError
@@ -132,50 +139,36 @@ def _build_forecast(
     demand_values: tuple[float, ...],
     pv_values: tuple[float, ...],
     year: int,
-    price_values: tuple[float, ...] | None = None,
-    cadence_minutes: int = 60,
+    prices: EnergyPrices,
 ) -> ForecastBundle:
-    """Return a ForecastBundle for uploaded or placeholder profiles."""
+    """The hours of demand, PV and prices that every algorithm gets."""
     horizon = len(demand_values)
     start = datetime(year, 1, 1, tzinfo=UTC)
-    timestamps = tuple(
-        start + timedelta(minutes=i * cadence_minutes) for i in range(horizon)
-    )
-    demand_ts = TimeSeries(
-        timestamps=timestamps,
-        values=demand_values,
-        unit="kW",
-        cadence_minutes=cadence_minutes,
-        kind="electric_demand",
-    )
-    pv_ts = TimeSeries(
-        timestamps=timestamps,
-        values=pv_values,
-        unit="kW",
-        cadence_minutes=cadence_minutes,
-        kind="pv_generation",
-    )
-    price_ts = (
-        TimeSeries(
+    timestamps = tuple(start + timedelta(hours=hour) for hour in range(horizon))
+
+    def series(kind: str, unit: str, values: tuple[float, ...]) -> TimeSeries:
+        return TimeSeries(
             timestamps=timestamps,
-            values=price_values,
-            unit="EUR/kWh",
-            cadence_minutes=cadence_minutes,
-            kind="price",
+            values=values,
+            unit=unit,
+            cadence_minutes=60,
+            kind=kind,
         )
-        if price_values is not None
-        else None
+
+    return ForecastBundle(
+        demand=series("electric_demand", "kW", demand_values),
+        pv=series("pv_generation", "kW", pv_values),
+        price=series("price", "EUR/kWh", tuple(prices.import_eur_kwh.tolist())),
+        pricing_export=series(
+            "export_price", "EUR/kWh", tuple(prices.export_eur_kwh.tolist())
+        ),
     )
-    return ForecastBundle(demand=demand_ts, pv=pv_ts, price=price_ts)
 
 
 def _resolve_day_ahead_price_profile(
     environment: Environment,
-) -> tuple[tuple[float, ...], int] | None:
-    """Read the wholesale day-ahead price CSV uploaded for the environment.
-
-    Returns (price_values, cadence_minutes) or None if there is no such upload.
-    """
+) -> tuple[float, ...] | None:
+    """The prices of the environment's own price file, if it has one."""
     stored = read_environment_input_file(environment, "price")
     if stored is None:
         return None
@@ -205,9 +198,7 @@ def _resolve_day_ahead_price_profile(
         if price_col is None:
             return None
 
-        vals = tuple(float(v) for v in df[price_col].dropna().values)
-        cadence_minutes = 15 if len(vals) >= 96 and len(vals) % 96 == 0 else 60
-        return vals, cadence_minutes
+        return tuple(float(v) for v in df[price_col].dropna().values)
     except Exception as exc:
         logger.warning("Failed to parse the price file %s: %s", stored.name, exc)
         return None
@@ -329,9 +320,16 @@ def _build_solar_pv(asset: Any) -> SolarPV | None:
     return SolarPV(name=asset.name, nominal_kw=capacity_kw)
 
 
-def _extract_kpis(solution: Any, kpi_ids: list[str]) -> dict[str, float | None]:
-    """The KPIs asked for by their full names, None for one the solution does not have."""
+def _extract_kpis(
+    solution: Any, kpi_ids: list[str], cost: float | None = None
+) -> dict[str, float | None]:
+    """The KPIs asked for by their full names, None for one the solution does not have.
+
+    The energy cost is `cost` when that is known: an engine can count it in its own way.
+    """
     values = {**solution.scalars, **solution.kpis.model_dump()}
+    if cost is not None:
+        values["total_cost_eur"] = cost
     names = (_KPI_SHORT_IDS.get(kpi_id, kpi_id) for kpi_id in kpi_ids)
     return {name: values.get(name) for name in names}
 
@@ -911,59 +909,66 @@ async def _stop_experiment_cancelled(
     logger.info("Experiment %d: stopped cleanly (CANCELLED)", exp.id)
 
 
-def _build_partial_opt_results(
-    exp: Experiment,
+def _build_opt_results(
     primary_solution: Any,
+    primary_metrics: dict[str, float],
     district: Any,
     per_algorithm: dict[str, dict[str, Any]],
-    pv_factor: float,
-    grid_limit_kw: float,
-    simulation_row: dict[str, Any],
-    total_algos: int,
+    environment_config: dict[str, Any],
+    prices: EnergyPrices,
+    raw_output: str,
 ) -> dict[str, Any]:
-    """Assemble results computed so far for partial optimization run."""
-    primary_metrics: dict[str, float] = {}
-
+    """What an optimisation run keeps. Its charts are of the first algorithm that answered."""
+    chart_data: list[dict[str, Any]] = []
+    aggregator_chart_data: list[dict[str, Any]] = []
+    building_chart_data: dict[str, list[dict[str, Any]]] = {}
     if primary_solution is not None:
-        raw_kpis = _extract_kpis(primary_solution, list(exp.kpi_ids or []))
-        primary_metrics = {k: v for k, v in raw_kpis.items() if v is not None}
-        for domain_kpi in (
-            "aggregator_margin_eur",
-            "coordination_savings_eur",
-            "bill_baseline_eur",
-            "prosumer_bill_eur",
-        ):
-            if domain_kpi in primary_solution.scalars:
-                primary_metrics[domain_kpi] = primary_solution.scalars[domain_kpi]
-
         chart_data = _solution_chart_data(primary_solution)
         aggregator_chart_data, building_chart_data = _serialize_multi_level_data(
             primary_solution
         )
-    else:
-        chart_data = []
-        aggregator_chart_data = []
-        building_chart_data = {}
-
-    primary_status = (
-        primary_solution.status.value if primary_solution is not None else "cancelled"
-    )
     return {
         "metrics": primary_metrics,
         "chartData": chart_data,
         "aggregatorChartData": aggregator_chart_data,
         "buildingChartData": building_chart_data,
-        "buildingNames": ([b.name for b in district.buildings] if district else []),
-        "rawOutput": (
-            f"Completed {len(per_algorithm)}/{total_algos} algorithm(s). Status: {primary_status}"
-        ),
+        "buildingNames": [b.name for b in district.buildings],
+        "rawOutput": raw_output,
         "perAlgorithm": per_algorithm,
-        "environmentConfig": {
-            "pvFactor": pv_factor,
-            "powerContractKw": grid_limit_kw,
-            "simulationRowId": simulation_row.get("id"),
-        },
+        "environmentConfig": environment_config,
+        "energyPrices": prices.summary(),
     }
+
+
+def _opt_metrics(
+    solution: Any,
+    kpi_ids: list[str],
+    prices: EnergyPrices,
+    bill_without_batteries: float | None,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """The KPIs asked for, and what the run says about bills besides them."""
+    cost = prices.cost(solution)
+    kpis = _extract_kpis(solution, kpi_ids, cost)
+    bills = {
+        name: solution.scalars[name]
+        for name in (
+            "aggregator_margin_eur",
+            "coordination_savings_eur",
+            "bill_baseline_eur",
+            "prosumer_bill_eur",
+        )
+        if name in solution.scalars
+    }
+    # The customers of an aggregator pay its tariff, not the prices of the run.
+    if "coordination_savings_eur" in bills:
+        bills["battery_saving_eur"] = bills["coordination_savings_eur"]
+    elif (
+        cost is not None
+        and bill_without_batteries is not None
+        and solution.status.value != "infeasible"
+    ):
+        bills["battery_saving_eur"] = bill_without_batteries - cost
+    return {name: v for name, v in kpis.items() if v is not None}, bills
 
 
 async def _run_innova_m1(
@@ -1490,56 +1495,36 @@ async def run_experiment(
             else _sum_profiles(demand_profiles)
         )
 
-        # Day-Ahead Aggregator price profile
-        price_profile_result = _resolve_day_ahead_price_profile(environment)
-        if price_profile_result is not None:
-            await update_experiment_progress(
-                db,
-                exp,
-                progress_pct=25,
-                log_entry=(
-                    f"{_make_timestamp()} Loaded custom Day-Ahead price profile "
-                    f"({len(price_profile_result[0])} steps, {price_profile_result[1]}m cadence)."
-                ),
+        uploaded_prices = _resolve_day_ahead_price_profile(environment)
+        prices = energy_prices(uploaded_prices, len(demand_values))
+        if uploaded_prices:
+            price_note = (
+                "Energy is bought and sold at the prices of the environment's file"
             )
-            logger.info(
-                "Experiment %d: loaded custom wholesale Day-Ahead price profile (%d steps, %dm cadence).",
-                experiment_id,
-                len(price_profile_result[0]),
-                price_profile_result[1],
-            )
+            if len(uploaded_prices) < len(demand_values):
+                price_note += (
+                    f", which has {len(uploaded_prices)} of {len(demand_values)} hours. "
+                    f"The rest is at {FLAT_IMPORT_EUR_KWH} and {FLAT_EXPORT_EUR_KWH} EUR/kWh"
+                )
         else:
-            await update_experiment_progress(
-                db,
-                exp,
-                progress_pct=25,
-                log_entry=f"{_make_timestamp()} Using default Day-Ahead wholesale price profile.",
+            price_note = (
+                f"No price file: energy is bought at {FLAT_IMPORT_EUR_KWH} and sold at "
+                f"{FLAT_EXPORT_EUR_KWH} EUR/kWh"
             )
-            logger.info(
-                "Experiment %d: using default Day-Ahead wholesale pricing profile.",
-                experiment_id,
-            )
-
-        price_values = (
-            price_profile_result[0] if price_profile_result is not None else None
-        )
-        cadence_minutes = (
-            price_profile_result[1] if price_profile_result is not None else 60
-        )
+        logger.info("Experiment %d: %s", experiment_id, price_note)
 
         forecast = _build_forecast(
             demand_values=demand_values,
             pv_values=_sum_profiles(pv_profiles),
             year=max(profile_years) if profile_years else 2024,
-            price_values=price_values,
-            cadence_minutes=cadence_minutes,
+            prices=prices,
         )
 
         await update_experiment_progress(
             db,
             exp,
             progress_pct=35,
-            log_entry=f"{_make_timestamp()} Built forecast bundle ({len(demand_values)} steps at {cadence_minutes}m cadence).",
+            log_entry=f"{_make_timestamp()} {price_note}.",
         )
         resolved_params: dict[str, Any] = {}
         try:
@@ -1583,23 +1568,48 @@ async def run_experiment(
             runtime_cadence_minutes=forecast.demand.cadence_minutes,
             metadata=resolved_params,
         )
+        # An aggregator buys on the market. Without a file it assumes a market price, since
+        # at the flat price of a customer it could only lose money.
+        market_scenario = (
+            scenario
+            if prices.from_file
+            else scenario.model_copy(
+                update={
+                    "forecasts": forecast.model_copy(
+                        update={"price": None, "pricing_export": None}
+                    )
+                }
+            )
+        )
+        bill_without_batteries = cost_without_batteries(scenario, prices)
+        kpi_ids = list(exp.kpi_ids or [])
+        primary_metrics: dict[str, float] = {}
+        environment_config = {
+            "pvFactor": pv_factor,
+            "powerContractKw": grid_limit_kw,
+            "simulationRowId": simulation_row.get("id"),
+        }
+
+        def results_so_far(raw_output: str) -> dict[str, Any]:
+            return _build_opt_results(
+                first_solution,
+                primary_metrics,
+                district,
+                per_algorithm,
+                environment_config,
+                prices,
+                raw_output,
+            )
+
+        def stopped_results() -> dict[str, Any]:
+            status = first_solution.status.value if first_solution else "cancelled"
+            return results_so_far(
+                f"Completed {len(per_algorithm)}/{total_algos} algorithm(s). Status: {status}"
+            )
 
         for idx, alg_id in enumerate(algorithm_ids):
             if await _is_experiment_cancelled(db, experiment_id):
-                partial_res = (
-                    _build_partial_opt_results(
-                        exp,
-                        first_solution,
-                        district,
-                        per_algorithm,
-                        pv_factor,
-                        grid_limit_kw,
-                        simulation_row,
-                        total_algos,
-                    )
-                    if (per_algorithm or first_solution is not None)
-                    else None
-                )
+                partial_res = stopped_results() if per_algorithm else None
                 await _stop_experiment_cancelled(
                     db, exp, started_at, results=partial_res
                 )
@@ -1624,7 +1634,7 @@ async def run_experiment(
 
             try:
                 solution = run_optimization(
-                    scenario,
+                    market_scenario if alg_id == "day_ahead_aggregator" else scenario,
                     algorithm=alg_id,
                 )
             except Exception as alg_exc:
@@ -1640,13 +1650,16 @@ async def run_experiment(
                     "error": str(alg_exc),
                 }
                 continue
+            kpi_values, bills = _opt_metrics(
+                solution, kpi_ids, prices, bill_without_batteries
+            )
             if first_solution is None:
                 first_solution = solution
+                primary_metrics = kpi_values | bills
 
-            kpi_values = _extract_kpis(solution, list(exp.kpi_ids or []))
             per_algorithm[alg_id] = {
                 "status": solution.status.value,
-                "kpis": {k: v for k, v in kpi_values.items() if v is not None},
+                "kpis": kpi_values,
                 "solver": solution.metadata.solver,
             }
             outcome = f"completed (status={solution.status.value})"
@@ -1669,70 +1682,20 @@ async def run_experiment(
                 log_entry=f"{_make_timestamp()} Algorithm {alg_id!r} {outcome}",
             )
             if await _is_experiment_cancelled(db, experiment_id):
-                partial_res = _build_partial_opt_results(
-                    exp,
-                    first_solution,
-                    district,
-                    per_algorithm,
-                    pv_factor,
-                    grid_limit_kw,
-                    simulation_row,
-                    total_algos,
-                )
                 await _stop_experiment_cancelled(
-                    db, exp, started_at, results=partial_res
+                    db, exp, started_at, results=stopped_results()
                 )
                 return
 
         # ------------------------------------------------------------------
         # 8 & 9. Build results dict
         # ------------------------------------------------------------------
-        primary_solution = first_solution
-        primary_metrics: dict[str, float] = {}
-
-        if primary_solution is not None:
-            raw_kpis = _extract_kpis(primary_solution, list(exp.kpi_ids or []))
-            primary_metrics = {k: v for k, v in raw_kpis.items() if v is not None}
-            for domain_kpi in (
-                "aggregator_margin_eur",
-                "coordination_savings_eur",
-                "bill_baseline_eur",
-                "prosumer_bill_eur",
-            ):
-                if domain_kpi in primary_solution.scalars:
-                    primary_metrics[domain_kpi] = primary_solution.scalars[domain_kpi]
-
-            chart_data = _solution_chart_data(primary_solution)
-            aggregator_chart_data, building_chart_data = _serialize_multi_level_data(
-                primary_solution
-            )
-        else:
-            chart_data = []
-            aggregator_chart_data = []
-            building_chart_data = {}
-
         completed_at = datetime.now(UTC)
         duration_sec = (completed_at - started_at).total_seconds()
-
-        primary_status = (
-            primary_solution.status.value if primary_solution is not None else "error"
+        primary_status = first_solution.status.value if first_solution else "error"
+        results = results_so_far(
+            f"Completed {total_algos} algorithm(s). Status: {primary_status}"
         )
-        results: dict[str, Any] = {
-            "metrics": primary_metrics,
-            "chartData": chart_data,
-            "aggregatorChartData": aggregator_chart_data,
-            "buildingChartData": building_chart_data,
-            "buildingNames": ([b.name for b in district.buildings] if district else []),
-            "rawOutput": (
-                f"Completed {total_algos} algorithm(s). Status: {primary_status}"
-            ),
-            "perAlgorithm": per_algorithm,
-            "environmentConfig": {
-                "pvFactor": pv_factor,
-                "powerContractKw": grid_limit_kw,
-                "simulationRowId": simulation_row.get("id"),
-            },
-        }
 
         # ------------------------------------------------------------------
         # 10. Persist results + mark COMPLETED

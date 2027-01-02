@@ -149,14 +149,19 @@ describe('CompareView', () => {
     })
   })
 
-  it('does not call the lowest energy cost the best, as algorithms can use different prices', () => {
+  it.each([[false], [true]])('calls the lowest energy cost the best when the runs had the same prices: %s', async (same) => {
+    const energyPrices = { source: 'flat' as const, importEurPerKwh: 0.25, exportEurPerKwh: 0.08 }
+    const runs = [baselineExp, milpExp].map((run) => (same ? { ...run, results: { ...run.results!, energyPrices } } : run))
+    mockUseDemoRuns.mockReturnValue({ runs: runs.map(makeDemoRun), loading: false, error: null, reload: vi.fn() })
+    mockGetExperiment.mockImplementation(async (id: number) => runs.find((run) => run.id === id))
     render(<CompareView token="test-token" />)
+    await waitFor(() => expect(mockGetExperiment).toHaveBeenCalledTimes(2))
 
     const row = (name: string) => screen.getByRole('cell', { name }).closest('tr')!
     expect(row('Grid import').querySelector('svg')).toBeInTheDocument()
-    expect(row('Energy cost').querySelector('svg')).not.toBeInTheDocument()
+    expect(row('Energy cost').querySelectorAll('svg')).toHaveLength(same ? 1 : 0)
     expect(screen.getByTestId('compare-delta-total_cost_eur-102')).toHaveTextContent('Δ −25.00 (−20.0%)')
-    expect(screen.getByText(/may not be comparable/)).toBeInTheDocument()
+    expect(screen.queryAllByText(/no energy cost is marked/)).toHaveLength(same ? 0 : 1)
   })
 
   it('says the runs could not be loaded instead of that there are none', () => {

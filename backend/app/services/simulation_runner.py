@@ -42,6 +42,7 @@ from app.services.calculations.forecast_pv import forecast_pv
 from app.services.calculations.kpi_suite import compute_full_kpi_suite
 from app.services.calculations.outdoor_temperature import generate_temperature_profile
 from app.services.config_service import ConfigService
+from app.services.energy_prices import FLAT_EXPORT_EUR_KWH, FLAT_IMPORT_EUR_KWH
 from app.services.optimization.registry import registry
 from app.services.optimization.schemas import (
     AssetSpec,
@@ -83,10 +84,6 @@ _COUNTRY_COORDS: dict[str, tuple[float, float]] = {
 _DEFAULT_CAPEX_EUR: float = 0.0
 _DEFAULT_DISCOUNT_RATE: float = 0.05
 _DEFAULT_PROJECT_LIFETIME_YEARS: int = 20
-
-# Flat tariff fallback (EUR/kWh) when no tariff service is available
-_FLAT_IMPORT_EUR_KWH: float = 0.25
-_FLAT_EXPORT_EUR_KWH: float = 0.08
 
 # Engine algorithm keys that require multi-building (LEC) coordination and are
 # therefore routed through the ezcross-engine District bridge (Option B) rather
@@ -1321,11 +1318,11 @@ def _build_tariff_schedule(country: str, horizon_hours: int) -> TariffSchedule:
         )[:validated_horizon]
         if len(import_prices) < validated_horizon:
             import_prices.extend(
-                [_FLAT_IMPORT_EUR_KWH] * (validated_horizon - len(import_prices))
+                [FLAT_IMPORT_EUR_KWH] * (validated_horizon - len(import_prices))
             )
         if len(export_prices) < validated_horizon:
             export_prices.extend(
-                [_FLAT_EXPORT_EUR_KWH] * (validated_horizon - len(export_prices))
+                [FLAT_EXPORT_EUR_KWH] * (validated_horizon - len(export_prices))
             )
         return TariffSchedule(
             import_prices=import_prices,
@@ -1335,8 +1332,8 @@ def _build_tariff_schedule(country: str, horizon_hours: int) -> TariffSchedule:
         logger.debug("Tariff module unavailable (%s); using flat tariff fallback", exc)
 
     return TariffSchedule(
-        import_prices=[_FLAT_IMPORT_EUR_KWH] * validated_horizon,
-        export_prices=[_FLAT_EXPORT_EUR_KWH] * validated_horizon,
+        import_prices=[FLAT_IMPORT_EUR_KWH] * validated_horizon,
+        export_prices=[FLAT_EXPORT_EUR_KWH] * validated_horizon,
     )
 
 

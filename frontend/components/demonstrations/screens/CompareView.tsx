@@ -39,7 +39,7 @@ import { DashboardPageShell } from '@/components/layout'
 import { useExperimentsV2 } from '../store'
 import { useDemoRuns, type DemoRun } from '../shared/useDemoData'
 import { LiveOverlayChart } from '../charts'
-import { getExperiment, replacedAlgorithms, type Experiment } from '@/lib/api/experiments'
+import { getExperiment, haveSameEnergyPrices, replacedAlgorithms, type Experiment } from '@/lib/api/experiments'
 
 const SERIES = [
   'var(--series-cat-1)',
@@ -77,8 +77,9 @@ const kw = (v: number) => `${formatNumber(v, 1)} kW`
 const reported = (run: DemoRun, key: string): number | null => run.experiment.results?.metrics[key] ?? null
 
 const METRICS: MetricDef[] = [
-  // No best cost: each algorithm fills in its own energy prices when the environment has none.
-  { key: 'total_cost_eur', label: 'Energy cost', unit: '€', digits: 2, get: (r) => reported(r, 'total_cost_eur'), better: null, fmt: formatCurrency },
+  { key: 'total_cost_eur', label: 'Energy cost', unit: '€', digits: 2, get: (r) => reported(r, 'total_cost_eur'), better: 'lower', fmt: formatCurrency },
+  // No best saving: the customers of an aggregator save at its tariff, others at the prices of the run.
+  { key: 'battery_saving_eur', label: 'Battery saving', unit: '€', digits: 2, get: (r) => reported(r, 'battery_saving_eur'), better: null, fmt: formatCurrency },
   { key: 'self_sufficiency_pct', label: 'Self-sufficiency', unit: '%', digits: 1, get: (r) => reported(r, 'self_sufficiency_pct'), better: 'higher', fmt: pct },
   { key: 'peak_reduction_pct', label: 'Peak reduction', unit: '%', digits: 1, get: (r) => reported(r, 'peak_reduction_pct'), better: 'higher', fmt: pct },
   { key: 'aggregator_margin_eur', label: 'Aggregator margin €/day', unit: '€', digits: 2, get: (r) => reported(r, 'aggregator_margin_eur'), better: 'higher', fmt: formatCurrency },
@@ -192,6 +193,7 @@ export function CompareView({ token }: { token: string }) {
       }
     })
     .filter((r) => r.experiment.results)
+  const samePrices = haveSameEnergyPrices(selected.map((r) => r.experiment))
   const replaced = selected.flatMap((r) =>
     replacedAlgorithms(r.experiment.results).map((words) => `EXP-${r.id}: ${words}`),
   )
@@ -354,8 +356,9 @@ export function CompareView({ token }: { token: string }) {
                 const vals = selected.map(m.get)
                 const numeric = vals.filter((v): v is number => v != null)
                 const hasSpread = new Set(numeric).size > 1
-                const best = hasSpread && m.better
-                  ? (m.better === 'lower' ? Math.min(...numeric) : Math.max(...numeric))
+                const better = m.key === 'total_cost_eur' && !samePrices ? null : m.better
+                const best = hasSpread && better
+                  ? (better === 'lower' ? Math.min(...numeric) : Math.max(...numeric))
                   : null
                 const baselineVal = baselineIndex >= 0 ? vals[baselineIndex] : null
                 return (
@@ -369,7 +372,7 @@ export function CompareView({ token }: { token: string }) {
                           ? computeBaselineDelta(
                               v,
                               baselineVal,
-                              m.better,
+                              better,
                               m.unit,
                               m.digits ?? 1,
                             )
@@ -416,9 +419,9 @@ export function CompareView({ token }: { token: string }) {
           </Table>
         )}
 
-        {selected.filter((run) => reported(run, 'total_cost_eur') != null).length > 1 && (
+        {!samePrices && selected.filter((run) => reported(run, 'total_cost_eur') != null).length > 1 && (
           <Text size="sm" tone="soft" className="px-4">
-            Algorithms can use different energy prices, so these costs may not be comparable.
+            These runs had different energy prices, or are from before all algorithms got the same ones, so no energy cost is marked as the best.
           </Text>
         )}
 

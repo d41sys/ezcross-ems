@@ -15,12 +15,16 @@
 * **agent:** the agent reads experiments by their number (EXP-40): KPIs, solver result, and for an optimisation the hourly dispatch, energy per building and the peak. It also lists your experiments to compare them (#547).
 * **agent:** `search_papers` returns `also_matched`, the papers that matched but did not fit the token budget, and searches inside one of them with `reference_id`, so a paper hidden by a long paper that filled the budget is listed and the agent can search inside it (ragkit 0.5.0, #288).
 
+* **experiments:** an optimisation shows what the batteries save: the bill of the customers against the bill they would have without one. (#612)
+
 ### Performance
 
 * **editor:** a diagram with many wires drawn by hand zooms smoothly. Wires no longer have a blurred glow; a selected wire is green and thicker. (#552)
 
 ### Bug Fixes
 
+* **experiments:** every optimisation algorithm gets the same energy prices. With a price file, energy is bought and sold at the prices of the file; without one it is bought at €0.25 and sold at €0.08 per kWh. Before, each algorithm filled in its own, so the same plan had a different cost. The comparison marks the lowest energy cost again, between runs with the same prices. Older runs keep their figures. A run of an environment with AI dispatch also sells at the prices of the file now. (#612)
+* **experiments:** the day-ahead aggregator failed on a period in which its batteries were filled more than once. (#612)
 * **experiments:** the energy cost of an optimisation was shown as a "cost saving", so the most expensive run was marked as the best one. It is now shown as the energy cost, and lower is better. Older runs show neither figure. Self-sufficiency, peak and the other figures of the experiment form are stored for every engine. (#608)
 * **experiments:** in a comparison, equal values share the mark for the best one. Coverage is shown in % and has no best value, and neither have grid export, PV generation, battery cycles and battery capacity. A chart leaves a month without data empty. (#608)
 * **experiments:** comparing experiments marks the lowest sMAPE, WAPE, grid import, peak import and bill as the best, where it marked the highest. A value that a run did not report is left out of the savings instead of counted as 0, and a change from 0 no longer reads as infinite. The comparison of algorithms starts on a year that has both profiles and names what is missing. (#606)

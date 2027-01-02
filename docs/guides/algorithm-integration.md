@@ -200,6 +200,8 @@ runner fills `metadata` with environment parameters). Existing algorithms read b
   `total_cost_eur`, `peak_import_kw`, `grid_import_kwh`, `grid_export_kwh`, `pv_generation_kwh`,
   `self_consumption_pct`, `self_sufficiency_pct`; the rest default to 0 (`results.py`). An experiment asks
   for a KPI by the same name; a name that is not there yields no value.
+  The runner works out `total_cost_eur` itself, from `grid_import_kw` and `grid_export_kw` at the
+  prices it put in the forecast (`app/services/energy_prices.py`), so that runs compare.
 - `metadata.extra_info["solve_time_s"]` feeds `Solution.solve_time_s`.
 
 **Errors.** `run_optimization(..., fallback_on_error=True)` (the default) catches any exception

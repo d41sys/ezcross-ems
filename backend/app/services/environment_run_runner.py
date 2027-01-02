@@ -46,6 +46,7 @@ from app.repositories import user as user_repo
 from app.repositories.run_handover import RunTakenError, take_run
 from app.services.calculations.troef_building_kpis import KpiResult, compute_kpis
 from app.services.calculations.troef_building_solver import SolverParams, solve_year
+from app.services.energy_prices import energy_prices
 from app.services.environment_file_storage import read_environment_input_file
 from app.services.run_errors import RunStoppedError
 from app.services.troef.building_inputs import map_metadata_to_runtime_input
@@ -60,8 +61,6 @@ from app.services.troef.site_profiles import (
 logger = logging.getLogger(__name__)
 
 AI_DISPATCH_ALGORITHMS = {"ai_dispatch", "ai dispatch"}
-DEFAULT_IMPORT_PRICE_EUR_KWH = 0.25
-DEFAULT_EXPORT_PRICE_EUR_KWH = 0.08
 _HOURS_PER_YEAR: int = 8760
 _MAX_ERROR_MESSAGE_LEN: int = 2000
 
@@ -721,26 +720,6 @@ def _load_uploaded_prices(environment: Environment) -> np.ndarray | None:
     return _read_hourly_csv(stored.content) if stored is not None else None
 
 
-def _import_price_series(price_values: np.ndarray | None, horizon: int) -> np.ndarray:
-    validated_horizon = _require_positive_int(horizon, "horizon")
-    if price_values is None:
-        return np.full(validated_horizon, DEFAULT_IMPORT_PRICE_EUR_KWH, dtype=float)
-    raw_loaded = np.asarray(price_values, dtype=float).reshape(-1)
-    if raw_loaded.size == 0:
-        return np.full(validated_horizon, DEFAULT_IMPORT_PRICE_EUR_KWH, dtype=float)
-    if not bool(np.all(np.isfinite(raw_loaded))):
-        raise ValueError("Day-ahead price series contains non-finite values (NaN/Inf)")
-    prices = raw_loaded[:validated_horizon].copy()
-    if len(prices) < validated_horizon:
-        padded = np.full(validated_horizon, DEFAULT_IMPORT_PRICE_EUR_KWH, dtype=float)
-        padded[: len(prices)] = prices
-        prices = padded
-    # TROEF day-ahead files are EUR/MWh; engine expects EUR/kWh.
-    if float(np.mean(prices)) > 10.0:
-        prices = prices / 1000.0
-    return prices
-
-
 def _solve_single_row_ai(
     environment_id: int,
     row_id: str,
@@ -769,8 +748,7 @@ def _solve_single_row_ai(
     pv_raw = _validate_profile_array(raw_pv, "pv", expected_length=horizon)
     pv = pv_raw * pv_factor
 
-    import_prices = _import_price_series(price_values, horizon)
-    export_prices = np.full(horizon, DEFAULT_EXPORT_PRICE_EUR_KWH, dtype=float)
+    prices = energy_prices(price_values, horizon)
     battery = _build_engine_battery(runtime)
 
     building = EngineBuilding(
@@ -799,13 +777,13 @@ def _solve_single_row_ai(
         ),
         price=_engine_series(
             kind="price",
-            values=import_prices,
+            values=prices.import_eur_kwh,
             unit="EUR/kWh",
             year=runtime.sim_year,
         ),
         pricing_export=_engine_series(
             kind="export_price",
-            values=export_prices,
+            values=prices.export_eur_kwh,
             unit="EUR/kWh",
             year=runtime.sim_year,
         ),

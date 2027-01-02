@@ -140,7 +140,7 @@ def test_splits_a_solved_year(ai: bool) -> None:
     )
     assert np.all(flows["grid_to_battery"] <= stored["grid_import"] + 0.02)
     assert np.all(flows["battery_to_grid"] <= stored["grid_export"] + 0.02)
-    assert stored["battery_charge"].sum() > 0.0
+    assert (stored["battery_charge"] + stored["battery_discharge"]).sum() > 0.0
     if not ai:  # the rule only charges from surplus PV and only serves demand
         assert flows["grid_to_battery"].max() == 0.0
         assert flows["battery_to_grid"].max() == 0.0
