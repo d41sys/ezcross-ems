@@ -434,10 +434,13 @@ class EnvironmentEndpointService:
         self,
         environment_id: int,
         user_id: int,
+        *,
+        skip: int,
+        limit: int,
     ) -> list[EnvironmentRun]:
         await self._get_owned_environment_or_404(environment_id, user_id)
         return await environment_run_repo.list_environment_runs(
-            self._db, environment_id
+            self._db, environment_id, skip=skip, limit=limit
         )
 
     async def get_environment_run(

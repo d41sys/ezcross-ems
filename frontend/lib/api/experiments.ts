@@ -39,13 +39,15 @@ export interface ExperimentResults {
   aggregatorChartData?: Array<Record<string, number | string>>
   buildingChartData?: Record<string, Array<Record<string, number | string>>>
   buildingNames?: string[]
-  dataframeRows?: Array<Record<string, number | string | null>>
   rawOutput?: string
   perAlgorithm?: Record<string, {
     status: string
     kpis: Record<string, number | null | undefined>
     error?: string
     solver?: string
+    /** The algorithm these numbers are from, when the chosen one did not finish. */
+    ranAlgorithm?: string
+    fallbackReason?: string
     inferenceFallback?: boolean
     inferenceFallbackReason?: string
   }>
@@ -271,6 +273,11 @@ const KPI_NAMES: Record<string, string> = {
   peak_import: 'peak_import_kw',
 }
 const kpiName = (id: string) => KPI_NAMES[id] ?? id
+
+/** The chosen algorithms that did not finish, so that the rule-based one ran instead. */
+export function replacedAlgorithms(results: ExperimentResults | null | undefined): string[] {
+  return Object.entries(results?.perAlgorithm ?? {}).flatMap(([id, run]) => (run.status === 'fallback' ? [id] : []))
+}
 
 /** Older runs stored their energy cost, or an aggregator's margin, as `cost_saving`. It is no saving, so it is not shown. */
 const isKpi = (id: string) => id !== 'cost_saving'

@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: 3b5173a8dcde4aac05020cf10437a330eba5ead9b714edaebfa2d5468f0fa7d9
+// Contract SHA-256: 4c957695569601532067776f0a062cf5eda19a854e1aeafdfc0a95cd0279b92d
 
-export const OPENAPI_CONTRACT_SHA256 = '3b5173a8dcde4aac05020cf10437a330eba5ead9b714edaebfa2d5468f0fa7d9' as const
+export const OPENAPI_CONTRACT_SHA256 = '4c957695569601532067776f0a062cf5eda19a854e1aeafdfc0a95cd0279b92d' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -2413,7 +2413,10 @@ export interface ApiOperations {
       path: {
         environment_id: number
       }
-      query: never
+      query: {
+        limit?: number
+        skip?: number
+      }
       header: never
     }
     requestBody: never

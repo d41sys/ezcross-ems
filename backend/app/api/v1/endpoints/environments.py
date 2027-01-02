@@ -212,11 +212,15 @@ async def create_environment_run_endpoint(
 )
 async def list_environment_runs_endpoint(
     environment_id: int,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=200, ge=1, le=200),
     service: EnvironmentEndpointService = Depends(get_environment_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> list[EnvironmentRunResponse]:
-    """List all runs for an environment, newest first."""
-    runs = await service.list_environment_runs(environment_id, current_user.id)
+    """List a page of the runs of an environment, newest first."""
+    runs = await service.list_environment_runs(
+        environment_id, current_user.id, skip=skip, limit=limit
+    )
     return [EnvironmentRunResponse.model_validate(r) for r in runs]
 
 

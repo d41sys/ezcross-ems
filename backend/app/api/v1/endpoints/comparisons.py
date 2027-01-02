@@ -243,9 +243,10 @@ async def list_comparisons_endpoint(
 ) -> list[AlgorithmComparisonResponse]:
     """List algorithm comparisons for an owned building with bounded pagination."""
     await _get_building_or_404(db, building_id, current_user.id)
-    comparisons = await list_algorithm_comparisons(db, building_id=building_id)
-    page = comparisons[skip : skip + limit]
-    return [AlgorithmComparisonResponse.model_validate(item) for item in page]
+    comparisons = await list_algorithm_comparisons(
+        db, building_id=building_id, skip=skip, limit=limit
+    )
+    return [AlgorithmComparisonResponse.model_validate(item) for item in comparisons]
 
 
 @router.get(

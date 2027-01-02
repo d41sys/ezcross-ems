@@ -325,6 +325,7 @@ async def test_run_simulation_happy_path_and_audit_failure_isolation() -> None:
 
     sim = SimpleNamespace(
         id=42,
+        status=SimulationStatus.PENDING,
         strategy_id=7,
         horizon_hours=4,
         pv_factor=1.0,
@@ -464,6 +465,7 @@ async def _persisted_rule_based_run(pv_factor: float) -> SimpleNamespace:
     SimulationStatus = enums_mod.SimulationStatus
     sim = SimpleNamespace(
         id=42,
+        status=SimulationStatus.PENDING,
         strategy_id=7,
         horizon_hours=24,
         pv_factor=pv_factor,
@@ -677,6 +679,7 @@ async def test_run_simulation_failure_bounds_error_message_and_rolls_back_db_err
 
     sim = SimpleNamespace(
         id=99,
+        status=SimulationStatus.PENDING,
         strategy_id=1,
         horizon_hours=24,
         pv_factor=1.0,
@@ -737,6 +740,7 @@ async def test_run_simulation_rejects_nan_pv_factor_and_records_failed() -> None
 
     sim = SimpleNamespace(
         id=100,
+        status=SimulationStatus.PENDING,
         strategy_id=1,
         horizon_hours=24,
         pv_factor=float("nan"),
@@ -1176,6 +1180,7 @@ async def test_run_environment_run_failure_bounds_error_and_handles_bad_selected
     # Bare string selected_simulation_ids must fail instead of iterating characters
     run_bad_ids = SimpleNamespace(
         id=11,
+        status=SimulationStatus.PENDING,
         environment_id=1,
         algorithm="TROEF Building Model",
         selected_simulation_ids="row-1",
@@ -1212,6 +1217,7 @@ async def test_run_environment_run_failure_bounds_error_and_handles_bad_selected
     db = AsyncMock()
     run_valid = SimpleNamespace(
         id=12,
+        status=SimulationStatus.PENDING,
         environment_id=1,
         algorithm="TROEF Building Model",
         selected_simulation_ids=["row-1"],
@@ -1261,6 +1267,7 @@ async def test_run_environment_run_fails_when_no_selected_rows_match_and_no_alia
 
     run = SimpleNamespace(
         id=13,
+        status=SimulationStatus.PENDING,
         environment_id=1,
         algorithm="TROEF Building Model",
         selected_simulation_ids=["row-missing"],

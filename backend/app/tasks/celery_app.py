@@ -73,6 +73,8 @@ celery_app.conf.update(
     broker_transport_options={
         "health_check_interval": 30,
         "socket_keepalive": True,
+        # Redis hands a message out again after this long, so it outlasts every run.
+        "visibility_timeout": max(3600, TASK_TIME_LIMIT + 300),
     },
     task_soft_time_limit=TASK_SOFT_TIME_LIMIT,
     task_time_limit=TASK_TIME_LIMIT,

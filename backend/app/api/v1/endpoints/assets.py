@@ -110,7 +110,9 @@ async def list_assets_global(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Building not found"
             )
         assets = await get_assets_by_building(db, building_id, skip=skip, limit=limit)
-        response.headers["X-Total-Count"] = str(len(assets))
+        response.headers["X-Total-Count"] = str(
+            await count_assets(db, building.environment_id, building_id=building_id)
+        )
         return [AssetResponse.model_validate(a) for a in assets]
 
     # environment_id path (already validated above that at least one is set)

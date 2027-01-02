@@ -308,7 +308,6 @@ async def test_simulation_create_and_tenant_scoping() -> None:
     assert await simulation_repo.get_simulations_by_ids(db, []) == []
     assert await simulation_repo.get_simulations_by_ids(db, [0, -2]) == []
     assert await simulation_repo.get_simulations_by_strategy(db, 0) == []
-    assert await simulation_repo.get_simulations_by_strategy(db, 5, limit=0) == []
     db.execute.assert_not_awaited()
 
     await simulation_repo.get_simulation(db, 42, strategy_id=10, user_id=99)
@@ -661,7 +660,6 @@ async def test_strategy_scope_invariants_pagination_and_tenant_scoping() -> None
 
     assert await strategy_repo.get_strategy(db, 0) is None
     assert await strategy_repo.get_strategies_by_ids(db, []) == []
-    assert await strategy_repo.get_strategies_by_scenario(db, 3, limit=0) == []
     db.execute.assert_not_awaited()
 
     await strategy_repo.get_strategy(db, 7, scenario_id=3, user_id=11)

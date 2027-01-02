@@ -42,6 +42,7 @@ from app.repositories.experiment_repository import (
 )
 from app.schemas._validators import STRICT_REQUEST_CONFIG, FiniteJsonDict
 from app.services.engine_registry import list_engines
+from app.services.experiment_export import result_rows
 from app.services.experiment_service import (
     build_model_comparison_payload,
     sanitize_csv_cell,
@@ -860,13 +861,7 @@ async def export_experiment_results_endpoint(
             },
         )
     if fmt == "csv":
-        rows = (
-            results.get("dataframeRows")
-            or results.get("forecastRows")
-            or results.get("chartData")
-            or []
-        )
-        csv_text = _rows_to_csv(rows if isinstance(rows, list) else [])
+        csv_text = _rows_to_csv(result_rows(results))
         return Response(
             content=csv_text,
             media_type="text/csv",

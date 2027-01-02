@@ -239,9 +239,10 @@ async def count_assets(
     db: AsyncSession,
     environment_id: int,
     *,
+    building_id: int | None = None,
     user_id: int | None = None,
 ) -> int:
-    """Count assets in ``environment_id``, optionally scoped to ``user_id``."""
+    """Count assets in ``environment_id``, optionally of one building or one owner."""
     if environment_id <= 0:
         return 0
     if user_id is not None and user_id <= 0:
@@ -252,6 +253,8 @@ async def count_assets(
         .select_from(Asset)
         .where(Asset.environment_id == environment_id)
     )
+    if building_id is not None:
+        stmt = stmt.where(Asset.building_id == building_id)
     if user_id is not None:
         stmt = stmt.join(Environment, Asset.environment_id == Environment.id).where(
             Environment.user_id == user_id

@@ -47,7 +47,7 @@ import {
   PageHeader,
   type CardStatTone,
 } from '@/components/ui'
-import type { Experiment } from '@/lib/api/experiments'
+import { replacedAlgorithms, type Experiment } from '@/lib/api/experiments'
 import type {
   AggregatorDispatchPoint,
   BuildingDispatchPoint,
@@ -354,6 +354,7 @@ function OverviewTab({
   )
   const perAlgorithm = results?.perAlgorithm
   const hasPerAlgorithm = perAlgorithm && Object.keys(perAlgorithm).length > 0
+  const replaced = replacedAlgorithms(results)
 
   if (!results) {
     return experiment.status === 'failed' ? (
@@ -377,6 +378,13 @@ function OverviewTab({
 
   return (
     <div className="flex flex-col gap-3">
+      {replaced.length > 0 && (
+        <Alert
+          variant="warning"
+          title="These results are from rule_based"
+          description={`${replaced.join(', ')} did not finish, so rule_based ran instead. The execution log says why.`}
+        />
+      )}
       {hasPerAlgorithm && <OptimizationResultsChart perAlgorithm={perAlgorithm} kpiIds={experiment.kpiIds} />}
 
       <EnergyTimeSeriesLink key={experiment.id}>

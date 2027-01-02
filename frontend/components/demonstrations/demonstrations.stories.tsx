@@ -19,6 +19,7 @@ import {
   experimentFixture,
   experimentRows,
   experimentsApi,
+  fallbackRow,
   seedDemonstrationsStore,
 } from './__fixtures__/demonstrations'
 
@@ -364,6 +365,18 @@ export const ResultsExplainability: Story = {
   render: renderResults,
 }
 
+const fallbackApi = { ...mockApi, '/api/v1/experiments': experimentsApi([fallbackRow, experimentRows[1]]) }
+
+/** The chosen algorithm did not finish: the page names the one that ran. */
+export const ResultsFromAnotherAlgorithm: Story = {
+  parameters: { nextjs: runRoute('1041'), mockApi: fallbackApi },
+  render: renderResults,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(await canvas.findByText('These results are from rule_based')).toBeVisible()
+  },
+}
+
 /** Queued/running runs poll every 3 s; the live execution log stands in for the charts. */
 export const ResultsRunning: Story = { parameters: { nextjs: runRoute('1046') }, render: renderResults }
 
@@ -388,6 +401,17 @@ export const CompareTwoRuns: Story = {
   parameters: { nextjs: compareRoute },
   beforeEach: seedDemonstrationsStore({ compareSel: [1041, 1042] }),
   render: renderCompare,
+}
+
+/** One of the runs is not from the algorithm that was chosen for it. */
+export const CompareWithAnotherAlgorithm: Story = {
+  parameters: { nextjs: compareRoute, mockApi: fallbackApi },
+  beforeEach: seedDemonstrationsStore({ compareSel: [1041, 1042] }),
+  render: renderCompare,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(await canvas.findByText(/did not finish in EXP-1041, so rule_based ran instead/)).toBeVisible()
+  },
 }
 
 /** A single run shows the table and overlay, with nothing to compare. */

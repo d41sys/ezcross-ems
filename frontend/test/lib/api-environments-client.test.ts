@@ -189,7 +189,7 @@ describe('frontend/lib/api/environments.ts', () => {
 
       expect(result).toEqual([sampleEnvironment])
       const { url, init, headers } = getCall(mockFetch)
-      expect(url).toBe('/api/v1/environments')
+      expect(url).toBe('/api/v1/environments?skip=0&limit=100')
       expect(init.method).toBeUndefined()
       expect(init.cache).toBe('no-store')
       expect(init.credentials).toBe('omit')
@@ -300,9 +300,22 @@ describe('frontend/lib/api/environments.ts', () => {
 
       expect(result).toEqual([sampleBuilding])
       const { url, init, headers } = getCall(mockFetch)
-      expect(url).toBe('/api/v1/environments/10/buildings')
+      expect(url).toBe('/api/v1/environments/10/buildings?skip=0&limit=100')
       expect(init.cache).toBe('no-store')
       expect(headers.Authorization).toBe('Bearer tok-b')
+    })
+
+    it('getBuildings reads every page', async () => {
+      const buildings = Array.from({ length: 230 }, (_, id) => ({ ...sampleBuilding, id }))
+      const mockFetch = vi.fn((url: string) => {
+        const query = new URL(url, 'http://localhost').searchParams
+        const skip = Number(query.get('skip'))
+        return Promise.resolve(makeJsonResponse(buildings.slice(skip, skip + Number(query.get('limit')))))
+      })
+      vi.stubGlobal('fetch', mockFetch)
+
+      expect(await getBuildings('tok-b', 10)).toEqual(buildings)
+      expect(mockFetch).toHaveBeenCalledTimes(3)
     })
 
     it('createBuilding POSTs to /api/v1/environments/:envId/buildings', async () => {
@@ -357,7 +370,7 @@ describe('frontend/lib/api/environments.ts', () => {
 
       expect(result).toEqual([sampleAsset])
       const { url, init } = getCall(mockFetch)
-      expect(url).toBe('/api/v1/environments/10/assets')
+      expect(url).toBe('/api/v1/environments/10/assets?skip=0&limit=100')
       expect(init.cache).toBe('no-store')
     })
 
@@ -368,7 +381,7 @@ describe('frontend/lib/api/environments.ts', () => {
 
       expect(result).toEqual([sampleAsset])
       const { url, init } = getCall(mockFetch)
-      expect(url).toBe('/api/v1/assets?building_id=21')
+      expect(url).toBe('/api/v1/assets?building_id=21&skip=0&limit=100')
       expect(init.cache).toBe('no-store')
     })
 
@@ -540,7 +553,7 @@ describe('frontend/lib/api/environments.ts', () => {
       const listed = await listEnvironmentRuns('tok-r', 10)
       expect(listed).toEqual([sampleRun])
       const listCall = getCall(listMock)
-      expect(listCall.url).toBe('/api/v1/environments/10/runs')
+      expect(listCall.url).toBe('/api/v1/environments/10/runs?skip=0&limit=100')
       expect(listCall.init.cache).toBe('no-store')
     })
 

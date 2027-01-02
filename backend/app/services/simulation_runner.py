@@ -49,6 +49,7 @@ from app.services.optimization.schemas import (
     TariffSchedule,
 )
 from app.services.optimization.schemas import Solution as OptimizationSolution
+from app.services.run_errors import RunStoppedError
 
 if TYPE_CHECKING:
     from ezcross_engine.results import Solution as EngineSolution
@@ -113,6 +114,8 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
     sim = await simulation_repo.get_simulation(db, simulation_id)
     if sim is None:
         raise ValueError(f"Simulation {simulation_id} not found")
+    if sim.status == SimulationStatus.RUNNING:
+        raise RunStoppedError
 
     strategy = await strategy_repo.get_strategy(db, sim.strategy_id)
     if strategy is None:

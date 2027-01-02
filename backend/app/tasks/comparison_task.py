@@ -3,13 +3,50 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.tasks.async_bridge import run_async_task, truncate_error_message
+from app.tasks.async_bridge import on_time_limit, run_async_task, truncate_error_message
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(bind=True, name="comparison.run", max_retries=0)  # type: ignore[untyped-decorator]
+def _mark_failed(comparison_id: int, error_message: str) -> None:
+    from app.core.database import AsyncSessionLocal
+    from app.models.enums import ComparisonStatus
+    from app.repositories.algorithm_comparison import (
+        get_algorithm_comparison,
+        update_algorithm_comparison_status,
+    )
+
+    terminal_statuses = frozenset({ComparisonStatus.COMPLETED, ComparisonStatus.FAILED})
+
+    async def _mark() -> None:
+        async with AsyncSessionLocal() as db:
+            comparison = await get_algorithm_comparison(db, comparison_id)
+            if comparison is None or comparison.status in terminal_statuses:
+                return
+            await update_algorithm_comparison_status(
+                db,
+                comparison,
+                status=ComparisonStatus.FAILED,
+                error_message=truncate_error_message(error_message),
+            )
+
+    try:
+        run_async_task(_mark)
+    except Exception:
+        logger.exception(
+            "Comparison task failed to persist FAILED fallback status: "
+            "comparison_id=%d",
+            comparison_id,
+        )
+
+
+@celery_app.task(
+    bind=True,
+    on_failure=on_time_limit(_mark_failed),
+    name="comparison.run",
+    max_retries=0,
+)  # type: ignore[untyped-decorator]
 def run_comparison_task(self: Any, comparison_id: int) -> dict[str, Any]:
     from app.core.database import AsyncSessionLocal
     from app.models.enums import ComparisonStatus
@@ -18,14 +55,15 @@ def run_comparison_task(self: Any, comparison_id: int) -> dict[str, Any]:
         update_algorithm_comparison_status,
     )
     from app.services.comparison_runner import run_comparison
-
-    terminal_statuses = frozenset({ComparisonStatus.COMPLETED, ComparisonStatus.FAILED})
+    from app.services.run_errors import RunStoppedError
 
     async def _run() -> None:
         async with AsyncSessionLocal() as db:
             comparison = await get_algorithm_comparison(db, comparison_id)
             if comparison is None:
                 raise ValueError(f"Comparison {comparison_id} not found")
+            if comparison.status == ComparisonStatus.RUNNING:
+                raise RunStoppedError
             await update_algorithm_comparison_status(
                 db,
                 comparison,
@@ -43,33 +81,13 @@ def run_comparison_task(self: Any, comparison_id: int) -> dict[str, Any]:
         return {"status": "COMPLETED", "comparison_id": comparison_id}
     except Exception as exc:
         error_message = str(exc) or type(exc).__name__
-        db_error_message = truncate_error_message(error_message)
         logger.exception(
             "Comparison task failed: comparison_id=%d error=%s",
             comparison_id,
             error_message,
         )
 
-        async def _mark_failed() -> None:
-            async with AsyncSessionLocal() as db:
-                comparison = await get_algorithm_comparison(db, comparison_id)
-                if comparison is None or comparison.status in terminal_statuses:
-                    return
-                await update_algorithm_comparison_status(
-                    db,
-                    comparison,
-                    status=ComparisonStatus.FAILED,
-                    error_message=db_error_message,
-                )
-
-        try:
-            run_async_task(_mark_failed)
-        except Exception:
-            logger.exception(
-                "Comparison task failed to persist FAILED fallback status: "
-                "comparison_id=%d",
-                comparison_id,
-            )
+        _mark_failed(comparison_id, error_message)
 
         return {
             "status": "FAILED",

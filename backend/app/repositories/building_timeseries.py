@@ -2,6 +2,7 @@ import math
 from collections.abc import Sequence
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.building_timeseries import BuildingTimeSeries
@@ -129,6 +130,37 @@ async def get_buildings_timeseries_batch(
         )
     )
     return {(row.building_id, row.kind): row for row in result.scalars().all()}
+
+
+async def get_newest_building_profiles(
+    db: AsyncSession,
+    *,
+    building_ids: Sequence[int],
+) -> dict[tuple[int, ProfileKind], tuple[int, list[float]]]:
+    """Year and values of the newest profile of each building and kind."""
+    unique_ids = list(dict.fromkeys(bid for bid in building_ids if bid > 0))
+    if not unique_ids:
+        return {}
+
+    result = await db.execute(
+        select(
+            BuildingTimeSeries.building_id,
+            BuildingTimeSeries.kind,
+            BuildingTimeSeries.year,
+            BuildingTimeSeries.values,
+        )
+        .ext(distinct_on(BuildingTimeSeries.building_id, BuildingTimeSeries.kind))
+        .where(BuildingTimeSeries.building_id.in_(unique_ids))
+        .order_by(
+            BuildingTimeSeries.building_id,
+            BuildingTimeSeries.kind,
+            BuildingTimeSeries.year.desc(),
+        )
+    )
+    return {
+        (building_id, kind): (year, values)
+        for building_id, kind, year, values in result.all()
+    }
 
 
 async def get_buildings_profile_years(

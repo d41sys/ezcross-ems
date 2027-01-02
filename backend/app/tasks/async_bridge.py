@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from typing import Any
+
+from celery.exceptions import TimeLimitExceeded  # type: ignore[import-untyped]
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +26,24 @@ def truncate_error_message(
     if max_length <= 3:
         return message[:max_length]
     return f"{message[: max_length - 3]}..."
+
+
+def on_time_limit(mark_failed: Callable[[int, str], None]) -> Callable[..., None]:
+    """Build a task's ``on_failure``, which marks the run of its first argument FAILED.
+
+    Celery kills the process at the hard time limit, so the task itself can not do it.
+    """
+
+    def on_failure(
+        _task: Any, exc: Exception, _task_id: str, args: Any, *_: Any
+    ) -> None:
+        if isinstance(exc, TimeLimitExceeded):
+            minutes = round(exc.args[0] / 60)
+            mark_failed(
+                args[0], f"The run was stopped: it took more than {minutes} minutes."
+            )
+
+    return on_failure
 
 
 async def _dispose_database_engine() -> None:

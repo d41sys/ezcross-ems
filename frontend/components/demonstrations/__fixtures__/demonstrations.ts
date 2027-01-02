@@ -195,6 +195,22 @@ export const experimentRows: ExperimentRow[] = [
   row(1049, 'Uppsala Solby — value-stacking', 'optimisation', 'queued', null),
 ]
 
+/** Run 1041, as it is when the chosen algorithm did not finish. */
+export const fallbackRow: ExperimentRow = {
+  ...experimentRows[0],
+  results: {
+    ...optimisationResults(1, 5184.2),
+    perAlgorithm: {
+      day_ahead_aggregator: {
+        status: 'fallback',
+        ranAlgorithm: 'rule_based',
+        fallbackReason: 'RuntimeError: time limit reached',
+        kpis: { total_cost_eur: 5184.2, self_sufficiency_pct: 47.1 },
+      },
+    },
+  },
+}
+
 const rowsById = new Map(experimentRows.map((r) => [r.id, r]))
 
 /** Routes list, detail, results and explanations requests for `/api/v1/experiments`. */

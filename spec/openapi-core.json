@@ -10723,7 +10723,7 @@
     },
     "/api/v1/environments/{environment_id}/runs": {
       "get": {
-        "description": "List all runs for an environment, newest first.",
+        "description": "List a page of the runs of an environment, newest first.",
         "operationId": "list_environment_runs_endpoint_api_v1_environments__environment_id__runs_get",
         "parameters": [
           {
@@ -10732,6 +10732,29 @@
             "required": true,
             "schema": {
               "title": "Environment Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "skip",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Skip",
               "type": "integer"
             }
           }

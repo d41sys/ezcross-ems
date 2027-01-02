@@ -13,15 +13,7 @@ from app.models.scenario import Scenario
 from app.models.strategy import Strategy
 from app.schemas.strategy import StrategyCreate
 
-DEFAULT_LIMIT = 100
 MAX_LIMIT = 1000
-
-
-def _clamp_pagination(skip: int, limit: int) -> tuple[int, int]:
-    """Clamp pagination inputs to safe non-negative bounded values."""
-    safe_skip = max(0, skip)
-    safe_limit = min(max(limit, 0), MAX_LIMIT)
-    return safe_skip, safe_limit
 
 
 def _validate_scope_target(
@@ -129,17 +121,14 @@ async def get_strategies_by_scenario(
     db: AsyncSession,
     scenario_id: int,
     skip: int = 0,
-    limit: int = DEFAULT_LIMIT,
+    limit: int | None = None,
     *,
     user_id: int | None = None,
 ) -> list[Strategy]:
-    """List strategies belonging to ``scenario_id`` with bounded pagination."""
+    """List the strategies of ``scenario_id``: all of them, unless ``limit`` asks for a page."""
     if scenario_id <= 0:
         return []
     if user_id is not None and user_id <= 0:
-        return []
-    safe_skip, safe_limit = _clamp_pagination(skip, limit)
-    if safe_limit == 0:
         return []
 
     stmt = select(Strategy).where(Strategy.scenario_id == scenario_id)
@@ -149,7 +138,9 @@ async def get_strategies_by_scenario(
             .join(Environment, Scenario.environment_id == Environment.id)
             .where(Environment.user_id == user_id)
         )
-    stmt = stmt.order_by(Strategy.id.asc()).offset(safe_skip).limit(safe_limit)
+    stmt = stmt.order_by(Strategy.id.asc()).offset(max(0, skip))
+    if limit is not None:
+        stmt = stmt.limit(min(max(limit, 0), MAX_LIMIT))
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
