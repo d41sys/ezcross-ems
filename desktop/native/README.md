@@ -6,17 +6,17 @@ Electron app in `../electron` stays the one people use
 
 It looks like the web app: the same colours, sizes, pictures and places of things.
 
-It signs in, lists the environments, and makes, copies, renames, publishes and deletes them. It
-opens, edits and saves the network diagram of one. It shows the same site on a map with its
-buildings raised, where buildings are found, placed, moved and added. A panel over both says what a
-building is and which energy assets it has, changes them, and deletes the building. It gives the
-building a year of hourly demand or PV from a CSV file or a dataset. The panel also makes, changes
-and deletes energy communities. Its activity log says what changed, by day. It lists
-the datasets, uploads and downloads them, shows the first rows of one, and deletes one that nothing
-uses. It lists the schedules with their latest runs, runs one at
-once, and pauses, resumes and deletes them. It runs the rule-based simulation of a building or of a community, shows what came of it, and puts up to
-three of them side by side. The rest (forecasts as profiles, making schedules, a community's own parameters, the
-editor's own runs, archive, agent) is in the web app only.
+It signs in or makes an account, lists the environments, and makes, copies, renames, publishes and
+deletes them. It opens, edits and saves the network diagram of one. It shows the same site on a map
+with its buildings raised, where buildings are found, placed, moved and added. A panel over both
+says what a building is and which energy assets it has, changes them, and deletes the building. It
+gives the building a year of hourly demand or PV from a CSV file or a dataset. The panel also makes,
+changes and deletes energy communities. Its activity log says what changed, by day. It lists the
+datasets, uploads and downloads them, shows the first rows of one, and deletes one that nothing
+uses. It lists the schedules with their latest runs, runs one at once, and pauses, resumes and
+deletes them. It runs the rule-based simulation of a building or of a community, shows what came of
+it, and puts up to three of them side by side. The rest (forecasts as profiles, making schedules, a
+community's own parameters, the editor's own runs, archive, agent) is in the web app only.
 
 It runs on macOS only: the map is drawn with Metal.
 

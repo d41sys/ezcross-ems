@@ -284,6 +284,16 @@ pub struct Preview {
     pub rows: Vec<Vec<String>>,
 }
 
+/// What an account is made with.
+pub struct NewAccount {
+    pub name: String,
+    pub email: String,
+    pub password: String,
+}
+
+/// What the backend says of an email that has an account.
+pub const KNOWN_EMAIL: &str = "Email already registered";
+
 /// Runs that are made again and again.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Schedule {
@@ -573,7 +583,7 @@ impl Api {
         body: &[u8],
     ) -> Result<Answer, ApiError> {
         // All that is posted makes something, but for the sign-in.
-        let made = method == Method::POST && !path.starts_with("/auth/");
+        let made = method == Method::POST && path != "/auth/login";
         let mut request = Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.base))
@@ -636,6 +646,19 @@ impl Api {
         let body = json!({ "email": email, "password": password });
         let token: Token = self.call(Method::POST, "/auth/login", Some(&body))?;
         Ok(token.access_token)
+    }
+
+    /// Makes an account. The answer is its email as the backend writes it, and the token of its
+    /// first session.
+    pub fn register(&self, who: &NewAccount) -> Result<(String, String), ApiError> {
+        #[derive(Deserialize)]
+        struct Account {
+            email: String,
+            access_token: String,
+        }
+        let body = json!({ "name": who.name, "email": who.email, "password": who.password });
+        let made: Account = self.call(Method::POST, "/auth/register", Some(&body))?;
+        Ok((made.email, made.access_token))
     }
 
     pub fn environments(&self) -> Result<Vec<Environment>, ApiError> {

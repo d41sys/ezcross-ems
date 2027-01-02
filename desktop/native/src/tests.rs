@@ -12,7 +12,7 @@ use weft::prelude::*;
 use weft::{FileChoice, PanelKind};
 
 use crate::api::{Community, Status};
-use crate::app::{App, Editor, Leave, Listing, Loaded, Save, Screen, Tab};
+use crate::app::{App, Editor, Entry, Leave, Listing, Loaded, NOT_SURE, Save, Screen, TAKEN, Tab};
 use crate::details::{Address, Field, KINDS};
 use crate::experiments::Subject;
 use crate::manage::{Target, Task};
@@ -59,6 +59,8 @@ struct Backend {
     form: String,
     /// What uses every dataset.
     uses: Vec<Value>,
+    /// The emails that have an account.
+    accounts: Vec<String>,
     schedules: Vec<Value>,
 }
 
@@ -71,6 +73,15 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
                 "status": about["status"], "country": "NL",
                 "updated_at": "2026-12-05T10:00:00", "metadata": metadata })
     };
+    if path == "/api/v1/auth/register" {
+        let email = body["email"].as_str().unwrap().to_lowercase();
+        if b.accounts.contains(&email) {
+            return (409, json!({ "detail": "Email already registered" }));
+        }
+        b.accounts.push(email.clone());
+        b.about = None;
+        return (201, json!({ "id": 2, "email": email, "access_token": "t" }));
+    }
     if path == "/api/v1/auth/login" {
         return match body["password"].as_str() {
             Some("demo1234") => (200, json!({ "access_token": "t", "token_type": "bearer" })),
@@ -441,6 +452,7 @@ fn start() -> (Shared, Runtime<App>) {
         datasets: Vec::new(),
         form: String::new(),
         uses: Vec::new(),
+        accounts: vec!["demo@digires.eu".into()],
         schedules: Vec::new(),
     }));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -457,6 +469,7 @@ fn start() -> (Shared, Runtime<App>) {
     let mut rt = Runtime::new(app, crate::screens::view, (1180.0, 780.0), 1.0, false);
     crate::setup(&mut rt);
     until(&mut rt, |s| s.screen == Screen::SignIn);
+    rt.update(|s, a| s.use_demo(a));
     (backend, rt)
 }
 
@@ -499,6 +512,84 @@ fn canvas(b: &Shared) -> Value {
     b.lock().unwrap().metadata["grid_canvas_state"].clone()
 }
 
+fn type_account(rt: &mut Runtime<App>, name: &str, email: &str, password: &str) {
+    rt.update(|s, _| {
+        (s.name, s.email, s.password) = (name.into(), email.into(), password.into());
+    });
+}
+
+#[test]
+fn an_account_is_made_once_and_opens_an_empty_list() {
+    let (backend, mut rt) = start();
+    press(&mut rt, "create-account");
+    assert!(rt.state().joining && rt.state().email == "demo@digires.eu", "the email stays");
+    type_account(&mut rt, " An ", " An@Example.com ", "longenough");
+    backend.lock().unwrap().holds = Some("POST /api/v1/auth/register");
+    for _ in 0..2 {
+        rt.update(|s, a| s.register(a));
+    }
+    backend.lock().unwrap().holds = None;
+    until(&mut rt, |s| matches!(&s.list, Listing::Ready(list) if list.is_empty()));
+    assert_eq!(backend.lock().unwrap().accounts.len(), 2);
+    let s = rt.state();
+    assert_eq!(
+        (s.owner.as_str(), s.password.as_str(), s.name.as_str()),
+        ("an@example.com", "", "")
+    );
+    assert!(rt.rect_of("empty").is_some(), "it says what to do first");
+}
+
+#[test]
+fn what_is_wrong_with_a_new_account_is_said_at_its_field_and_nothing_is_sent() {
+    let (backend, mut rt) = start();
+    rt.update(|s, a| s.join(a, true));
+    for (name, email, password, wrong) in [
+        (" ", "an@example.com", "longenough", Some(Entry::Name)),
+        ("An", "", "longenough", Some(Entry::Email)),
+        ("An", "an@example", "longenough", Some(Entry::Email)),
+        ("An", "@example.com", "longenough", Some(Entry::Email)),
+        ("An", "an@example..com", "longenough", Some(Entry::Email)),
+        ("An", "an@example.com", "1234567", Some(Entry::Password)),
+        ("An", "an@example.com", "        ", Some(Entry::Password)),
+    ] {
+        type_account(&mut rt, name, email, password);
+        rt.update(|s, a| s.register(a));
+        assert_eq!(rt.state().fault.map(|(field, _)| field), wrong, "{name} {email} {password}");
+    }
+    assert_eq!(backend.lock().unwrap().accounts.len(), 1);
+}
+
+#[test]
+fn a_known_email_leads_to_signing_in_with_what_was_typed() {
+    let (_backend, mut rt) = start();
+    rt.update(|s, a| s.join(a, true));
+    type_account(&mut rt, "An", "demo@digires.eu", "demo1234");
+    rt.update(|s, a| s.register(a));
+    until(&mut rt, |s| !s.signing_in);
+    let s = rt.state();
+    assert_eq!(
+        (s.fault, &s.sign_in_error, s.name.as_str()),
+        (Some((Entry::Email, TAKEN)), &None, "An")
+    );
+    press(&mut rt, "sign-in-instead");
+    press(&mut rt, "submit");
+    until(&mut rt, |s| s.screen == Screen::Environments);
+}
+
+#[test]
+fn an_account_that_was_made_without_an_answer_is_not_said_to_be_refused() {
+    let (backend, mut rt) = start();
+    rt.update(|s, a| s.join(a, true));
+    type_account(&mut rt, "An", "an@example.com", "longenough");
+    backend.lock().unwrap().silent = true;
+    rt.update(|s, a| s.register(a));
+    until(&mut rt, |s| !s.signing_in);
+    assert_eq!(rt.state().sign_in_error, Some(NOT_SURE.into()));
+    rt.update(|s, a| s.register(a));
+    until(&mut rt, |s| !s.signing_in);
+    assert_eq!(rt.state().fault, Some((Entry::Email, TAKEN)));
+}
+
 #[test]
 fn a_wrong_password_is_said_and_can_be_put_right() {
     let (_backend, mut rt) = start();
@@ -529,7 +620,10 @@ fn a_backend_that_is_not_there_is_said() {
     );
     crate::setup(&mut rt);
     until(&mut rt, |s| s.screen == Screen::SignIn);
-    rt.update(|s, a| s.sign_in(a));
+    rt.update(|s, a| {
+        s.use_demo(a);
+        s.sign_in(a);
+    });
     until(&mut rt, |s| s.sign_in_error.is_some());
     assert!(rt.state().sign_in_error.as_ref().unwrap().contains("can't be reached"));
     assert!(!rt.state().fields_wrong);
