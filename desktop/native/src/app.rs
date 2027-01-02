@@ -19,6 +19,7 @@ use crate::experiments::Experiments;
 use crate::manage::{Question, Target, Task};
 use crate::map::{Hit, Site, SiteMap, Stage};
 use crate::places::{Geocoder, NOMINATIM, Place};
+use crate::profiles::Filling;
 use crate::schedules::Schedules;
 use crate::shapes::{LonLat, point};
 
@@ -277,6 +278,7 @@ pub struct App {
     session: u64,
     /// Each thread that sends or saves a file has a copy, for as long as it does.
     files: Arc<()>,
+    pub filling: Filling,
 }
 
 /// A building of the site as a place to go to.
@@ -319,6 +321,7 @@ impl App {
             visit: 0,
             session: 0,
             files: Arc::default(),
+            filling: None,
         }
     }
 
@@ -433,6 +436,7 @@ impl App {
 
     fn show_sign_in(&mut self, a: &mut Act) {
         self.session += 1;
+        self.filling = None;
         self.go(Screen::SignIn);
         a.focus("email:input");
     }

@@ -47,6 +47,9 @@ pub struct Profile {
     pub year: i32,
 }
 
+/// The building whose profile is on its way to the backend, and which of them.
+pub type Filling = Option<(i64, ProfileKind)>;
+
 /// Where a profile is taken from.
 pub enum Source {
     File(PathBuf),
@@ -79,11 +82,21 @@ impl Editor {
 impl App {
     pub fn ask_profiles(&mut self, building: i64) {
         let Some(e) = &mut self.editor else { return };
-        e.panel.profiles.insert(building, Loaded::Loading);
+        // What is known stays on the screen until it is read.
+        if !matches!(e.panel.profiles.get(&building), Some(Loaded::Ready(_))) {
+            e.panel.profiles.insert(building, Loaded::Loading);
+        }
+        let last = e.panel.reads.entry(building).or_default();
+        *last += 1;
+        let read = *last;
         self.work(
             move |api| api.profiles(building),
             move |s, a, answer| {
                 let Some(e) = &mut s.editor else { return };
+                // One that was asked before a profile was saved may not know of it.
+                if e.panel.reads.get(&building) != Some(&read) {
+                    return;
+                }
                 let known = match answer {
                     Ok(all) => Loaded::Ready(all),
                     Err(ApiError::SignedOut) => return s.session_ended(a),
@@ -140,41 +153,30 @@ impl App {
 
     /// Gives a building a profile. It takes the place of the one of the same year.
     pub fn set_profile(&mut self, building: i64, kind: ProfileKind, from: Source) {
-        let Some(e) = self.editor.as_mut().filter(|e| e.panel.filling.is_none()) else { return };
+        let Some(e) = self.editor.as_mut().filter(|_| self.filling.is_none()) else { return };
         let Some(name) = e.building(building).map(|b| b.name.clone()) else { return };
-        e.panel.filling = Some((building, kind));
+        self.filling = Some((building, kind));
         self.carry(
             move |api| api.set_profile(building, kind, &from),
             move |s, a, answer| {
-                // The person may have opened another environment.
-                let panel = s
-                    .editor
-                    .as_mut()
-                    .map(|e| &mut e.panel)
-                    .filter(|panel| panel.filling == Some((building, kind)));
+                s.filling = None;
                 let said = match answer {
                     Ok(made) => {
-                        let year = made.year;
-                        if let Some(panel) = panel {
-                            panel.filling = None;
-                            if let Some(Loaded::Ready(all)) = panel.profiles.get_mut(&building) {
-                                all.retain(|p| *p != made);
-                                all.push(made);
-                            }
-                        }
-                        let words = format!("{} of {name}, for {year}.", kind.name());
+                        let words = format!("{} of {name}, for {}.", kind.name(), made.year);
                         Toast::new(Tone::Success, words).title("Profile saved")
                     }
                     Err(ApiError::SignedOut) => return s.session_ended(a),
                     Err(why) => {
-                        if let Some(panel) = panel {
-                            panel.filling = None;
-                        }
                         let title = why.title(UNSAVED);
                         Toast::new(Tone::Danger, why.to_string()).title(title)
                     }
                 };
                 s.toasts.push(said);
+                // An error does not say that nothing was saved. The person may also have left the
+                // building, or come back to it, meanwhile.
+                if s.editor.as_ref().is_some_and(|e| e.building(building).is_some()) {
+                    s.ask_profiles(building);
+                }
             },
         );
     }

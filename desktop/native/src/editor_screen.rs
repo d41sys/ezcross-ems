@@ -12,6 +12,7 @@ use crate::manage::Target;
 use crate::map::SiteMap;
 use crate::map_screen;
 use crate::panel;
+use crate::profiles::Filling;
 use crate::screens::state_badge;
 use crate::shell::{self, RAIL};
 use crate::symbols::symbol;
@@ -64,7 +65,7 @@ pub fn frame_in(board: &mut BoardModel, canvas: Size, room: Rect) {
     board.glide_zoom(zoom / now, Point::new(still(from.x, to.x), still(from.y, to.y)), canvas);
 }
 
-pub fn editor(e: &Editor, cx: &Cx) -> El<App> {
+pub fn editor(e: &Editor, filling: Filling, cx: &Cx) -> El<App> {
     let canvas = shell::room(cx);
     let stage = match e.tab {
         Tab::Diagram => diagram(e, canvas, cx),
@@ -72,7 +73,8 @@ pub fn editor(e: &Editor, cx: &Cx) -> El<App> {
         Tab::Experiments => experiments_screen::page(e, canvas, LEFT - GAP, cx),
     };
     let stage = el().size(canvas.w, canvas.h).shrink(0.0).child(stage);
-    let stage = if e.tab == Tab::Experiments { stage } else { floats(e, canvas, stage, cx) };
+    let stage =
+        if e.tab == Tab::Experiments { stage } else { floats(e, filling, canvas, stage, cx) };
     stage
         .child(shell::rail(e, canvas.h, cx))
         .children(trouble(e, canvas, cx))
@@ -80,7 +82,7 @@ pub fn editor(e: &Editor, cx: &Cx) -> El<App> {
 }
 
 /// What floats on the diagram and on the map alike.
-fn floats(e: &Editor, canvas: Size, stage: El<App>, cx: &Cx) -> El<App> {
+fn floats(e: &Editor, filling: Filling, canvas: Size, stage: El<App>, cx: &Cx) -> El<App> {
     let beside = panel::shown(e);
     let right = GAP + if beside { panel::width(canvas) + GAP } else { 0.0 };
     let listed = e.panel.listed && e.chosen_building().is_none();
@@ -124,7 +126,7 @@ fn floats(e: &Editor, canvas: Size, stage: El<App>, cx: &Cx) -> El<App> {
         .child(does)
         .child(way.absolute().left(LEFT).bottom(GAP))
         .child(zoom(e, canvas, cx).absolute().right(right).bottom(GAP))
-        .children(beside.then(|| panel::panel(e, canvas, cx)))
+        .children(beside.then(|| panel::panel(e, filling, canvas, cx)))
 }
 
 /// What is done with the environment itself.

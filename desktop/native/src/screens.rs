@@ -28,7 +28,7 @@ pub fn view(s: &App, cx: &Cx) -> El<App> {
         Screen::Datasets => shell::window(s, datasets(s, cx), cx),
         Screen::Schedules => shell::window(s, schedules(s, cx), cx),
         Screen::Diagram => match &s.editor {
-            Some(e) => shell::window(s, editor(e, cx), cx),
+            Some(e) => shell::window(s, editor(e, s.filling, cx), cx),
             None => el(),
         },
     };
