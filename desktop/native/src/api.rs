@@ -1,6 +1,7 @@
 //! The calls the app makes to the backend. Each one blocks: they are made on a thread
 //! (`App::work`), never in a handler.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -174,6 +175,39 @@ pub struct Changes {
     pub total: usize,
 }
 
+/// A file that runs are made with.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Dataset {
+    pub id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    /// `DEMAND`, `PV`, `WEATHER`, `TARIFF` or `OTHER`.
+    pub category: String,
+    pub file_size_bytes: u64,
+    /// Only the rows of a CSV file are counted.
+    pub row_count: Option<u64>,
+    /// What was read in the file.
+    #[serde(rename = "metadata_")]
+    known: Option<Value>,
+    pub created_at: String,
+}
+
+impl Dataset {
+    /// The first and the last date in the file, as they are written there.
+    pub fn dates(&self) -> Option<(&str, &str)> {
+        let of = |key| self.known.as_ref()?[key].as_str().filter(|date| !date.is_empty());
+        Some((of("first_date")?, of("last_date")?))
+    }
+}
+
+/// The first rows of a dataset.
+#[derive(Debug, PartialEq)]
+pub struct Preview {
+    pub columns: Vec<String>,
+    /// Each has a value for every column.
+    pub rows: Vec<Vec<String>>,
+}
+
 /// `words` as they are written in an address.
 pub fn quoted(words: &str) -> String {
     let mut out = String::with_capacity(words.len());
@@ -316,8 +350,30 @@ fn reason(body: &str, status: StatusCode) -> String {
             let words: Vec<&str> = list.iter().filter_map(|e| e["msg"].as_str()).collect();
             words.join(". ")
         }
+        // A dataset is not deleted while something uses it.
+        Ok(detail) if detail["references"].is_array() => used(&detail["references"]),
         _ => format!("The server answered with an error ({}).", status.as_u16()),
     }
+}
+
+/// What uses a thing, the first ones by their name.
+fn used(references: &Value) -> String {
+    const NAMED: usize = 3;
+    let all = references.as_array().map_or(&[][..], Vec::as_slice);
+    let name = |one: &Value| match one["name"].as_str() {
+        Some(name) => name.to_string(),
+        None => {
+            let kind = one["entity_type"].as_str().unwrap_or_default().replace('_', " ");
+            format!("{kind} {}", one["entity_id"])
+        }
+    };
+    let mut names: Vec<String> = all.iter().take(NAMED).map(name).collect();
+    if all.len() > NAMED {
+        names.push(format!("{} more", all.len() - NAMED));
+    }
+    let last = names.pop().unwrap_or_default();
+    let names = if names.is_empty() { last } else { format!("{} and {last}", names.join(", ")) };
+    format!("It is used by {names}.")
 }
 
 fn read<T: DeserializeOwned>(answer: &str) -> Result<T, ApiError> {
@@ -603,6 +659,30 @@ impl Api {
     /// The changes that `query` asks for, the newest first.
     pub fn activity(&self, query: &str) -> Result<Changes, ApiError> {
         self.call(Method::GET, &format!("/activity?{query}"), None)
+    }
+
+    pub fn datasets(&self) -> Result<Vec<Dataset>, ApiError> {
+        self.call(Method::GET, "/datasets", None)
+    }
+
+    pub fn preview(&self, dataset: i64) -> Result<Preview, ApiError> {
+        #[derive(Deserialize)]
+        struct Answer {
+            columns: Vec<String>,
+            rows: Vec<HashMap<String, String>>,
+        }
+        let path = format!("/datasets/{dataset}/preview?rows=50");
+        let Answer { columns, rows } = self.call(Method::GET, &path, None)?;
+        let values = |row: &HashMap<String, String>| {
+            columns.iter().map(|name| row.get(name).cloned().unwrap_or_default()).collect()
+        };
+        let rows = rows.iter().map(values).collect();
+        Ok(Preview { columns, rows })
+    }
+
+    /// Refused while something uses it.
+    pub fn remove_dataset(&self, id: i64) -> Result<(), ApiError> {
+        self.remove("Dataset", &format!("/datasets/{id}"))
     }
 
     pub fn results(&self, experiment: i64) -> Result<Results, ApiError> {

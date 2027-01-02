@@ -135,25 +135,11 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
                 Some(first) => first.into(),
                 None => format!("{} {rest}", experiments(runs)),
             };
-            let named = col()
-                .w_full()
-                .pad_xy(PART, NEAR)
-                .radius(8.0)
-                .fill(cx.theme().colors.sunken)
-                .child(ui::note(what, cx))
-                .child(ui::name(name.clone(), cx).max_lines(2).tooltip_when_cut());
-            (
-                ui::Dialog {
-                    key: "delete-question",
-                    name: title,
-                    about: "It can't be brought back.",
-                    glyph: "trash",
-                    danger: true,
-                    first: "close-question",
-                },
-                col().gap(PART).child(named).child(ui::prose(words, cx)),
-                Button::new("do-it", title.trim_end_matches('?')).danger(true),
-            )
+            deleting(title, what, name, words, cx)
+        }
+        Task::DeleteDataset { name, .. } => {
+            let words = "It is only deleted when no forecast, experiment or schedule uses it.";
+            deleting("Delete dataset?", "Dataset", name, words.into(), cx)
         }
     };
     // A copy is made without the person: closing the dialog does not stop it.
@@ -165,6 +151,33 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
     let body = col().gap(PART + 4.0).child(body).children(refused);
     let buttons = [ui::second_button(cancel, cx), ui::button(go, cx)];
     Some(dialog.build(body, buttons, cx, App::close_question))
+}
+
+/// The question whether to delete `what` of this name, and the button that does.
+fn deleting(
+    title: &'static str,
+    what: &str,
+    name: &str,
+    words: String,
+    cx: &Cx,
+) -> (ui::Dialog<'static>, El<App>, Button<App>) {
+    let named = col()
+        .w_full()
+        .pad_xy(PART, NEAR)
+        .radius(8.0)
+        .fill(cx.theme().colors.sunken)
+        .child(ui::note(what, cx))
+        .child(ui::name(name, cx).max_lines(2).tooltip_when_cut());
+    let dialog = ui::Dialog {
+        key: "delete-question",
+        name: title,
+        about: "It can't be brought back.",
+        glyph: "trash",
+        danger: true,
+        first: "close-question",
+    };
+    let button = Button::new("do-it", title.trim_end_matches('?')).danger(true);
+    (dialog, col().gap(PART).child(named).child(ui::prose(words, cx)), button)
 }
 
 fn experiments(runs: &Loaded<usize>) -> String {

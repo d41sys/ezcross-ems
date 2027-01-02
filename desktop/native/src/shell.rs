@@ -78,6 +78,8 @@ fn bar(s: &App, cx: &Cx) -> El<App> {
     let home = place("home", "Home", Builtin::Home.into(), home);
     let log = (Screen::Activity, Leave::Activity);
     let log = place("activity", "Activity", art("history"), log);
+    let files = (Screen::Datasets, Leave::Datasets);
+    let files = place("datasets", "Datasets", art("database"), files);
     let opened = open.map(|e| {
         let close = ui::tool("close", "Close", Builtin::Close, cx, |b| {
             b.on_press(|s: &mut App, a| s.leave_when_saved(a, Leave::Environments))
@@ -103,6 +105,7 @@ fn bar(s: &App, cx: &Cx) -> El<App> {
         .child(el().size(1.0, 14.0).shrink(0.0).fill(t.colors.line_strong))
         .child(home)
         .child(log)
+        .child(files)
         .children(opened)
         .child(el().grow(1.0))
         .child(account(s, cx))

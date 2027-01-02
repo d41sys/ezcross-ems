@@ -29,7 +29,7 @@ struct Backend {
     silent: bool,
     /// A copy is not made while this is on.
     holds_copies: bool,
-    /// What has this in its path is done, and not answered while this is so.
+    /// What has this in its method and path is done, and not answered while this is so.
     holds: Option<&'static str>,
     /// How many answers were held.
     held: usize,
@@ -45,6 +45,9 @@ struct Backend {
     changes: Vec<Value>,
     /// What was asked of the activity log.
     asked: Vec<String>,
+    datasets: Vec<Value>,
+    /// What uses every dataset.
+    uses: Vec<Value>,
 }
 
 type Shared = Arc<Mutex<Backend>>;
@@ -72,6 +75,9 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         let skip = query.strip_prefix("skip=").unwrap().split('&').next().unwrap();
         let page: Vec<_> = b.changes.iter().skip(skip.parse().unwrap()).take(25).collect();
         return (200, json!({ "items": page, "total": b.changes.len() }));
+    }
+    if let Some(rest) = path.strip_prefix("/api/v1/datasets") {
+        return dataset(b, method, rest);
     }
     // The copy has the site of the original.
     let path = &path.replace("/environments/8", "/environments/7");
@@ -214,6 +220,33 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
     }
 }
 
+/// What is asked of the datasets: all of them, or `/3` and `/3/preview`.
+fn dataset(b: &mut Backend, method: &str, rest: &str) -> (u16, Value) {
+    let Some(id) = rest.split('/').nth(1).and_then(|id| id.parse::<i64>().ok()) else {
+        return (200, b.datasets.clone().into());
+    };
+    let Some(at) = b.datasets.iter().position(|d| d["id"] == id) else {
+        return (404, json!({ "detail": "Dataset not found" }));
+    };
+    match method {
+        "DELETE" if !b.uses.is_empty() => {
+            (409, json!({ "detail": { "message": "Pass force=true", "references": b.uses } }))
+        }
+        "DELETE" => {
+            b.datasets.remove(at);
+            (204, Value::Null)
+        }
+        _ if b.datasets[at]["name"] == "no-header.csv" => {
+            (200, json!({ "columns": [], "rows": [{}] }))
+        }
+        _ => (
+            200,
+            json!({ "id": id, "name": "x", "total_rows": 1, "columns": ["time", "kW"],
+                "rows": [{ "kW": format!("{id}.5"), "time": "00:00" }] }),
+        ),
+    }
+}
+
 /// What is asked of one community: `3`, `3/buildings` or `3/buildings/1`.
 fn community(b: &mut Backend, method: &str, rest: &str, body: &Value) -> (u16, Value) {
     let mut ids = rest.split('/').filter_map(|part| part.parse::<i64>().ok());
@@ -278,7 +311,8 @@ fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
         }
         answer
     };
-    let holds = || backend.lock().unwrap().holds.is_some_and(|part| path.contains(part));
+    let asked = format!("{method} {path}");
+    let holds = || backend.lock().unwrap().holds.is_some_and(|part| asked.contains(part));
     if holds() {
         backend.lock().unwrap().held += 1;
         while holds() {
@@ -321,6 +355,8 @@ fn start() -> (Shared, Runtime<App>) {
         lists: 0,
         changes: Vec::new(),
         asked: Vec::new(),
+        datasets: Vec::new(),
+        uses: Vec::new(),
     }));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
@@ -1773,4 +1809,162 @@ fn changes_are_chosen_by_the_environments_there_are_now() {
     assert_eq!(rt.state().activity.environment, None, "it was deleted");
     log_read(&mut rt);
     assert_eq!(backend.lock().unwrap().asked.last().unwrap(), "skip=0&limit=25");
+}
+
+fn file(id: i64, name: &str) -> Value {
+    json!({ "id": id, "name": name, "description": null, "category": "DEMAND",
+        "file_size_bytes": 2048, "row_count": 8760,
+        "metadata_": { "first_date": "2024-01-01 00:00", "last_date": "2024-12-31 23:00" },
+        "created_at": format!("2026-12-0{id}T10:00:00") })
+}
+
+fn datasets_read(rt: &mut Runtime<App>) {
+    until(rt, |s| matches!(s.datasets.all, Loaded::Ready(_)) && !s.datasets.reading);
+}
+
+fn names(s: &App) -> Vec<&str> {
+    s.datasets.found().iter().map(|d| d.name.as_str()).collect()
+}
+
+fn first_rows(s: &App) -> Option<&Vec<Vec<String>>> {
+    match &s.datasets.preview {
+        Loaded::Ready(preview) => Some(&preview.rows),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_dataset_is_looked_at_and_is_deleted_when_nothing_uses_it() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "old.csv"), file(2, "new.csv")];
+    press(&mut rt, "datasets");
+    datasets_read(&mut rt);
+    assert_eq!(names(rt.state()), ["new.csv", "old.csv"], "the newest is first");
+    press(&mut rt, "dataset-1");
+    until(&mut rt, |s| first_rows(s).is_some());
+    assert_eq!(first_rows(rt.state()).unwrap(), &[["00:00", "1.5"]], "in the order of the columns");
+    let dates = rt.state().datasets.chosen().unwrap().dates();
+    assert_eq!(dates, Some(("2024-01-01 00:00", "2024-12-31 23:00")));
+
+    let uses = |names: &[Option<&str>]| {
+        let all = names.iter().enumerate();
+        let all = all.map(
+            |(i, name)| json!({ "entity_type": "forecast_task", "entity_id": i, "name": name }),
+        );
+        backend.lock().unwrap().uses = all.collect();
+    };
+    for (used, said) in [
+        (vec![Some("Roof")], "It is used by Roof."),
+        (vec![Some("Roof"), None], "It is used by Roof and forecast task 1."),
+        (vec![Some("Roof"); 5], "It is used by Roof, Roof, Roof and 2 more."),
+    ] {
+        uses(&used);
+        rt.update(|s, _| s.ask_to_delete_dataset());
+        answered(&mut rt);
+        let why = rt.state().question.as_ref().unwrap().error.as_deref();
+        assert_eq!(why, Some(said));
+    }
+    assert_eq!(names(rt.state()).len(), 2);
+
+    uses(&[]);
+    answered(&mut rt);
+    assert!(rt.state().question.is_none());
+    assert_eq!(rt.state().datasets.chosen, None, "the list is shown again");
+    assert_eq!(names(rt.state()), ["new.csv"]);
+}
+
+#[test]
+fn a_dataset_whose_deletion_was_not_answered_can_be_deleted_again() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "old.csv")];
+    rt.update(|s, a| s.open_dataset(a, 1));
+    datasets_read(&mut rt);
+    until(&mut rt, |s| first_rows(s).is_some());
+    rt.update(|s, _| s.ask_to_delete_dataset());
+    backend.lock().unwrap().silent = true;
+    answered(&mut rt);
+    assert!(rt.state().question.as_ref().unwrap().error.is_some());
+    // The backend has it no more by now.
+    answered(&mut rt);
+    assert!(rt.state().question.is_none());
+    assert!(names(rt.state()).is_empty());
+}
+
+#[test]
+fn a_deleted_dataset_does_not_come_back_with_a_list_read_before() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "old.csv"), file(2, "new.csv")];
+    rt.update(|s, a| s.open_dataset(a, 1));
+    datasets_read(&mut rt);
+    backend.lock().unwrap().holds = Some("GET /api/v1/datasets");
+    rt.update(|s, _| s.read_datasets());
+    until(&mut rt, |_| backend.lock().unwrap().held == 1);
+    rt.update(|s, _| s.ask_to_delete_dataset());
+    answered(&mut rt);
+    backend.lock().unwrap().holds = None;
+    datasets_read(&mut rt);
+    assert_eq!(names(rt.state()), ["new.csv"]);
+}
+
+#[test]
+fn a_file_without_column_names_has_no_rows_to_show() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "no-header.csv")];
+    rt.update(|s, a| s.open_dataset(a, 1));
+    datasets_read(&mut rt);
+    until(&mut rt, |s| first_rows(s).is_some());
+    rt.frame();
+    assert!(rt.rect_of("preview-empty").is_some());
+}
+
+#[test]
+fn the_rows_of_the_dataset_that_was_left_are_dropped() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "old.csv"), file(2, "new.csv")];
+    rt.update(|s, a| s.leave_when_saved(a, Leave::Datasets));
+    datasets_read(&mut rt);
+    backend.lock().unwrap().holds = Some("/datasets/1/");
+    rt.update(|s, _| s.look_at_dataset(1));
+    until(&mut rt, |_| backend.lock().unwrap().held == 1);
+    rt.update(|s, _| s.look_at_dataset(2));
+    until(&mut rt, |s| first_rows(s).is_some());
+    backend.lock().unwrap().holds = None;
+    let sent = Instant::now();
+    until(&mut rt, |_| sent.elapsed() > Duration::from_millis(100));
+    assert_eq!(first_rows(rt.state()).unwrap(), &[["00:00", "2.5"]]);
+}
+
+#[test]
+fn datasets_that_could_not_be_read_are_read_again_and_end_with_the_session() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(500);
+    rt.update(|s, a| s.leave_when_saved(a, Leave::Datasets));
+    until(&mut rt, |s| matches!(s.datasets.all, Loaded::Failed(_)));
+    backend.lock().unwrap().refuses = None;
+    rt.update(|s, _| s.read_datasets());
+    datasets_read(&mut rt);
+    backend.lock().unwrap().refuses = Some(401);
+    rt.update(|s, _| s.read_datasets());
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+}
+
+#[test]
+fn the_log_opens_a_dataset_and_says_when_it_is_gone() {
+    let (backend, mut rt) = opened();
+    {
+        let mut b = backend.lock().unwrap();
+        b.changes = vec![change("dataset", 1), change("dataset", 9)];
+        b.datasets = vec![file(1, "old.csv")];
+    }
+    let mut open = |key: &str| {
+        rt.update(|s, a| s.leave_when_saved(a, Leave::Activity));
+        log_read(&mut rt);
+        press(&mut rt, key);
+        datasets_read(&mut rt);
+        rt.frame();
+        let gone = rt.rect_of("dataset-gone").is_some();
+        (rt.state().datasets.chosen().map(|d| d.id), gone)
+    };
+    assert_eq!(open("change-dataset-1"), (Some(1), false));
+    assert_eq!(open("change-dataset-9"), (None, true));
 }

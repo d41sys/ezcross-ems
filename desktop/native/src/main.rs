@@ -8,6 +8,8 @@ mod activity_screen;
 mod api;
 mod app;
 mod compare;
+mod datasets;
+mod datasets_screen;
 mod details;
 mod diagram;
 mod editor_screen;
