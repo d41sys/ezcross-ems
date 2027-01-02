@@ -9,12 +9,13 @@ It looks like the web app: the same colours, sizes, pictures and places of thing
 It signs in, lists the environments, and makes, copies, renames, publishes and deletes them. It
 opens, edits and saves the network diagram of one. It shows the same site on a map with its
 buildings raised, where buildings are found, placed, moved and added. A panel over both says what a
-building is and which energy assets it has, changes them, and deletes the building. The panel also
-makes, changes and deletes energy communities. Its activity log says what changed, by day. It lists
+building is and which energy assets it has, changes them, and deletes the building. It gives the
+building a year of hourly demand or PV from a CSV file or a dataset. The panel also makes, changes
+and deletes energy communities. Its activity log says what changed, by day. It lists
 the datasets, uploads and downloads them, shows the first rows of one, and deletes one that nothing
 uses. It lists the schedules with their latest runs, and pauses, resumes and deletes them. It runs
 the rule-based simulation of a building or of a community, shows what came of it, and puts up to
-three of them side by side. The rest (profiles, making schedules, a community's own parameters, the
+three of them side by side. The rest (forecasts as profiles, making schedules, a community's own parameters, the
 editor's own runs, archive, agent) is in the web app only.
 
 It runs on macOS only: the map is drawn with Metal.
@@ -51,6 +52,8 @@ cargo test                                   # no backend needed
   The community optimiser of the web app is another calculation.
 - `src/activity.rs` reads the activity log, 25 changes at a time. Its days are those of the computer's
   clock. Only what has a screen here can be opened from it: an environment, or an experiment in one.
+- `src/profiles.rs` gives a building its hourly profiles. Only the web app's runs use them so far: the
+  simulation that experiments here run estimates demand and solar.
 - `src/compare.rs` puts experiments side by side. It calls none the best when they are of other
   buildings or periods, or when a grid limit held energy back or may have: the backend's shares are
   too high then (#570).

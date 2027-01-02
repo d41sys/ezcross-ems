@@ -12,6 +12,7 @@ use weft_kit::{Toast, Tone};
 use crate::api::{ApiError, Dataset, Preview, unheard_of};
 use crate::app::{App, Leave, Loaded, Screen};
 use crate::manage::{LONGEST_NAME, Question, Task, cut};
+use crate::profiles;
 
 /// The kinds of datasets: what the backend calls them, and their name here.
 pub const KINDS: [(&str, &str); 5] = [
@@ -25,10 +26,16 @@ pub const KINDS: [(&str, &str); 5] = [
 /// The place of `OTHER` in [`KINDS`].
 const OTHER: usize = KINDS.len() - 1;
 
-/// The files that the backend reads.
-const READS: [&str; 2] = ["csv", "json"];
-/// The backend's `MAX_FILE_SIZE`, in bytes.
-const MOST: u64 = 50 * 1024 * 1024;
+/// The files that the backend takes somewhere.
+pub struct Takes {
+    pub words: &'static str,
+    pub kinds: &'static [&'static str],
+    /// The size of the largest one, in MB.
+    pub most: u64,
+}
+
+/// As the backend's `MAX_FILE_SIZE` has it.
+const TAKES: Takes = Takes { words: "a CSV or a JSON file", kinds: &["csv", "json"], most: 50 };
 
 /// What the list can be put in order by.
 pub const ORDERS: [&str; 5] = ["Newest", "Oldest", "Name A–Z", "Name Z–A", "Most rows"];
@@ -71,17 +78,17 @@ impl Upload {
 }
 
 /// The size of a file that can be uploaded, or why it can not be.
-fn weigh(file: &Path) -> Result<u64, String> {
+pub fn weigh(file: &Path, takes: &Takes) -> Result<u64, String> {
     let kind = file.extension().unwrap_or_default().to_ascii_lowercase();
-    if !READS.iter().any(|read| kind == *read) {
-        return Err("Choose a CSV or a JSON file.".into());
+    if !takes.kinds.iter().any(|read| kind == *read) {
+        return Err(format!("Choose {}.", takes.words));
     }
     let known = file.metadata().map_err(|why| format!("The file can't be read: {why}."))?;
     if !known.is_file() {
         return Err("Choose a file, not a folder.".into());
     }
-    if known.len() > MOST {
-        return Err("The file is larger than 50 MB.".into());
+    if known.len() > takes.most * 1024 * 1024 {
+        return Err(format!("The file is larger than {} MB.", takes.most));
     }
     Ok(known.len())
 }
@@ -220,14 +227,17 @@ impl App {
 
     /// Lets the person choose the file to upload.
     pub fn browse(&mut self, a: &mut Act) {
-        a.open_panel("dataset", OpenOptions::new().title("Choose a file").extensions(READS));
+        a.open_panel(
+            "dataset",
+            OpenOptions::new().title("Choose a file").extensions(TAKES.kinds.iter().copied()),
+        );
     }
 
     /// Takes the file that the person chose or dropped, and names the dataset after it.
     pub fn take_files(&mut self, a: &mut Act, files: &[PathBuf]) {
         let Some(upload) = self.upload() else { return };
         let one = match files {
-            [file] => weigh(file).map(|size| (file, size)),
+            [file] => weigh(file, &TAKES).map(|size| (file, size)),
             _ => Err("Choose one file at a time.".into()),
         };
         let error = match one {
@@ -262,6 +272,9 @@ impl App {
         match (choice.kind, choice.paths.as_slice()) {
             // The panel was closed.
             (_, []) => {}
+            (PanelKind::Open, [file, ..]) if choice.tag == profiles::PANEL => {
+                self.take_profile(file.clone());
+            }
             (PanelKind::Open, files) => self.take_files(a, files),
             (PanelKind::Save, [to, ..]) => {
                 let id = choice.tag.parse().expect("a save panel is tagged with a dataset");
@@ -355,7 +368,7 @@ mod tests {
 
     fn dataset(id: i64, name: &str, kind: &str, rows: Option<u64>) -> Dataset {
         serde_json::from_value(serde_json::json!({ "id": id, "name": name, "description": null,
-            "category": kind, "file_size_bytes": 10, "row_count": rows, "metadata_": null,
+            "category": kind, "file_type": "CSV", "file_size_bytes": 10, "row_count": rows, "metadata_": null,
             "created_at": "2026-12-05T10:00:00" }))
         .unwrap()
     }

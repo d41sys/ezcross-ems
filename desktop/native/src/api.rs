@@ -16,6 +16,7 @@ use ureq::Body;
 use ureq::http::{Method, Request, Response, StatusCode};
 
 use crate::activity;
+use crate::profiles::{Profile, ProfileKind, Source};
 use crate::shapes::LonLat;
 
 /// The most the backend gives in one answer to a list.
@@ -199,6 +200,8 @@ pub struct Dataset {
     pub description: Option<String>,
     /// `DEMAND`, `PV`, `WEATHER`, `TARIFF` or `OTHER`.
     pub category: String,
+    /// `CSV` or `JSON`.
+    pub file_type: String,
     pub file_size_bytes: u64,
     /// Only the rows of a CSV file are counted.
     pub row_count: Option<u64>,
@@ -221,34 +224,36 @@ pub struct NewDataset {
     pub description: String,
 }
 
-impl NewDataset {
-    /// The form that the backend takes it in, and the type of that form.
-    fn form(&self) -> io::Result<(String, Vec<u8>)> {
-        let mut file = File::open(&self.file)?;
-        // Nobody can write a file that has it.
-        let mark = unheard_of();
-        let size = file.metadata()?.len() as usize;
-        let mut form = Vec::with_capacity(size + self.description.len() + 1024);
-        let head =
-            |about: &str| format!("--{mark}\r\ncontent-disposition: form-data; {about}\r\n\r\n");
-        let words = [
-            ("name", &*self.name),
-            ("category", self.category),
-            ("description", &self.description),
-        ];
-        for (name, what) in words.into_iter().filter(|(_, what)| !what.is_empty()) {
-            form.extend_from_slice(head(&format!("name=\"{name}\"")).as_bytes());
-            form.extend_from_slice(what.as_bytes());
-            form.extend_from_slice(b"\r\n");
-        }
-        // As a browser writes a name in a form.
-        let name = self.file.file_name().unwrap_or_default().to_string_lossy();
-        let name = name.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
-        form.extend_from_slice(head(&format!("name=\"file\"; filename=\"{name}\"")).as_bytes());
-        file.read_to_end(&mut form)?;
-        form.extend_from_slice(format!("\r\n--{mark}--\r\n").as_bytes());
-        Ok((format!("multipart/form-data; boundary={mark}"), form))
+/// The type of a form, and the form.
+type Form = (String, Vec<u8>);
+
+/// The form that the backend takes a file in. `words` go with it, those that are not empty.
+fn form(words: &[(&str, &str)], name: &str, size: usize, mut file: impl Read) -> io::Result<Form> {
+    // Nobody can write a file that has it.
+    let mark = unheard_of();
+    let room: usize = words.iter().map(|(_, what)| what.len()).sum();
+    let mut form = Vec::with_capacity(size + room + 1024);
+    let head = |about: &str| format!("--{mark}\r\ncontent-disposition: form-data; {about}\r\n\r\n");
+    for (name, what) in words.iter().filter(|(_, what)| !what.is_empty()) {
+        form.extend_from_slice(head(&format!("name=\"{name}\"")).as_bytes());
+        form.extend_from_slice(what.as_bytes());
+        form.extend_from_slice(b"\r\n");
     }
+    // As a browser writes a name in a form.
+    let name = name.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
+    form.extend_from_slice(head(&format!("name=\"file\"; filename=\"{name}\"")).as_bytes());
+    file.read_to_end(&mut form)?;
+    form.extend_from_slice(format!("\r\n--{mark}--\r\n").as_bytes());
+    Ok((format!("multipart/form-data; boundary={mark}"), form))
+}
+
+fn form_of(file: &Path, words: &[(&str, &str)]) -> Result<Form, ApiError> {
+    let read = || {
+        let open = File::open(file)?;
+        let size = open.metadata()?.len() as usize;
+        form(words, &file.file_name().unwrap_or_default().to_string_lossy(), size, open)
+    };
+    read().map_err(|why| ApiError::Refused(format!("The file can't be read: {why}.")))
 }
 
 impl Dataset {
@@ -763,6 +768,27 @@ impl Api {
         self.ask(Method::PUT, &path, Some(&body)).map(drop)
     }
 
+    pub fn profiles(&self, building: i64) -> Result<Vec<Profile>, ApiError> {
+        self.call(Method::GET, &format!("/buildings/{building}/profiles"), None)
+    }
+
+    pub fn set_profile(
+        &self,
+        building: i64,
+        kind: ProfileKind,
+        from: &Source,
+    ) -> Result<Profile, ApiError> {
+        let (of, form) = match from {
+            Source::File(file) => form_of(file, &[])?,
+            Source::Dataset(id) => {
+                let file = self.download(*id)?;
+                form(&[], "dataset.csv", file.len(), &*file).expect("memory can be read")
+            }
+        };
+        let path = format!("/buildings/{building}/profiles/{}", kind.word());
+        read(&self.send(PATIENCE_FOR_FILES, Method::POST, &path, &of, &form)?.text()?)
+    }
+
     pub fn add_asset(&self, environment: i64, asset: &Value) -> Result<Asset, ApiError> {
         self.call(Method::POST, &format!("/environments/{environment}/assets"), Some(asset))
     }
@@ -815,9 +841,9 @@ impl Api {
     }
 
     pub fn add_dataset(&self, new: &NewDataset) -> Result<Dataset, ApiError> {
-        let (kind, form) = new
-            .form()
-            .map_err(|why| ApiError::Refused(format!("The file can't be read: {why}.")))?;
+        let words =
+            [("name", &*new.name), ("category", new.category), ("description", &new.description)];
+        let (kind, form) = form_of(&new.file, &words)?;
         read(&self.send(PATIENCE_FOR_FILES, Method::POST, "/datasets", &kind, &form)?.text()?)
     }
 

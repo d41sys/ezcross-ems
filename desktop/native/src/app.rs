@@ -364,26 +364,39 @@ impl App {
         ask: impl FnOnce(&Api) -> T + Send + 'static,
         then: impl FnOnce(&mut App, &mut Act, T) + Send + 'static,
     ) {
+        self.ask_aside(ask, |s, a, answer| {
+            if let Some(answer) = answer {
+                then(s, a, answer);
+            }
+        });
+    }
+
+    /// Calls `then` once `ask` is over, without the answer when this session is over too.
+    fn ask_aside<T: Send + 'static>(
+        &self,
+        ask: impl FnOnce(&Api) -> T + Send + 'static,
+        then: impl FnOnce(&mut App, &mut Act, Option<T>) + Send + 'static,
+    ) {
         let link = self.link.clone().expect("`start` runs before anything asks");
         let (api, session) = (self.api.clone(), self.session);
         std::thread::spawn(move || {
             let answer = ask(&api);
             link.send(move |s, a| {
-                if s.session == session {
-                    then(s, a, answer);
-                }
+                let answer = (s.session == session).then_some(answer);
+                then(s, a, answer);
             });
         });
     }
 
-    /// Like `work_anywhere`, to send or save a file: the app asks before it ends without it.
+    /// Like `work_anywhere`, to send or save a file: the app asks before it ends or the person signs
+    /// out without it.
     pub fn carry<T: Send + 'static>(
         &self,
         ask: impl FnOnce(&Api) -> T + Send + 'static,
         then: impl FnOnce(&mut App, &mut Act, T) + Send + 'static,
     ) {
         let file = self.files.clone();
-        self.work_anywhere(
+        self.ask_aside(
             move |api| {
                 let _file = file;
                 ask(api)
@@ -392,7 +405,9 @@ impl App {
                 if !s.has_files() {
                     s.question.take_if(|q| matches!(q.task, Task::Stop { .. }));
                 }
-                then(s, a, answer);
+                if let Some(answer) = answer {
+                    then(s, a, answer);
+                }
             },
         );
     }
@@ -402,7 +417,7 @@ impl App {
         Arc::strong_count(&self.files) > 1
     }
 
-    /// The app may end without the files that are sent or saved now.
+    /// The person goes on without the files that are sent or saved now.
     pub fn forget_files(&mut self) {
         self.files = Arc::default();
     }
@@ -934,7 +949,7 @@ impl App {
             form.leaving = Some(to);
             return false;
         }
-        if matches!(to, Leave::Close | Leave::Quit) && self.has_files() {
+        if matches!(to, Leave::Close | Leave::Quit | Leave::SignIn) && self.has_files() {
             self.ask_to_stop(to);
             return false;
         }

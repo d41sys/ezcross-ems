@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,7 @@ use crate::details::{Address, Field, KINDS};
 use crate::experiments::Subject;
 use crate::manage::{Target, Task};
 use crate::places::Geocoder;
+use crate::profiles::{PANEL, ProfileKind, Source};
 
 /// The app's backend, and the geocoder.
 struct Backend {
@@ -27,6 +28,8 @@ struct Backend {
     assets: Vec<Value>,
     /// The street address that each building was given.
     addresses: Vec<(i64, String)>,
+    /// The profiles of every building.
+    profiles: Vec<Value>,
     /// The status of every answer, when they are all refusals.
     refuses: Option<u16>,
     /// It does what it is asked next, and does not answer.
@@ -107,6 +110,21 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
         };
         b.buildings.remove(at);
         return (204, Value::Null);
+    }
+    if let ("GET", Some(_)) = (method, building("/profiles")) {
+        return (200, b.profiles.clone().into());
+    }
+    for kind in ["demand", "pv"] {
+        if let ("POST", Some(_)) = (method, building(&format!("/profiles/{kind}"))) {
+            b.form = body.as_str().unwrap().into();
+            if b.form.contains("short") {
+                return (422, json!({ "detail": "Expected 8,760 hours, found 2." }));
+            }
+            let made = json!({ "kind": kind, "year": 2025, "row_count": 8760 });
+            b.profiles.retain(|p| p != &made);
+            b.profiles.push(made.clone());
+            return (201, made);
+        }
     }
     if let ("PUT", Some(id)) = (method, building("/parameters")) {
         let address = body["parameters"]["identity.address"].as_str().unwrap();
@@ -388,6 +406,7 @@ fn start() -> (Shared, Runtime<App>) {
         buildings: vec![house(1, true), house(2, false)],
         assets: Vec::new(),
         addresses: Vec::new(),
+        profiles: Vec::new(),
         refuses: None,
         silent: false,
         holds_copies: false,
@@ -1903,7 +1922,7 @@ fn changes_are_chosen_by_the_environments_there_are_now() {
 
 fn file(id: i64, name: &str) -> Value {
     json!({ "id": id, "name": name, "description": null, "category": "DEMAND",
-        "file_size_bytes": 2048, "row_count": 8760,
+        "file_type": "CSV", "file_size_bytes": 2048, "row_count": 8760,
         "metadata_": { "first_date": "2024-01-01 00:00", "last_date": "2024-12-31 23:00" },
         "created_at": format!("2026-12-0{id}T10:00:00") })
 }
@@ -2192,6 +2211,113 @@ fn the_app_asks_before_it_ends_while_a_file_is_saved() {
     until(&mut rt, |s| s.datasets.saving.is_none());
     assert!(rt.update(|s, a| s.may_leave(a, Leave::Quit)));
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_building_gets_a_profile_from_a_file_or_a_dataset() {
+    let folder = folder("profile");
+    let [good, short, wrong] = [("good.csv", "a year"), ("short.csv", "short"), ("plan.pdf", "")]
+        .map(|(name, what)| {
+            let file = folder.join(name);
+            fs::write(&file, what).unwrap();
+            file
+        });
+    let (backend, mut rt) = opened();
+    {
+        let mut b = backend.lock().unwrap();
+        b.profiles = vec![json!({ "kind": "demand", "year": 2024, "row_count": 8760 })];
+        let mut sun = file(2, "sun.csv");
+        sun["category"] = "PV".into();
+        let mut plan = file(3, "plan.json");
+        plan["file_type"] = "JSON".into();
+        b.datasets = vec![file(1, "load.csv"), sun, plan];
+    }
+    let years = |s: &App, kind| s.editor.as_ref().unwrap().years(1, kind);
+    rt.update(|s, _| s.choose(Some(1)));
+    until(&mut rt, |s| years(s, ProfileKind::Demand).is_some());
+    assert_eq!(years(rt.state(), ProfileKind::Demand), Some(vec![2024]));
+    assert_eq!(years(rt.state(), ProfileKind::Pv), Some(vec![]));
+
+    let choose = |rt: &mut Runtime<App>, file: &Path| {
+        let paths = vec![file.to_path_buf()];
+        let choice = FileChoice { tag: PANEL.into(), kind: PanelKind::Open, paths };
+        rt.update(|s, a| {
+            s.toasts.clear();
+            s.browse_profile(a, 1, ProfileKind::Demand);
+            s.file_chosen(a, &choice);
+        });
+        until(rt, |s| !s.toasts.is_empty());
+        rt.tree().to_string()
+    };
+    assert!(choose(&mut rt, &wrong).contains("Choose a CSV file."));
+    assert!(choose(&mut rt, &short).contains("Expected 8,760 hours, found 2."));
+    assert_eq!(years(rt.state(), ProfileKind::Demand), Some(vec![2024]), "it stays as it was");
+    assert!(choose(&mut rt, &good).contains("for 2025"));
+    assert!(backend.lock().unwrap().form.contains("filename=\"good.csv\"\r\n\r\na year\r\n"));
+    choose(&mut rt, &good);
+    assert_eq!(years(rt.state(), ProfileKind::Demand), Some(vec![2025, 2024]));
+
+    rt.update(|s, _| s.pick_profile(Some(ProfileKind::Pv)));
+    let from = |s: &App| -> Vec<i64> {
+        let e = s.editor.as_ref().unwrap();
+        e.profile_datasets(ProfileKind::Pv).map(|d| d.id).collect()
+    };
+    until(&mut rt, |s| !from(s).is_empty());
+    assert_eq!(from(rt.state()), [2], "only the CSV files of PV");
+    rt.update(|s, _| s.set_profile(1, ProfileKind::Pv, Source::Dataset(2)));
+    until(&mut rt, |s| years(s, ProfileKind::Pv) == Some(vec![2025]));
+    assert!(backend.lock().unwrap().form.contains("time,kW\n00:00,2.5\n"));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_profile_is_saved_when_the_person_opens_something_else_meanwhile() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "load.csv")];
+    backend.lock().unwrap().holds = Some("POST /api/v1/buildings/1/profiles/demand");
+    rt.update(|s, a| {
+        s.set_profile(1, ProfileKind::Demand, Source::Dataset(1));
+        assert!(!s.may_leave(a, Leave::Quit), "quitting would lose the file");
+        s.close_question();
+        s.leave(a, Leave::Datasets);
+    });
+    backend.lock().unwrap().holds = None;
+    until(&mut rt, |s| !s.toasts.is_empty());
+    assert!(rt.tree().to_string().contains("Profile saved"));
+}
+
+#[test]
+fn signing_out_asks_first_while_a_file_is_sent() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "load.csv")];
+    backend.lock().unwrap().holds = Some("POST /api/v1/buildings/1/profiles/demand");
+    rt.update(|s, a| {
+        s.set_profile(1, ProfileKind::Demand, Source::Dataset(1));
+        s.leave_when_saved(a, Leave::SignIn);
+    });
+    rt.frame();
+    assert_eq!(rt.state().screen, Screen::Diagram);
+    assert!(rt.tree().to_string().contains("Sign out now?"));
+    rt.update(|s, a| s.do_it(a));
+    assert_eq!(rt.state().screen, Screen::SignIn);
+    assert!(rt.update(|s, a| s.may_leave(a, Leave::Quit)), "the person said so");
+    backend.lock().unwrap().holds = None;
+}
+
+#[test]
+fn the_question_goes_when_the_file_is_there_after_the_session_ended() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().datasets = vec![file(1, "load.csv")];
+    backend.lock().unwrap().holds = Some("POST /api/v1/buildings/1/profiles/demand");
+    rt.update(|s, a| {
+        s.set_profile(1, ProfileKind::Demand, Source::Dataset(1));
+        s.session_ended(a);
+        assert!(!s.may_leave(a, Leave::Quit));
+        assert!(s.question.is_some());
+    });
+    backend.lock().unwrap().holds = None;
+    until(&mut rt, |s| s.question.is_none());
+    assert!(rt.update(|s, a| s.may_leave(a, Leave::Quit)));
 }
 
 #[test]
