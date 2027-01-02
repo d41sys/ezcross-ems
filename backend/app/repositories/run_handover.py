@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import inspect, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstanceState
 
 from app.models.enums import SimulationStatus
 from app.models.environment_run import EnvironmentRun
@@ -23,14 +25,15 @@ def take_run(run: Experiment | Simulation | EnvironmentRun, task_id: str) -> Non
     """Let the worker of ``task_id`` write to the run for as long as it is its own."""
     if run.task_id not in (None, task_id):
         raise RunTakenError
-    inspect(run).info["task_id"] = task_id
+    state: InstanceState[Any] = inspect(run)
+    state.info["task_id"] = task_id
 
 
 async def lock_run(
     db: AsyncSession, run: Experiment | Simulation | EnvironmentRun
 ) -> None:
     """Lock the run and read its status anew. A worker that it was taken from stops."""
-    state = inspect(run)
+    state: InstanceState[Any] = inspect(run)
     if not state.persistent:
         return
     await db.refresh(run, attribute_names=["status", "task_id"], with_for_update=True)

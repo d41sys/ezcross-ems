@@ -92,7 +92,8 @@ fn cadence(s: &Schedule) -> String {
         return every(seconds);
     }
     if let Some(cron) = s.cron.as_deref().filter(|cron| !cron.is_empty()) {
-        return format!("{} UTC", at_times(cron).unwrap_or_else(|| format!("Cron {cron}")));
+        let times = at_times(cron).unwrap_or_else(|| format!("Cron {cron}"));
+        return format!("{times} {}", s.timezone.as_deref().unwrap_or("UTC"));
     }
     let rule = &s.template["relative_target_rule"];
     match (rule["execute_time"].as_str(), rule["timezone"].as_str()) {
@@ -328,6 +329,10 @@ mod tests {
             (cron("30 7 * * 1-5"), "Forecast · Weekdays at 07:30 UTC"),
             (cron("0 6 * * 1,0"), "Forecast · Every Mon, Sun at 06:00 UTC"),
             (cron("0 6 1 * *"), "Forecast · Monthly on day 1 at 06:00 UTC"),
+            (
+                json!({ "cron_expression": "0 6 * * *", "timezone": "Europe/Amsterdam" }),
+                "Forecast · Daily at 06:00 Europe/Amsterdam",
+            ),
             (cron("*/15 * * * *"), "Forecast · Cron */15 * * * * UTC"),
             (cron("0 6 1 * 1"), "Forecast · Cron 0 6 1 * 1 UTC"),
             (cron("0 6 * * 9"), "Forecast · Cron 0 6 * * 9 UTC"),
