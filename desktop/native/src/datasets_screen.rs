@@ -3,7 +3,7 @@
 use weft::Size;
 use weft::motion::Motion;
 use weft::prelude::*;
-use weft_kit::{Button, EmptyState, InputSize, Select, Spinner, TextInput};
+use weft_kit::{Button, EmptyState, Fade, FadeEdge, InputSize, Select, Spinner, TextInput};
 
 use crate::api::{Dataset, Preview};
 use crate::app::{App, Loaded};
@@ -16,6 +16,7 @@ use crate::ui::{self, Figure, GAP, Mark, NEAR, PART, Tint};
 
 /// A column of the first rows, and how many of them are shown.
 const COLUMN: f32 = 148.0;
+const LINE: f32 = 36.0;
 const MOST_COLUMNS: usize = 40;
 
 pub fn datasets(s: &App, cx: &Cx) -> El<App> {
@@ -332,7 +333,7 @@ fn part(p: &Preview, d: &Dataset, cx: &Cx) -> String {
     said
 }
 
-/// It scrolls sideways when its columns do not fit.
+/// It scrolls sideways when its columns do not fit, and fades where there are more of them.
 fn table(p: &Preview, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let columns = p.columns.len().min(MOST_COLUMNS);
@@ -342,7 +343,7 @@ fn table(p: &Preview, cx: &Cx) -> El<App> {
     let cell = |words: El<App>| {
         row()
             .min_w(0.0)
-            .h(36.0)
+            .h(LINE)
             .align(Align::Center)
             .child(words.min_w(0.0).shrink(1.0).max_lines(1).tooltip_when_cut())
     };
@@ -354,7 +355,25 @@ fn table(p: &Preview, cx: &Cx) -> El<App> {
         [ui::across(cx), line().children(cells)]
     });
     let all = col().w_full().min_w(least).shrink(0.0).child(names).children(lines);
-    row().key("first-rows").w_full().scroll_x().child(all)
+
+    let (before, after) = cx.scroll("first-rows").map_or((false, false), |s| {
+        (s.offset.x > 0.5, s.offset.x + s.viewport.w < s.content.w - 0.5)
+    });
+    let fades = |over: El<App>, base| {
+        let fade = |edge| Fade::new(edge).size(20.0).base(base).build(cx);
+        over.absolute()
+            .left(0.0)
+            .right(0.0)
+            .ignore_pointer()
+            .children(before.then(|| fade(FadeEdge::Start)))
+            .children(after.then(|| fade(FadeEdge::End)))
+    };
+    el().w_full()
+        .clip()
+        .radius_corners([0.0, 0.0, 11.0, 11.0])
+        .child(row().key("first-rows").w_full().scroll_x().child(all))
+        .child(fades(el().top(0.0).h(LINE), t.colors.sunken))
+        .child(fades(el().top(LINE).bottom(0.0), t.colors.raised))
 }
 
 #[cfg(test)]
