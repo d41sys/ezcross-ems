@@ -377,15 +377,21 @@ class JobService:
     ) -> JobResponse:
         """Hand the experiment of a job to one worker. One that no worker gets has failed."""
         again = job.trigger == JobTrigger.RETRY
-        if again and job.schedule_id is not None:
-            # "Run now" takes the same lock.
-            await db.execute(
-                select(ExperimentSchedule.id)
-                .where(ExperimentSchedule.id == job.schedule_id)
-                .with_for_update()
+        if again:
+            schedule_id = await db.scalar(
+                select(Experiment.source_schedule_id).where(
+                    Experiment.id == experiment_id
+                )
             )
-            if await has_experiment_under_way(db, job.schedule_id):
-                raise JobStateError("A run of this schedule is still under way.")
+            if schedule_id is not None:
+                # "Run now" takes the same lock.
+                await db.execute(
+                    select(ExperimentSchedule.id)
+                    .where(ExperimentSchedule.id == schedule_id)
+                    .with_for_update()
+                )
+                if await has_experiment_under_way(db, schedule_id):
+                    raise JobStateError("A run of this schedule is still under way.")
         if not await hand_over_experiment(db, experiment_id, job.job_id, again=again):
             raise JobStateError("This run is under way or done already.")
 

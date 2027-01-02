@@ -21,6 +21,7 @@ from app.models.experiment import Experiment, ExperimentStatus
 from app.models.experiment_schedule import ExperimentSchedule
 from app.repositories.experiment_repository import (
     RunTakenError,
+    add_experiment_logs,
     set_experiment_task,
     take_experiment,
     update_experiment_results,
@@ -30,6 +31,8 @@ from app.schemas.job import JobKind, JobResponse, JobStatus, JobTrigger
 from app.services.experiment_runner import run_experiment
 from app.services.job_service import (
     JobService,
+    JobStateError,
+    JobWorkspaceAccessError,
     create_in_memory_job_service,
 )
 from app.services.schedule_service import run_due_schedules
@@ -624,7 +627,9 @@ async def test_a_retry_gives_the_run_to_one_worker(
         in_hand = await db.get(Experiment, run_id)
         assert in_hand is not None
         take_experiment(in_hand, first["job_id"])
+        owner_id = in_hand.created_by
         await update_experiment_status(db, in_hand, ExperimentStatus.RUNNING)
+        await update_experiment_results(db, in_hand, {"of": "the first"})
         await client.post(f"/api/v1/jobs/{first['job_id']}/cancel", headers=headers)
 
         retry = f"/api/v1/jobs/{first['job_id']}/retry"
@@ -637,12 +642,15 @@ async def test_a_retry_gives_the_run_to_one_worker(
         # It comes back from a long calculation, and writes nothing over the other one.
         with pytest.raises(RunTakenError):
             await update_experiment_results(db, in_hand, {"metrics": {}})
+        with pytest.raises(RunTakenError):
+            await add_experiment_logs(db, in_hand, ["Too late"])
     second = next(a.json()["job"] for a in answers if a.status_code == 201)
     async with TestSession() as db:
         run = await db.get(Experiment, run_id)
         assert run is not None
         assert (run.status, run.task_id) == (ExperimentStatus.QUEUED, second["job_id"])
         assert (run.results, run.progress_pct) == (None, 0)
+        assert "Too late" not in run.logs
         with pytest.raises(RunTakenError):
             await run_experiment(run_id, db, task_id=first["job_id"])
 
@@ -652,6 +660,16 @@ async def test_a_retry_gives_the_run_to_one_worker(
     assert other.status_code == 201
     retry = f"/api/v1/jobs/{second['job_id']}/retry"
     assert (await client.post(retry, headers=headers)).status_code == 409
+    async with TestSession() as db:
+        # Also when the request does not say that the run is of a schedule.
+        with pytest.raises(JobStateError):
+            await service.start_job(
+                user_id=owner_id,
+                kind=JobKind.FORECAST,
+                target_id=run_id,
+                trigger=JobTrigger.RETRY,
+                db=db,
+            )
     await client.post(f"/api/v1/jobs/{other.json()['job_id']}/cancel", headers=headers)
 
     # No worker can be reached: that is said, and it can be tried again.
@@ -936,6 +954,31 @@ async def test_start_job_enforces_target_id_and_schedule_id_ownership(
     assert again.status_code == 409, "it has a worker already"
 
     assert len(dispatched) == 5
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_its_owner_may_not_start_says_so(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, service, _, _ = job_env
+    _, headers = await _register_user(client, "left")
+    made = await client.post(
+        "/api/v1/schedules",
+        headers=headers,
+        json={"name": "Left", "interval_seconds": 3600, "template_config": {}},
+    )
+    url = f"/api/v1/schedules/{made.json()['id']}"
+
+    async def refuse(*_: object, **__: object) -> None:
+        raise JobWorkspaceAccessError("You are not a member of this workspace")
+
+    monkeypatch.setattr(service, "start_job", refuse)
+    answer = await client.post(f"{url}/trigger", headers=headers)
+    assert answer.status_code == 403
+    (run,) = (await client.get(url, headers=headers)).json()["recent_runs"]
+    assert run["status"] == "failed"
+    assert run["error_message"] == "You are not a member of this workspace"
 
 
 @pytest.mark.asyncio

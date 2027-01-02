@@ -221,6 +221,9 @@ async def run_environment_run(run_id: int, db: AsyncSession) -> None:
         raise ValueError(f"EnvironmentRun {run_id} not found")
     if run.status == SimulationStatus.RUNNING:
         raise RunStoppedError
+    if run.status == SimulationStatus.COMPLETED:
+        # The same task was handed out again while it ended.
+        return
 
     await run_repo.update_environment_run_status(
         db, run, status=SimulationStatus.RUNNING

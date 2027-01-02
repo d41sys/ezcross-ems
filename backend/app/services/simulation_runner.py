@@ -116,6 +116,9 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
         raise ValueError(f"Simulation {simulation_id} not found")
     if sim.status == SimulationStatus.RUNNING:
         raise RunStoppedError
+    if sim.status == SimulationStatus.COMPLETED:
+        # The same task was handed out again while it ended.
+        return
 
     strategy = await strategy_repo.get_strategy(db, sim.strategy_id)
     if strategy is None:

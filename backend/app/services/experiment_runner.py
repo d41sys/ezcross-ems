@@ -39,6 +39,7 @@ from app.repositories.dataset_repository import get_by_id as get_dataset_by_id
 from app.repositories.environment import get_environment
 from app.repositories.experiment_repository import (
     RunTakenError,
+    add_experiment_logs,
     get_experiment,
     take_experiment,
     update_experiment_progress,
@@ -974,7 +975,6 @@ async def _run_innova_m1(
 
     from ezcross_engine.forecasting import innova_m1_data
     from ezcross_engine.forecasting.catalog import INNOVA_M1_MODEL_ID
-    from sqlalchemy.orm.attributes import flag_modified
 
     from app.services import innova_m1_service as m1svc
 
@@ -1034,9 +1034,7 @@ async def _run_innova_m1(
         weather_source=weather_source,
         primary_metric=str(cfg.get("primary_metric") or "mae"),
     )
-    exp.logs = [*exp.logs, *logs]
-    flag_modified(exp, "logs")
-    await db.commit()
+    await add_experiment_logs(db, exp, logs)
     completed_at = datetime.now(UTC)
     await update_experiment_results(
         db, exp, _sanitize_for_json(results), progress_pct=100
@@ -1084,6 +1082,9 @@ async def run_experiment(
         if exp.status == ExperimentStatus.RUNNING:
             started_at = exp.started_at or started_at
             raise RunStoppedError
+        if exp.status in (ExperimentStatus.COMPLETED, ExperimentStatus.FAILED):
+            # The same task was handed out again while it ended.
+            return
 
         await update_experiment_status(
             db,
@@ -1274,12 +1275,7 @@ async def run_experiment(
                 )
 
             # Persist all workflow logs in a single batch
-            for log_entry in workflow_logs:
-                exp.logs = [*exp.logs, log_entry]
-            from sqlalchemy.orm.attributes import flag_modified
-
-            flag_modified(exp, "logs")
-            await db.commit()
+            await add_experiment_logs(db, exp, workflow_logs)
             if await _is_experiment_cancelled(db, experiment_id):
                 await _stop_experiment_cancelled(
                     db, exp, started_at, results=forecast_results

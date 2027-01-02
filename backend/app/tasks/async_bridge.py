@@ -46,6 +46,33 @@ def on_time_limit(mark_failed: Callable[[int, str], None]) -> Callable[..., None
     return on_failure
 
 
+# A process that is alive may still be killed. Then the run has to be ended by another.
+LOOK_AGAIN_SECONDS = 600
+# More than a run can take.
+MOST_LOOKS = 100
+
+
+def run_once(task: Any, run: Callable[[], Awaitable[None]]) -> None:
+    """Do the run of a Celery task, unless another process still does.
+
+    Redis hands a task out again after the computer slept during it. The second process leaves
+    the run alone and looks again later.
+    """
+    from app.repositories.task_lock import TaskAliveError, hold_task
+
+    task_id = task.request.id
+
+    async def _alone() -> None:
+        async with hold_task(task_id):
+            await run()
+
+    try:
+        run_async_task(_alone if task_id else run)
+    except TaskAliveError:
+        logger.info("Task %s is still worked on by another process", task_id)
+        raise task.retry(countdown=LOOK_AGAIN_SECONDS, max_retries=MOST_LOOKS) from None
+
+
 async def _dispose_database_engine() -> None:
     from app.core.database import engine
 

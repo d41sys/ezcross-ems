@@ -12,7 +12,14 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.tasks.async_bridge import on_time_limit, run_async_task, truncate_error_message
+from celery.exceptions import Retry  # type: ignore[import-untyped]
+
+from app.tasks.async_bridge import (
+    on_time_limit,
+    run_async_task,
+    run_once,
+    truncate_error_message,
+)
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -84,9 +91,12 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
             state="PROGRESS",
             meta={"percent": 10, "step": "running", "simulation_id": simulation_id},
         )
-        run_async_task(_run)
+        run_once(self, _run)
         logger.info("Simulation task completed: simulation_id=%d", simulation_id)
         return {"status": "COMPLETED", "simulation_id": simulation_id}
+
+    except Retry:
+        raise
 
     except Exception as exc:
         error_message = str(exc) or type(exc).__name__
