@@ -10,6 +10,7 @@ use weft_kit::NumberModel;
 
 use crate::api::{ApiError, Experiment, Results, Status};
 use crate::app::{App, Leave, Loaded, Screen, Tab};
+use crate::export::Export;
 use crate::map::Site;
 
 /// How long an experiment that is under way is left alone before it is asked about again, as in
@@ -182,6 +183,8 @@ pub struct Experiments {
     /// Of each finished one that was looked at.
     pub results: HashMap<i64, Loaded<Results>>,
     pub form: Option<Form>,
+    /// The file that is being asked for.
+    pub export: Option<Export>,
     pub look: Look,
     /// What is under the pointer, counted from the first that is shown.
     pub hover: Option<usize>,

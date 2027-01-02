@@ -18,6 +18,7 @@ use crate::compare::{self, CONSUMPTION, MEASURES, Measure, SUFFICIENCY};
 use crate::experiments::{
     DAY, Experiments, Form, Look, MOST_COMPARED, Span, Subject, WEEK, period,
 };
+use crate::export;
 use crate::icons::art;
 use crate::screens::{MONTHS, day};
 use crate::ui::{self, Figure, GAP, Mark, NEAR, PART, Tint};
@@ -390,7 +391,14 @@ fn chosen(e: &Editor, one: &Experiment, room: Size, cx: &Cx) -> Vec<El<App>> {
         .pad_xy(16.0, 14.0)
         .gap(PART)
         .child(
-            row().w_full().align(Align::Center).gap(PART).child(back).child(words).children(beside),
+            row()
+                .w_full()
+                .align(Align::Center)
+                .gap(PART)
+                .child(back)
+                .child(words)
+                .children(beside)
+                .children(export::button(&e.experiments, cx)),
         )
         .children(under)
         .children(figures);
@@ -502,7 +510,7 @@ fn figures(one: &Experiment, wide: bool, cx: &Cx) -> Option<El<App>> {
 }
 
 /// `1 Jul` of the day at this place in the year.
-fn date(day: usize) -> String {
+pub fn date(day: usize) -> String {
     let mut left = day;
     for (month, days) in MONTHS.iter().zip(MONTH_DAYS) {
         if left < days {

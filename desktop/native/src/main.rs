@@ -15,6 +15,7 @@ mod diagram;
 mod editor_screen;
 mod experiments;
 mod experiments_screen;
+mod export;
 mod frames;
 mod icons;
 mod manage;

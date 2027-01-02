@@ -353,7 +353,7 @@ pub fn quoted(words: &str) -> String {
 
 /// What a building took and gave, hour by hour in kW or day by day in kWh. All of them are as
 /// long.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Series {
     pub demand: Vec<f64>,
     pub solar: Vec<f64>,
@@ -365,7 +365,7 @@ pub struct Series {
 }
 
 /// What came of an experiment. It has no hours when only the totals were kept.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Results {
     pub hours: Series,
     pub days: Series,

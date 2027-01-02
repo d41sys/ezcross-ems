@@ -1298,15 +1298,70 @@ fn a_session_that_ends_while_an_experiment_is_asked_for_lets_the_person_leave() 
     assert_eq!(form.name, "One", "it can be asked for again after the next sign-in");
 }
 
+/// One that is done, of which the hours of a day were kept.
+fn with_hours(id: i64, name: &str) -> Value {
+    let hour = json!({ "pv_kw": 1.0, "battery_charge_kw": 0.0, "battery_discharge_kw": 0.0,
+        "grid_import_kw": 1.0, "grid_export_kw": 0.0, "battery_soc": 0.0 });
+    let mut one = done(id, name);
+    one["dispatch"] = vec![hour; 24].into();
+    one["forecast_data"] = json!({ "demand": vec![2.0; 24], "pv_p50_kwh_total": 24.0 });
+    one
+}
+
+#[test]
+fn what_came_of_an_experiment_is_saved_whole_or_not_at_all() {
+    let folder = folder("export");
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().experiments = vec![done(1, "One"), with_hours(3, "Three")];
+    experiments(&mut rt);
+    let read = |rt: &mut Runtime<App>, id: i64| {
+        rt.update(|s, _| s.choose_experiment(id));
+        until(rt, |s| matches!(editor(s).experiments.results.get(&id), Some(Loaded::Ready(_))));
+        press(rt, "export");
+        for _ in 0..30 {
+            rt.advance(0.016);
+            rt.frame();
+        }
+    };
+    let save = |rt: &mut Runtime<App>, to: std::path::PathBuf| {
+        rt.update(|s, _| s.toasts.clear());
+        let tag = crate::export::PANEL.into();
+        let choice = FileChoice { tag, kind: PanelKind::Save, paths: vec![to] };
+        rt.update(|s, a| s.file_chosen(a, &choice));
+        assert!(editor(rt.state()).experiments.export.is_none(), "the dialog is closed");
+        until(rt, |s| !s.toasts.is_empty());
+    };
+
+    read(&mut rt, 3);
+    let nothing =
+        FileChoice { tag: crate::export::PANEL.into(), kind: PanelKind::Save, paths: Vec::new() };
+    rt.update(|s, a| s.file_chosen(a, &nothing));
+    assert!(editor(rt.state()).experiments.export.is_some(), "another place can be chosen");
+    save(&mut rt, folder.join("hours.csv"));
+    let file = fs::read_to_string(folder.join("hours.csv")).unwrap();
+    assert_eq!(file.lines().count(), 25);
+    assert_eq!(file.lines().last(), Some("24,1 Jan,23:00,2,1,1,0,0"));
+
+    // Only the totals are known of this one.
+    read(&mut rt, 1);
+    assert!(rt.rect_of("export-what").is_none());
+    save(&mut rt, folder.join("totals.csv"));
+    let file = fs::read_to_string(folder.join("totals.csv")).unwrap();
+    assert!(file.starts_with("Experiment,One\r\n"), "{file}");
+
+    read(&mut rt, 1);
+    save(&mut rt, folder.join("not there").join("totals.csv"));
+    rt.frame();
+    assert!(rt.tree().to_string().contains("The file can't be written"));
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "nothing else is left there");
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn experiments_without_their_hours_are_not_drawn_as_zeros() {
     let (backend, mut rt) = opened();
-    let mut known = done(3, "Three");
-    let hour = json!({ "pv_kw": 1.0, "battery_charge_kw": 0.0, "battery_discharge_kw": 0.0,
-        "grid_import_kw": 1.0, "grid_export_kw": 0.0, "battery_soc": 0.0 });
-    known["dispatch"] = vec![hour; 24].into();
-    known["forecast_data"] = json!({ "demand": vec![2.0; 24], "pv_p50_kwh_total": 24.0 });
-    backend.lock().unwrap().experiments = vec![done(1, "One"), done(2, "Two"), known];
+    backend.lock().unwrap().experiments =
+        vec![done(1, "One"), done(2, "Two"), with_hours(3, "Three")];
     experiments(&mut rt);
     let mut compare = |keys: [&str; 2]| {
         for key in keys.into_iter().chain(["compare"]) {
