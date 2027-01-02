@@ -609,6 +609,10 @@ fn an_account_that_was_made_without_an_answer_is_not_said_to_be_refused() {
     rt.update(|s, a| s.register(a));
     until(&mut rt, |s| !s.signing_in);
     assert_eq!(rt.state().sign_in_error, Some(NOT_SURE.into()));
+    rt.resize((760.0, 520.0), 1.0);
+    rt.frame();
+    let form = rt.rect_of("register").unwrap();
+    assert!(form.y >= 12.0 && form.y + form.h <= 508.0, "{form:?}");
     rt.update(|s, a| s.register(a));
     until(&mut rt, |s| !s.signing_in);
     assert_eq!(rt.state().fault, Some((Entry::Email, TAKEN)));
