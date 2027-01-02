@@ -255,11 +255,11 @@ def _parse_as(fmt: str) -> Callable[[str], datetime]:
 
 def _parse_timestamp(raw: str) -> datetime | None:
     """Parse ISO-8601 (including UTC/offset & fractional seconds) and common formats."""
-    parsed = _parse_timestamps([raw])
+    parsed = parse_timestamps([raw])
     return parsed[0] if parsed else None
 
 
-def _parse_timestamps(cells: list[str]) -> list[datetime]:
+def parse_timestamps(cells: list[str]) -> list[datetime]:
     """The time of every row, or nothing when they are not all written in one known way.
 
     Day and month are told apart by the whole column: 01/02 alone could be either.
@@ -380,7 +380,7 @@ def _extract_values(
         if ts_col is not None and ts_col < len(row):
             times.append(row[ts_col])
 
-    timestamps = _parse_timestamps(times) if len(times) == len(values) else []
+    timestamps = parse_timestamps(times) if len(times) == len(values) else []
     return values, timestamps, value_col, warnings
 
 

@@ -463,21 +463,18 @@ async def test_env_service_run_cross_environment_isolation_and_export() -> None:
         run_id=77,
         environment_id=10,
         result_summary={
-            "by_simulation_id": {
-                "sim-1": {
-                    "kpis": {"self_consumption": 0.72, "cost_eur": 1234.5},
-                    "monthly_series": [
-                        {
-                            "demand": 100,
-                            "pv": 60,
-                            "grid_import": 40,
-                            "grid_export": 0,
-                            "battery": 5,
-                            "soc": 55,
-                            "cost": 12.5,
-                        }
-                    ],
-                }
+            "sim-1": {
+                "kpis": {"sc": 0.72, "cost": 1234.5},
+                "series": {
+                    "demand": [1.0] * 744 + [2.0] * 672,
+                    "pv": [0.5] * 1416,
+                    "grid_import": [0.6] * 1416,
+                    "grid_export": [0.1] * 1416,
+                    "battery_charge": [0.25] * 1416,
+                    "battery_discharge": [0.25] * 1416,
+                    "soc": [0.4] * 744 + [0.6] * 672,
+                    "net_load": [0.5] * 1416,
+                },
             }
         },
     )
@@ -498,11 +495,12 @@ async def test_env_service_run_cross_environment_isolation_and_export() -> None:
         assert wb.sheetnames == ["KPIs", "Monthly Series"]
         kpi_rows = list(wb["KPIs"].iter_rows(values_only=True))
         assert kpi_rows[0] == ("KPI", "Value")
-        assert ("sim-1/self_consumption", 0.72) in kpi_rows
+        assert ("sim-1/sc", 0.72) in kpi_rows
         monthly_rows = list(wb["Monthly Series"].iter_rows(values_only=True))
-        assert len(monthly_rows) == 13  # header + 12 months
-        assert monthly_rows[1] == ("Jan", 100, 60, 40, 0, 5, 55, 12.5)
-        assert monthly_rows[2] == ("Feb", 0, 0, 0, 0, 0, 0, 0)
+        assert monthly_rows[1:] == [
+            ("sim-1", "Jan", 744, 372, 446.4, 74.4, 186, 186, 40),
+            ("sim-1", "Feb", 1344, 336, 403.2, 67.2, 168, 168, 60),
+        ]
 
 
 def test_build_environment_run_workbook_fallback_top_level_kpis() -> None:
@@ -540,8 +538,8 @@ async def test_sim_service_create_list_get_rerun_delete() -> None:
         forecast_data={"load": [1.0]},
     )
 
-    def _apply_status(_db: Any, target_sim: Any, new_status: Any) -> Any:
-        target_sim.status = new_status
+    def _requeue(_db: Any, target_sim: Any, _task_id: str) -> Any:
+        target_sim.status = enums_mod.SimulationStatus.PENDING
         return target_sim
 
     with (
@@ -570,12 +568,12 @@ async def test_sim_service_create_list_get_rerun_delete() -> None:
             new=AsyncMock(return_value=sim),
         ),
         patch(
-            "app.services.simulation_endpoint_service.simulation_repo.update_simulation_status",
-            new=AsyncMock(side_effect=_apply_status),
+            "app.services.simulation_endpoint_service.simulation_repo.requeue_simulation",
+            new=AsyncMock(side_effect=_requeue),
         ),
         patch(
             "app.services.simulation_endpoint_service.simulation_repo.delete_simulation",
-            new=AsyncMock(),
+            new=AsyncMock(return_value=True),
         ) as mock_delete,
         patch(
             "app.services.simulation_endpoint_service.simulation_task_module.run_simulation_task"
@@ -585,7 +583,8 @@ async def test_sim_service_create_list_get_rerun_delete() -> None:
             5, 1, sim_schema_mod.SimulationCreate()
         )
         assert created is sim
-        mock_task.delay.assert_called_once_with(42)
+        mock_task.apply_async.assert_called_once()
+        assert mock_task.apply_async.call_args.args == ((42,),)
 
         listed = await service.list_simulations(5, 1)
         assert listed == [sim]
@@ -595,15 +594,7 @@ async def test_sim_service_create_list_get_rerun_delete() -> None:
 
         rerun = await service.rerun_simulation(42, 1)
         assert rerun.status == enums_mod.SimulationStatus.PENDING
-        assert rerun.error_message is None
-        assert rerun.started_at is None
-        assert rerun.completed_at is None
-        assert rerun.dispatch is None
-        assert rerun.kpis is None
-        assert rerun.forecast_data is None
-        assert rerun.solve_time_s is None
-        assert rerun.algorithm_used is None
-        assert mock_task.delay.call_count == 2
+        assert mock_task.apply_async.call_count == 2
 
         await service.delete_simulation(42, 1)
         mock_delete.assert_awaited_once_with(db, sim)
@@ -660,6 +651,7 @@ async def test_sim_service_sse_progress_heartbeat_and_timeout() -> None:
     sim_mod = _load_sim_service_module()
     enums_mod, _, _, _ = _load_domain_modules()
     db = MagicMock()
+    db.rollback = AsyncMock()
     service = sim_mod.SimulationEndpointService(db)
     strategy = SimpleNamespace(id=5, scenario_id=3)
     scenario = SimpleNamespace(id=3, environment_id=10)

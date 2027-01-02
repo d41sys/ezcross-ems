@@ -353,6 +353,14 @@ def _parse_provider_payload(payload: dict[str, object]) -> _CachedRawSeries:
     )
 
 
+def _reaches_end_of(raw: _CachedRawSeries, end_date: date) -> bool:
+    """Whether the last day is there. In local time it ends up to two hours before UTC's."""
+    last_hours = datetime(
+        end_date.year, end_date.month, end_date.day, 22, tzinfo=UTC
+    ).timestamp()
+    return raw.unix_seconds[-1] + raw.native_resolution_minutes * 60 >= last_hours
+
+
 def _resample_series(
     unix_seconds: tuple[int, ...],
     prices_eur_mwh: tuple[float, ...],
@@ -495,8 +503,10 @@ def fetch_day_ahead_prices(
     )
     raw = _parse_provider_payload(payload)
 
-    _CACHE[cache_key] = raw
-    _CACHE.move_to_end(cache_key)
+    # The prices of tomorrow appear in the afternoon. Until then an answer is not kept.
+    if _reaches_end_of(raw, end_d):
+        _CACHE[cache_key] = raw
+        _CACHE.move_to_end(cache_key)
     while len(_CACHE) > max(0, MAX_CACHE_ENTRIES):
         _CACHE.popitem(last=False)
 

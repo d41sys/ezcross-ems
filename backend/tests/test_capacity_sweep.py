@@ -176,3 +176,49 @@ def test_capacity_sweep_rejects_invalid_inputs() -> None:
                 "pv_max_kwp": 20.0,
             }
         )
+
+
+@pytest.mark.parametrize("hours", [24, 168])
+def test_a_battery_saves_nothing_without_sun_or_a_price_that_changes(
+    hours: int,
+) -> None:
+    result = compute_capacity_sweep_grid(
+        {
+            "load_kw": [10.0] * hours,
+            "pv_unit_profile_kw_per_kwp": [0.0] * hours,
+            "pv_capacities_kwp": [0.0],
+            "bess_capacities_kwh": [0.0, 100.0],
+            "import_tariff_eur_per_kwh": 0.30,
+            "export_tariff_eur_per_kwh": 0.06,
+            "demand_charge_eur_per_kw_year": 0.0,
+        }
+    )
+    battery = result["grid"][1]
+    assert battery["bess_kwh"] == 100.0
+    assert battery["annual_energy_savings_eur"] == pytest.approx(0.0, abs=1e-6)
+    assert battery["payback_years"] is None
+
+
+def test_a_sunny_day_gives_back_what_the_battery_started_with() -> None:
+    day = [0.0] * 8 + [1.0] * 8 + [0.0] * 8
+    load = [5.0] * 24
+
+    def annual(repeats: int) -> dict[str, float]:
+        result = compute_capacity_sweep_grid(
+            {
+                "load_kw": load * repeats,
+                "pv_unit_profile_kw_per_kwp": day * repeats,
+                "pv_capacities_kwp": [20.0],
+                "bess_capacities_kwh": [50.0],
+                "import_tariff_eur_per_kwh": 0.30,
+                "export_tariff_eur_per_kwh": 0.06,
+                "demand_charge_eur_per_kw_year": 0.0,
+            }
+        )
+        cell: dict[str, float] = result["grid"][0]
+        return cell
+
+    # Each day is like the other, so a day scaled to a year is a month scaled to a year.
+    one, month = annual(1), annual(28)
+    for name in ("annual_import_kwh", "annual_export_kwh", "annual_energy_cost_eur"):
+        assert one[name] == pytest.approx(month[name], rel=1e-6)

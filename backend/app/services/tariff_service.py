@@ -24,12 +24,12 @@ from app.schemas.tariffs import (
     TariffType,
 )
 from app.services.calculations.tariff_structures import (
-    compare_tariff_baseline_vs_controlled,
     compute_be_vreg_capacity_tariff,
     compute_dynamic_energy_bill,
     compute_nl_kwmax_and_saldering,
     compute_se_effektavgift_tariff,
 )
+from app.services.csv_parser import parse_timestamps
 
 _HOURS_PER_DAY = 24.0
 _DAYS_PER_YEAR = 365.0
@@ -431,6 +431,33 @@ def _fit_series_length(series: list[float], target_length: int) -> list[float]:
     return [series[i % n] for i in range(target_length)]
 
 
+def _strip_step_hours(config: dict[str, Any], length: int, dt_hours: float) -> float:
+    """How long each price of a strip holds: from its times, or from a whole day or year."""
+    times = config.get("timestamps")
+    if isinstance(times, list) and len(times) > 1:
+        known = parse_timestamps([str(time) for time in times[:2]])
+        if known and known[1] > known[0]:
+            return (known[1] - known[0]).total_seconds() / 3600.0
+    return {24: 1.0, 8760: 1.0, 8784: 1.0, 96: 0.25, 35040: 0.25, 35136: 0.25}.get(
+        length, dt_hours
+    )
+
+
+def _strip_prices(
+    config: dict[str, Any], strip: list[float], n_steps: int, dt_hours: float
+) -> list[float]:
+    """The price in each step of a load. Its steps can be shorter or longer than the strip's."""
+    step_hours = _strip_step_hours(config, len(strip), dt_hours)
+    if step_hours > dt_hours:
+        repeats = round(step_hours / dt_hours)
+        prices = [price for price in strip for _ in range(repeats)]
+    else:
+        size = round(dt_hours / step_hours)
+        parts = [strip[i : i + size] for i in range(0, len(strip), size)]
+        prices = [math.fsum(part) / len(part) for part in parts]
+    return _fit_series_length(prices, n_steps)
+
+
 def _resolve_tariff_price_series(
     tariff: TariffProfile,
     n_steps: int,
@@ -452,7 +479,7 @@ def _resolve_tariff_price_series(
             and math.isfinite(float(v))
         ]
         if valid_strip:
-            import_prices = _fit_series_length(valid_strip, n_steps)
+            import_prices = _strip_prices(config, valid_strip, n_steps, dt_hours)
         else:
             import_prices = [country_default_import] * n_steps
     elif (
@@ -488,7 +515,7 @@ def _resolve_tariff_price_series(
             and math.isfinite(float(v))
         ]
         export_prices = (
-            _fit_series_length(valid_export, n_steps)
+            _strip_prices(config, valid_export, n_steps, dt_hours)
             if valid_export
             else [float(tariff.feed_in_eur_per_kwh)] * n_steps
         )
@@ -1072,106 +1099,6 @@ async def compare_baseline_vs_controlled_bill(
         controlled_export_kw if controlled_export_kw is not None else [0.0] * n_steps
     )
 
-    if tariff.tariff_type in ("be_vreg", "se_effektavgift", "nl_kwmax"):
-        import_prices, export_prices = _resolve_tariff_price_series(
-            tariff,
-            n_steps,
-            dt_hours=dt_hours,
-            month_indices=month_indices,
-        )
-        params = _build_country_tariff_params(tariff, import_prices, export_prices)
-        country_for_type: TariffCountry = (
-            "BE"
-            if tariff.tariff_type == "be_vreg"
-            else ("SE" if tariff.tariff_type == "se_effektavgift" else "NL")
-        )
-        baseline_net = [
-            imp - exp for imp, exp in zip(baseline_import_kw, b_exp, strict=True)
-        ]
-        controlled_net = [
-            imp - exp for imp, exp in zip(controlled_import_kw, c_exp, strict=True)
-        ]
-        try:
-            cmp = compare_tariff_baseline_vs_controlled(
-                {
-                    "country": country_for_type,
-                    "baseline_net_import_kw": baseline_net,
-                    "controlled_net_import_kw": controlled_net,
-                    "dt_hours": dt_hours,
-                    "month_indices": month_indices,
-                    "tariff_params": params,
-                }
-            )
-        except ValueError as exc:
-            raise TariffServiceError(422, str(exc)) from exc
-
-        base_detail = cmp["baseline_tariff_detail"]
-        ctrl_detail = cmp["controlled_tariff_detail"]
-        base_bill = cmp["baseline_bill"]
-        ctrl_bill = cmp["controlled_bill"]
-        if country_for_type == "BE":
-            base_billed_peak = float(base_detail["billed_peak_kw"])
-            ctrl_billed_peak = float(ctrl_detail["billed_peak_kw"])
-        elif country_for_type == "SE":
-            base_billed_peak = float(base_detail["mean_billed_peak_kw"])
-            ctrl_billed_peak = float(ctrl_detail["mean_billed_peak_kw"])
-        else:
-            base_billed_peak = float(base_detail["peak_import_kw"])
-            ctrl_billed_peak = float(ctrl_detail["peak_import_kw"])
-
-        baseline_res = _bill_dict_to_result(
-            tariff,
-            steps=n_steps,
-            dt_hours=dt_hours,
-            billed_peak_kw=base_billed_peak,
-            bill=base_bill,
-            detail=base_detail,
-            reconciled=bool(cmp["reconciliation"]["baseline_reconciled"]),
-        )
-        controlled_res = _bill_dict_to_result(
-            tariff,
-            steps=n_steps,
-            dt_hours=dt_hours,
-            billed_peak_kw=ctrl_billed_peak,
-            bill=ctrl_bill,
-            detail=ctrl_detail,
-            reconciled=bool(cmp["reconciliation"]["controlled_reconciled"]),
-        )
-        energy_cost_delta = float(base_bill["energy_cost_eur"]) - float(
-            ctrl_bill["energy_cost_eur"]
-        )
-        feed_in_delta = float(ctrl_bill["export_revenue_eur"]) - float(
-            base_bill["export_revenue_eur"]
-        )
-        return TariffBillCompareResult(
-            tariff_id=tariff.id,
-            tariff_name=tariff.name,
-            country=cast(TariffCountry, tariff.country),
-            tariff_type=cast(TariffType, tariff.tariff_type),
-            currency=tariff.currency,
-            steps=n_steps,
-            dt_hours=dt_hours,
-            baseline=baseline_res,
-            controlled=controlled_res,
-            peak_demand_reduction_kw=round(float(cmp["peak_demand_reduction_kw"]), 4),
-            peak_demand_reduction_pct=round(float(cmp["peak_demand_reduction_pct"]), 4),
-            billed_peak_reduction_kw=round(float(cmp["billed_peak_reduction_kw"]), 4),
-            energy_cost_delta_eur=round(energy_cost_delta, 4),
-            capacity_charge_savings_eur=round(
-                float(cmp["capacity_charge_savings_eur"]), 4
-            ),
-            feed_in_delta_eur=round(feed_in_delta, 4),
-            energy_arbitrage_savings_eur=round(
-                float(cmp["energy_arbitrage_savings_eur"]), 4
-            ),
-            tax_levy_savings_eur=round(float(cmp["tax_levy_savings_eur"]), 4),
-            vat_savings_eur=round(float(cmp["vat_savings_eur"]), 4),
-            total_savings_eur=round(float(cmp["total_net_savings_eur"]), 4),
-            total_savings_pct=round(float(cmp["total_net_savings_pct"]), 4),
-            reconciled=bool(cmp["reconciliation"]["all_reconciled"]),
-        )
-
-    # tou_windows or dynamic_strip direct evaluation comparison
     baseline_res = evaluate_tariff_profile_pure(
         tariff,
         import_kw=baseline_import_kw,

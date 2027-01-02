@@ -211,6 +211,12 @@ def _extract_carbon_profiles_from_simulation(
     return baseline, controlled
 
 
+def _simulated_capacity_kwh(sim: Simulation) -> float | None:
+    """What the batteries of a run could hold. Older runs did not keep it."""
+    capacity = (sim.kpis or {}).get("battery_capacity_kwh")
+    return float(capacity) if isinstance(capacity, (int, float)) and capacity else None
+
+
 def _extract_soc_series_from_simulation(
     sim: Simulation,
     *,
@@ -242,12 +248,13 @@ def _extract_soc_series_from_simulation(
             _coerce_non_negative_float(row.get("battery_discharge_kw", 0.0))
         )
 
+    # A run has the energy in its battery in kWh.
+    full = capacity_kwh if max(raw_socs) > 1.0 else 1.0
     has_soc_variation = has_soc_key and (
         max(raw_socs) > 0.0 and (max(raw_socs) - min(raw_socs)) > 1e-9
     )
     if has_soc_variation:
-        scale = 100.0 if max(raw_socs) > 1.0 else 1.0
-        return [max(0.0, min(1.0, val / scale)) for val in raw_socs]
+        return [min(1.0, val / full) for val in raw_socs]
 
     # Fallback: integrate battery charge/discharge power when SoC wasn't recorded.
     if max(charge_kws) > 0.0 or max(discharge_kws) > 0.0:
@@ -260,8 +267,7 @@ def _extract_soc_series_from_simulation(
         return integrated
 
     if has_soc_key:
-        scale = 100.0 if max(raw_socs) > 1.0 else 1.0
-        return [max(0.0, min(1.0, val / scale)) for val in raw_socs]
+        return [min(1.0, val / full) for val in raw_socs]
 
     raise ValueError(
         f"Simulation {sim.id} dispatch does not contain battery SoC or battery power data"
@@ -382,7 +388,8 @@ class ResearchAnalyticsService:
                 try:
                     calc_payload["soc_series"] = _extract_soc_series_from_simulation(
                         sim,
-                        capacity_kwh=payload.capacity_kwh,
+                        capacity_kwh=_simulated_capacity_kwh(sim)
+                        or payload.capacity_kwh,
                         dt_hours=payload.dt_hours,
                     )
                 except ValueError as exc:

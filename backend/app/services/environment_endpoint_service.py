@@ -15,6 +15,7 @@ import logging
 from collections.abc import Sequence
 from typing import Any, Protocol, cast
 
+import numpy as np
 from fastapi import Depends, HTTPException, UploadFile, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +50,9 @@ from app.services.troef.building_inputs import map_metadata_to_runtime_input
 
 logger = logging.getLogger(__name__)
 
+# The key of the metadata that only an upload writes.
+_UPLOADS = "uploaded_files"
+
 _RUNNER_EXECUTION_ERRORS = (
     RuntimeError,
     ValueError,
@@ -74,15 +78,24 @@ _EXPORT_MONTHS: tuple[str, ...] = (
 )
 
 _EXPORT_MONTHLY_HEADERS: list[str] = [
+    "Simulation",
     "Month",
-    "Demand",
-    "PV",
-    "Grid Import",
-    "Grid Export",
-    "Battery",
-    "SOC",
-    "Cost",
+    "Demand (kWh)",
+    "PV (kWh)",
+    "Grid Import (kWh)",
+    "Grid Export (kWh)",
+    "Battery Charge (kWh)",
+    "Battery Discharge (kWh)",
+    "Mean SOC (%)",
 ]
+_EXPORT_FLOWS = (
+    "demand",
+    "pv",
+    "grid_import",
+    "grid_export",
+    "battery_charge",
+    "battery_discharge",
+)
 
 
 class _WorksheetProtocol(Protocol):
@@ -106,6 +119,31 @@ def _new_workbook() -> _WorkbookProtocol:
     return cast(_WorkbookProtocol, workbook_cls())
 
 
+def _monthly_rows(series: dict[str, Any]) -> list[list[object]]:
+    """The energy of each month of a stored run, which has a value per hour from 1 January."""
+    hours = np.datetime64("2025-01-01T00", "h") + np.arange(len(series["demand"]))
+    month_of_hour = hours.astype("datetime64[M]").astype(int) % 12
+
+    def by_month(name: str) -> np.ndarray:
+        values = np.asarray(series[name], dtype=float)
+        return np.bincount(month_of_hour, weights=values, minlength=12)
+
+    flows = [by_month(name) for name in _EXPORT_FLOWS]
+    hours_in_month = np.bincount(month_of_hour, minlength=12)
+    soc = by_month("soc") / np.maximum(hours_in_month, 1)
+    # Old runs of a community have percents, the others have fractions.
+    soc *= 1.0 if max(series["soc"], default=0.0) > 1.0 else 100.0
+    return [
+        [
+            label,
+            *(round(float(flow[month]), 2) for flow in flows),
+            round(float(soc[month]), 1),
+        ]
+        for month, label in enumerate(_EXPORT_MONTHS)
+        if hours_in_month[month]
+    ]
+
+
 def build_environment_run_workbook_bytes(result_summary: dict[str, Any]) -> io.BytesIO:
     """Render an environment run's ``result_summary`` into an XLSX byte buffer."""
     wb = _new_workbook()
@@ -117,51 +155,28 @@ def build_environment_run_workbook_bytes(result_summary: dict[str, Any]) -> io.B
         ws_kpis.title = "KPIs"
     ws_kpis.append(["KPI", "Value"])
 
-    by_sim = result_summary.get("by_simulation_id", {})
-    kpi_rows: list[tuple[str, float | int | str]] = []
-    if isinstance(by_sim, dict) and by_sim:
-        for sim_id, sim_data in by_sim.items():
-            kpis = sim_data.get("kpis", {}) if isinstance(sim_data, dict) else {}
-            if isinstance(kpis, dict):
-                for key, val in kpis.items():
-                    kpi_rows.append((f"{sim_id}/{key}", val))
-    if not kpi_rows:
-        for key, val in result_summary.items():
-            if isinstance(val, (int, float, str)):
-                kpi_rows.append((key, val))
-
-    for label, value in kpi_rows:
-        ws_kpis.append([label, value])
+    # Runs are stored by the id of their simulation. Old ones have one more level.
+    stored = result_summary.get("by_simulation_id", result_summary)
+    results = {
+        sim_id: result
+        for sim_id, result in (stored.items() if isinstance(stored, dict) else ())
+        if isinstance(result, dict)
+    }
+    for sim_id, result in results.items():
+        kpis = result.get("kpis")
+        for key, value in kpis.items() if isinstance(kpis, dict) else ():
+            ws_kpis.append([f"{sim_id}/{key}", value])
+    for key, value in result_summary.items():
+        if isinstance(value, (int, float, str)):
+            ws_kpis.append([key, value])
 
     ws_monthly = wb.create_sheet("Monthly Series")
     ws_monthly.append(_EXPORT_MONTHLY_HEADERS)
-
-    monthly: list[dict[str, Any]] = []
-    if isinstance(by_sim, dict) and by_sim:
-        first_sim: object = next(iter(by_sim.values()), {})
-        if isinstance(first_sim, dict):
-            raw_monthly = first_sim.get("monthly_series", [])
-            if isinstance(raw_monthly, list):
-                monthly = raw_monthly
-
-    for index, month in enumerate(_EXPORT_MONTHS):
-        row_data = (
-            monthly[index]
-            if index < len(monthly) and isinstance(monthly[index], dict)
-            else {}
-        )
-        ws_monthly.append(
-            [
-                month,
-                row_data.get("demand", 0),
-                row_data.get("pv", 0),
-                row_data.get("grid_import", 0),
-                row_data.get("grid_export", 0),
-                row_data.get("battery", 0),
-                row_data.get("soc", 0),
-                row_data.get("cost", 0),
-            ]
-        )
+    for sim_id, result in results.items():
+        series = result.get("series")
+        if isinstance(series, dict):
+            for row in _monthly_rows(series):
+                ws_monthly.append([sim_id, *row])
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -224,8 +239,12 @@ class EnvironmentEndpointService:
         self,
         environment_id: int,
         user_id: int,
+        *,
+        for_update: bool = False,
     ) -> Environment:
-        environment = await environment_repo.get_environment(self._db, environment_id)
+        environment = await environment_repo.get_environment(
+            self._db, environment_id, for_update=for_update
+        )
         if environment is None or environment.user_id != user_id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -301,11 +320,20 @@ class EnvironmentEndpointService:
         user_id: int,
         payload: EnvironmentUpdate,
     ) -> Environment:
-        environment = await self._get_owned_environment_or_404(environment_id, user_id)
+        # Uploads take the same lock: what they write to the metadata is kept below.
+        environment = await self._get_owned_environment_or_404(
+            environment_id, user_id, for_update=True
+        )
+        fields = payload.model_dump(exclude_none=True)
+        if "metadata" in fields:
+            # The list of uploaded files is of the server.
+            metadata = {k: v for k, v in fields["metadata"].items() if k != _UPLOADS}
+            stored = environment.metadata_ or {}
+            if _UPLOADS in stored:
+                metadata[_UPLOADS] = stored[_UPLOADS]
+            fields["metadata"] = metadata
         updated = await environment_repo.update_environment(
-            self._db,
-            environment,
-            **payload.model_dump(exclude_none=True),
+            self._db, environment, **fields
         )
         await invalidate("environment_summary")
         return updated

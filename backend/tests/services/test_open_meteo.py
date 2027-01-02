@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import httpx
@@ -178,3 +178,63 @@ def test_forecast_model_is_requested_and_cached_separately(
         "icon_seamless",
         None,
     ]
+
+
+def test_an_hour_without_a_value_is_left_out_and_asked_for_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    missing = _archive_payload()
+    missing["hourly"]["temperature_2m"] = [4.0, None, 3.0]
+    answers = [missing, _archive_payload()]
+    monkeypatch.setattr(
+        open_meteo.httpx, "get", lambda *_, **__: _FakeResponse(answers.pop(0))
+    )
+
+    def temperature() -> dict[str, float]:
+        day = date(2026, 1, 1)
+        item = fetch_weather_covariates(
+            latitude=52.0, longitude=5.0, start=day, end=day, roles=["temperature"]
+        )["temperature"]
+        return dict(zip(item.timestamps, item.values, strict=True))
+
+    assert temperature() == {"2026-01-01T00:00": 4.0, "2026-01-01T02:00": 3.0}
+    assert temperature()["2026-01-01T01:00"] == 3.5
+
+
+def test_the_forecast_of_yesterday_is_not_used_today(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+
+    def fake_get(*_: Any, **__: Any) -> _FakeResponse:
+        nonlocal calls
+        calls += 1
+        return _FakeResponse(_archive_payload())
+
+    class _Clock(datetime):
+        day = 1
+
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return datetime(2026, 1, cls.day, 23, tzinfo=tz)
+
+    monkeypatch.setattr(open_meteo.httpx, "get", fake_get)
+    monkeypatch.setattr(open_meteo, "datetime", _Clock)
+
+    def fetch() -> None:
+        day = date(2026, 1, 1)
+        fetch_weather_covariates(
+            latitude=52.0,
+            longitude=5.0,
+            start=day,
+            end=day,
+            roles=["temperature"],
+            future=True,
+        )
+
+    fetch()
+    fetch()
+    assert calls == 1
+    _Clock.day = 2
+    fetch()
+    assert calls == 2

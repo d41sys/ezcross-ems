@@ -71,6 +71,11 @@ def _native_15min_payload() -> dict[str, Any]:
     return {"unix_seconds": timestamps, "price": prices, "unit": "EUR / MWh"}
 
 
+def _day_payload(quarters: int = 96) -> dict[str, Any]:
+    timestamps = [_epoch(0) + 900 * i for i in range(quarters)]
+    return {"unix_seconds": timestamps, "price": [80.0] * quarters, "unit": "EUR / MWh"}
+
+
 def _native_60min_payload() -> dict[str, Any]:
     timestamps = [_epoch(0, 0), _epoch(1, 0), _epoch(2, 0)]
     prices = [50.0, -15.0, 125.0]
@@ -204,6 +209,22 @@ def test_expand_60min_native_to_15min_preserves_native_resolution_annotation(
     assert series.negative_price_steps == 4
 
 
+def test_a_day_that_is_not_published_yet_is_asked_for_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answers = [_day_payload(40), _day_payload(), _day_payload()]
+    monkeypatch.setattr(
+        day_ahead_feed.httpx, "get", lambda *_, **__: _FakeResponse(answers.pop(0))
+    )
+    day = date(2026, 5, 1)
+    counts = [
+        fetch_day_ahead_prices(zone="NL", start_date=day, end_date=day).step_count
+        for _ in range(3)
+    ]
+    assert counts == [40, 96, 96]
+    assert len(answers) == 1
+
+
 def test_lru_cache_hit_miss_eviction_and_resolution_reuse(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -211,7 +232,7 @@ def test_lru_cache_hit_miss_eviction_and_resolution_reuse(
 
     def fake_get(url: str, params: dict[str, str], timeout: float) -> _FakeResponse:
         calls["n"] += 1
-        return _FakeResponse(_native_15min_payload())
+        return _FakeResponse(_day_payload())
 
     monkeypatch.setattr(day_ahead_feed.httpx, "get", fake_get)
     monkeypatch.setattr(day_ahead_feed, "MAX_CACHE_ENTRIES", 2)
@@ -234,7 +255,7 @@ def test_lru_cache_hit_miss_eviction_and_resolution_reuse(
         resolution_minutes=60,
     )
     assert s2.cached is True
-    assert s2.step_count == 2
+    assert s2.step_count == 24
     assert calls["n"] == 1
 
     # Mutating returned lists must not corrupt cached entries.
@@ -245,7 +266,7 @@ def test_lru_cache_hit_miss_eviction_and_resolution_reuse(
         end_date=date(2026, 5, 1),
         resolution_minutes=60,
     )
-    assert s2_again.step_count == 2
+    assert s2_again.step_count == 24
 
     # Insert BE and SE1 to evict NL (bounded LRU size = 2).
     fetch_day_ahead_prices(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +23,10 @@ from app.models.scenario import Scenario
 from app.models.simulation import Simulation
 from app.models.strategy import Strategy
 from app.models.user import User
+from app.services.research_analytics_service import (
+    _extract_soc_series_from_simulation,
+    _simulated_capacity_kwh,
+)
 
 
 def _sample_dispatch_rows() -> list[dict[str, float]]:
@@ -531,3 +536,12 @@ async def test_all_six_endpoints_end_to_end_and_422_validation(
             },
         )
     ).status_code == 422
+
+
+def test_the_charge_of_a_run_is_a_share_of_its_own_battery() -> None:
+    rows = [{"battery_soc": energy} for energy in (45.0, 5.0, 45.0)]
+    run = Simulation(id=1, dispatch=rows, kpis={"battery_capacity_kwh": 50.0})
+    capacity = _simulated_capacity_kwh(run)
+    assert capacity == 50.0
+    shares = _extract_soc_series_from_simulation(run, capacity_kwh=capacity, dt_hours=1)
+    assert shares == pytest.approx([0.9, 0.1, 0.9])
