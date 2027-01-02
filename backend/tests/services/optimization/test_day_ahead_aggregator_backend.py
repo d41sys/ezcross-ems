@@ -55,11 +55,9 @@ def test_resolve_day_ahead_price_profile_from_stored_csv_only(
     assert _resolve_day_ahead_price_profile(env) is None
 
     env.metadata_ = {"uploaded_files": [{**entry, "category": "price"}]}
-    result = _resolve_day_ahead_price_profile(env)
-    assert result is not None
-    prices, cadence = result
+    prices = _resolve_day_ahead_price_profile(env)
+    assert prices is not None
     assert len(prices) == 96
-    assert cadence == 15  # 96 rows detected as 15-minute resolution
     assert abs(prices[0] - 0.10) < 1e-4
 
 

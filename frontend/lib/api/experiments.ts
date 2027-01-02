@@ -54,6 +54,8 @@ export interface ExperimentResults {
   forecastConfig?: Record<string, number | string | string[] | null | undefined>
   split?: Record<string, number | string | null | undefined>
   environmentConfig?: Record<string, number | string | null | undefined>
+  /** The prices every algorithm of the run got. Runs from before they were shared have none. */
+  energyPrices?: { source: 'file' | 'flat'; importEurPerKwh: number; exportEurPerKwh: number }
   backtest?: BacktestResults
   solverStatus?: { status_name?: string; objective?: number; mip_gap?: number } | null
   solverSettings?: Record<string, number | boolean | string | null> | null
@@ -284,6 +286,18 @@ export function replacedAlgorithms(results: ExperimentResults | null | undefined
       ? // Older runs do not say which one ran.
         [`${id} did not finish, so its results are from ${run.ranAlgorithm ?? 'another algorithm'}.`]
       : [],
+  )
+}
+
+/** Whether the energy costs of these runs can be compared: all that have one had the same prices. */
+export function haveSameEnergyPrices(experiments: Experiment[]): boolean {
+  const prices = experiments.flatMap(({ results }) => (results?.metrics.total_cost_eur == null ? [] : [results.energyPrices]))
+  return prices.every(
+    (price) =>
+      price !== undefined &&
+      price.source === prices[0]?.source &&
+      price.importEurPerKwh === prices[0].importEurPerKwh &&
+      price.exportEurPerKwh === prices[0].exportEurPerKwh,
   )
 }
 

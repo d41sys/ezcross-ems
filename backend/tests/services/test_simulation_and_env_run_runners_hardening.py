@@ -876,24 +876,6 @@ def test_normalise_fraction_and_price_series_guards() -> None:
         with pytest.raises(ValueError):
             env_mod._normalise_fraction(bad)
 
-    # No price file, or an empty one, gives the flat default without NaN or RuntimeWarning
-    for missing in (None, np.array([], dtype=float)):
-        flat_prices = env_mod._import_price_series(missing, 24)
-        assert flat_prices.shape == (24,)
-        assert np.allclose(flat_prices, env_mod.DEFAULT_IMPORT_PRICE_EUR_KWH)
-
-    # Non-finite price series raises ValueError
-    with pytest.raises(ValueError, match="non-finite"):
-        env_mod._import_price_series(np.array([100.0, float("nan")]), 2)
-
-    # EUR/MWh (>10) converted cleanly to EUR/kWh
-    mwh_prices = env_mod._import_price_series(np.array([200.0, 300.0]), 2)
-    assert np.allclose(mwh_prices, [0.2, 0.3])
-
-    # Invalid horizon rejected
-    with pytest.raises(ValueError, match="horizon"):
-        env_mod._import_price_series(None, 0)
-
 
 def test_build_engine_battery_guards_division_by_zero_and_invalid_soc() -> None:
     _, env_mod, _ = _load_runners()

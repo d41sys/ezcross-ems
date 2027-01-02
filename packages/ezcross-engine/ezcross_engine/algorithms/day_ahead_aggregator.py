@@ -1002,11 +1002,14 @@ class DayAheadAggregator(OptimizationAlgorithm):
                     2,
                 ),
                 "bess_utilisation_pct": round(
-                    float(
-                        100.0
-                        * np.sum(b_chs)
-                        * dt_hours
-                        / max(1.0, sum(b.capacity_kwh for b in buildings))
+                    min(
+                        100.0,
+                        float(
+                            100.0
+                            * np.sum(b_chs)
+                            * dt_hours
+                            / max(1.0, sum(b.capacity_kwh for b in buildings))
+                        ),
                     ),
                     2,
                 ),

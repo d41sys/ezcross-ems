@@ -151,6 +151,13 @@ const KPI_META: Record<string, KpiMeta> = {
     tone: 'blue',
     toStr: formatCurrency,
   },
+  battery_saving_eur: {
+    label: 'Battery saving',
+    sub: 'Bill against no battery',
+    icon: Euro,
+    tone: 'success',
+    toStr: formatCurrency,
+  },
 }
 
 const KPI_KEYS = [
@@ -158,6 +165,7 @@ const KPI_KEYS = [
   'self_sufficiency_pct',
   'peak_reduction_pct',
   'total_cost_eur',
+  'battery_saving_eur',
 ]
 
 const num = (v: unknown): number | null =>
