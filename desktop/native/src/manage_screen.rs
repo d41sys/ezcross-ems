@@ -8,11 +8,12 @@ use weft_kit::{
 };
 
 use crate::app::{App, Editor, Leave, Loaded, Save};
+use crate::compare::listed;
 use crate::datasets::{KINDS, Upload};
 use crate::datasets_screen::size;
 use crate::icons::art;
 use crate::manage::{Question, Target, Task};
-use crate::ui::{self, NEAR, PART};
+use crate::ui::{self, PART};
 
 /// The question the person is asked, while there is one.
 pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
@@ -186,6 +187,34 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
             let words = "It makes no more runs. The runs it made are kept.";
             deleting("Delete schedule?", "Schedule", name, words.into(), cx)
         }
+        Task::DeleteExperiments { of, left } => {
+            let names = |all: &[String]| {
+                let all: Vec<String> = all.iter().map(|name| format!("“{name}”")).collect();
+                listed(&all.iter().map(String::as_str).collect::<Vec<_>>())
+            };
+            let gone: Vec<String> = of.iter().map(|(_, name)| name.clone()).collect();
+            let many = |n: usize| if n == 1 { "Experiment".into() } else { format!("{n} experiments") };
+            let (what, named, words) = match (gone.len(), left.len()) {
+                (0, n) => (
+                    many(n),
+                    names(left),
+                    "Still waiting or running. Only what is done can be deleted.".into(),
+                ),
+                (n, 0) => (many(n), names(&gone), "The results are deleted too.".into()),
+                (n, m) => {
+                    let verb = if m == 1 { "is" } else { "are" };
+                    let words = format!(
+                        "The results are deleted too. {} {verb} still waiting or running and \
+                         {verb} left alone.",
+                        names(left)
+                    );
+                    (many(n), names(&gone), words)
+                }
+            };
+            let one = of.len().max(1) == 1;
+            let title = if one { "Delete experiment?" } else { "Delete experiments?" };
+            deleting(title, &what, &named, words, cx)
+        }
     };
     // A copy and an upload go on without the person: closing the dialog does not stop them.
     let close = if q.sending && !q.holds() { "Close" } else { "Cancel" };
@@ -206,13 +235,7 @@ fn deleting(
     words: String,
     cx: &Cx,
 ) -> (ui::Dialog<'static>, El<App>, Button<App>) {
-    let named = col()
-        .w_full()
-        .pad_xy(PART, NEAR)
-        .radius(8.0)
-        .fill(cx.theme().colors.sunken)
-        .child(ui::note(what, cx))
-        .child(ui::name(name, cx).max_lines(2).tooltip_when_cut());
+    let named = ui::told(what, name, cx);
     let dialog = ui::Dialog {
         key: "delete-question",
         name: title,

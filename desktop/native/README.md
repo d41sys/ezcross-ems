@@ -15,9 +15,9 @@ changes and deletes energy communities. Its activity log says what changed, by d
 datasets, uploads and downloads them, shows the first rows of one, and deletes one that nothing
 uses. It lists the schedules with their latest runs, runs one at once, and pauses, resumes and
 deletes them. It runs the rule-based simulation of a building or of a community, shows what came of
-it, puts up to three of them side by side, and saves their hours or totals as a CSV file. The rest
-(forecasts as profiles, making schedules, a community's own parameters, the editor's own runs,
-archive, agent) is in the web app only.
+it, puts up to three of them side by side, saves their hours or totals as a CSV file, runs one again
+and deletes them. The rest (forecasts as profiles, making schedules, a community's own parameters,
+the editor's own runs, archive, agent) is in the web app only.
 
 It runs on macOS only: the map is drawn with Metal.
 

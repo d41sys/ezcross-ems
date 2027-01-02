@@ -141,7 +141,7 @@ fn months(days: &[f64]) -> Vec<f64> {
 }
 
 /// `A`, `A and B`, `A, B and C`.
-fn listed(names: &[&str]) -> String {
+pub fn listed(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => (*one).into(),

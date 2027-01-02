@@ -248,6 +248,16 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
             b.experiments.push(one.clone());
             (201, one)
         }
+        ("DELETE", p) if p.starts_with("/api/v1/simulations/") => {
+            let at = b.experiments.iter().position(|one| p.ends_with(&format!("/{}", one["id"])));
+            match at {
+                Some(at) if b.experiments[at]["name"] == "Kept" => {
+                    (409, json!({ "detail": "It is used." }))
+                }
+                Some(at) => (204, b.experiments.remove(at)),
+                None => (404, json!({ "detail": "Simulation not found" })),
+            }
+        }
         ("GET", p) if p.starts_with("/api/v1/simulations/") => {
             let one =
                 b.experiments.iter().find(|one| p.ends_with(&format!("/{}/detail", one["id"])));
@@ -1254,10 +1264,12 @@ fn up_to_three_experiments_are_put_side_by_side() {
     assert_eq!(editor(rt.state()).experiments.chosen, None, "the line under it is not pressed");
     press(&mut rt, "compare");
     assert!(!editor(rt.state()).experiments.comparing, "one is compared with nothing");
-    for key in ["pick-1", "pick-4", "pick-2"] {
+    for key in ["pick-1", "pick-4", "pick-2", "compare"] {
         press(&mut rt, key);
     }
-    assert_eq!(editor(rt.state()).experiments.picked, [3, 1, 4], "there is room for three");
+    assert!(!editor(rt.state()).experiments.comparing, "there is room for three");
+    press(&mut rt, "pick-2");
+    assert_eq!(editor(rt.state()).experiments.picked, [3, 1, 4]);
 
     press(&mut rt, "compare");
     until(&mut rt, |s| {
@@ -1273,6 +1285,104 @@ fn up_to_three_experiments_are_put_side_by_side() {
     rt.update(|s, _| s.load_experiments());
     until(&mut rt, |s| !editor(s).experiments.comparing);
     assert_eq!(editor(rt.state()).experiments.picked, [1]);
+}
+
+#[test]
+fn an_experiment_is_run_again_as_it_was_and_compared_with_the_one_before() {
+    let (backend, mut rt) = opened();
+    let asked = json!({ "building_id": 1, "pv_factor": 1.25, "bess_factor": 2.0,
+        "horizon_hours": 30, "power_contract_kw": 40.0 });
+    let mut first = done(1, "Roof");
+    first.as_object_mut().unwrap().extend(asked.as_object().unwrap().clone());
+    let mut gone = first.clone();
+    (gone["id"], gone["name"], gone["building_id"]) = (2.into(), "Old".into(), 99.into());
+    backend.lock().unwrap().experiments = vec![first, gone];
+    experiments(&mut rt);
+
+    rt.update(|s, _| s.choose_experiment(2));
+    press(&mut rt, "run-again");
+    rt.frame();
+    assert!(rt.tree().to_string().contains("is not there any more"));
+    rt.update(App::run_experiment);
+    assert_eq!(backend.lock().unwrap().experiments.len(), 2, "it is not known of what");
+
+    rt.update(|s, _| {
+        s.experiments(|x| x.form = None);
+        s.choose_experiment(1);
+    });
+    press(&mut rt, "run-again");
+    press(&mut rt, "run-experiment");
+    until(&mut rt, |s| editor(s).experiments.chosen == Some(3));
+    {
+        let mut b = backend.lock().unwrap();
+        for (key, value) in asked.as_object().unwrap() {
+            assert_eq!(b.experiments[2][key], *value, "{key}");
+        }
+        assert_eq!(b.experiments[2]["name"], "Roof 2");
+        b.experiments[2]["status"] = "COMPLETED".into();
+    }
+    rt.update(|s, _| s.load_experiments());
+    until(&mut rt, |s| editor(s).experiments.chosen().is_some_and(|one| !one.status.under_way()));
+    press(&mut rt, "compare-before");
+    let x = &editor(rt.state()).experiments;
+    assert!(x.comparing && x.picked == [1, 3] && x.chosen.is_none());
+
+    // The next one that is new has nothing of it.
+    rt.update(|s, _| s.new_experiment());
+    let form = editor(rt.state()).experiments.form.as_ref().unwrap();
+    assert!(form.again.is_none() && form.battery.value() == 1.0 && form.name.is_empty());
+}
+
+#[test]
+fn those_that_can_be_deleted_are_and_the_others_are_named() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().experiments =
+        vec![done(1, "One"), done(2, "Kept"), done(3, "Three"), done(4, "Four")];
+    experiments(&mut rt);
+    for key in ["pick-1", "pick-2", "pick-3", "delete-picked", "do-it"] {
+        press(&mut rt, key);
+    }
+    until(&mut rt, |s| s.question.is_none());
+    rt.frame();
+    assert!(rt.tree().to_string().contains("Kept: Kept. It is used."));
+    let left = |s: &App| -> Vec<i64> { editor(s).experiments.all().iter().map(|x| x.id).collect() };
+    assert_eq!(left(rt.state()), [4, 2]);
+    assert_eq!(editor(rt.state()).experiments.picked, [2]);
+
+    // On its page the reason is in the question, which stays.
+    rt.update(|s, _| s.choose_experiment(2));
+    press(&mut rt, "delete-experiment");
+    press(&mut rt, "do-it");
+    until(&mut rt, |s| s.question.as_ref().is_some_and(|q| q.error.is_some()));
+    rt.update(|s, _| s.close_question());
+
+    // Another app deleted it already: then it is gone too.
+    rt.update(|s, _| s.choose_experiment(4));
+    press(&mut rt, "delete-experiment");
+    backend.lock().unwrap().experiments.retain(|one| one["id"] != 4);
+    press(&mut rt, "do-it");
+    until(&mut rt, |s| s.question.is_none());
+    assert_eq!(editor(rt.state()).experiments.chosen, None, "its page is closed");
+    assert_eq!(left(rt.state()), [2]);
+}
+
+#[test]
+fn an_experiment_that_is_under_way_is_not_deleted() {
+    let (backend, mut rt) = opened();
+    run(&mut rt, "One");
+    until(&mut rt, |s| editor(s).experiments.chosen().is_some());
+    rt.update(|s, a| {
+        s.experiments(|x| {
+            let Loaded::Ready(all) = &mut x.list else { return };
+            all[0].status = crate::api::Status::Running;
+        });
+        s.ask_to_delete_experiments();
+        assert!(!s.can_do());
+        s.do_it(a);
+    });
+    rt.frame();
+    assert!(rt.tree().to_string().contains("Only what is done can be deleted"));
+    assert_eq!(backend.lock().unwrap().experiments.len(), 1);
 }
 
 #[test]

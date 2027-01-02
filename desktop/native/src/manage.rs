@@ -7,6 +7,7 @@ use weft_kit::{NumberModel, Toast, Tone};
 
 use crate::api::{ApiError, Community, Environment, NewDataset};
 use crate::app::{App, Editor, Leave, Listing, Loaded, Save, Screen};
+use crate::compare::listed;
 use crate::datasets::{KINDS, Upload};
 
 /// The backend lists no more experiments than this, so that many is not a count.
@@ -62,6 +63,11 @@ pub enum Task {
         id: i64,
         name: String,
     },
+    DeleteExperiments {
+        of: Vec<(i64, String)>,
+        /// Those that are under way, by name. They stay.
+        left: Vec<String>,
+    },
     /// Whether to drop what the session that ended did not save.
     Discard {
         /// Where the person goes then. `None` signs in as somebody else.
@@ -89,6 +95,9 @@ impl Question {
         self.sending && !matches!(self.task, Task::Copy { .. } | Task::Upload(_))
     }
 }
+
+/// The experiments that are gone, those that are not with the reason, and those not tried.
+type Deleted = (Vec<i64>, Vec<(String, ApiError)>, Vec<String>);
 
 pub fn cut(words: &str, most: usize) -> String {
     words.chars().take(most).collect()
@@ -136,7 +145,7 @@ impl Editor {
 }
 
 impl App {
-    fn ask_person(&mut self, task: Task) {
+    pub fn ask_person(&mut self, task: Task) {
         self.question = Some(Question { task, sending: false, error: None, leaving: None });
     }
 
@@ -270,6 +279,7 @@ impl App {
             Task::Delete { .. }
             | Task::DeleteDataset { .. }
             | Task::DeleteSchedule { .. }
+            | Task::DeleteExperiments { .. }
             | Task::Discard { .. }
             | Task::Stop { .. } => {}
         }
@@ -310,6 +320,7 @@ impl App {
             | Task::DeleteSchedule { .. }
             | Task::Discard { .. }
             | Task::Stop { .. } => true,
+            Task::DeleteExperiments { of, .. } => !of.is_empty(),
             Task::Delete { runs: Loaded::Loading, .. } => false,
             Task::Delete { target: Target::Environment | Target::Community(_), .. } => true,
             // What is changed of it is kept first: the diagram is read anew without it.
@@ -503,6 +514,31 @@ impl App {
                     move |s, a, answer| s.done(a, answer, |s, _, ()| s.forget_schedule(id)),
                 );
             }
+            (Task::DeleteExperiments { of, .. }, _) => {
+                let of = of.clone();
+                self.work(
+                    move |api| {
+                        let mut kept = Vec::new();
+                        let mut gone = Vec::new();
+                        let mut of = of.into_iter();
+                        for (id, name) in of.by_ref() {
+                            match api.remove_experiment(id) {
+                                Ok(()) => gone.push(id),
+                                Err(why) => {
+                                    let ends =
+                                        matches!(why, ApiError::SignedOut | ApiError::NoAnswer);
+                                    kept.push((name, why));
+                                    if ends {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        Ok((gone, kept, of.map(|(_, name)| name).collect()))
+                    },
+                    |s, a, answer| s.deleted_experiments(a, answer),
+                );
+            }
             (Task::Discard { to }, _) => {
                 let to = *to;
                 self.question = None;
@@ -519,6 +555,26 @@ impl App {
             }
             (_, None) => self.question = None,
         }
+    }
+
+    /// Takes the experiments that are gone off the list, and names those that are not.
+    fn deleted_experiments(&mut self, a: &mut Act, answer: Result<Deleted, ApiError>) {
+        let answer = answer.and_then(|(gone, kept, untried)| {
+            self.forget_experiments(&gone);
+            let names: Vec<&str> =
+                kept.iter().map(|(name, _)| name).chain(&untried).map(String::as_str).collect();
+            let words = format!("Kept: {}.", listed(&names));
+            match kept.into_iter().next_back() {
+                Some((_, ApiError::SignedOut)) => Err(ApiError::SignedOut),
+                Some((_, why)) if gone.is_empty() => Err(why),
+                why => Ok(why.map(|(_, why)| format!("{words} {why}"))),
+            }
+        });
+        self.done(a, answer, |s, _, kept: Option<String>| {
+            if let Some(words) = kept {
+                s.toasts.push(Toast::new(Tone::Danger, words).title("Not all of them are deleted"));
+            }
+        });
     }
 
     /// Says what came of a copy that the person did not wait for.

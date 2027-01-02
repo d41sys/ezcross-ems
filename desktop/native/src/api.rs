@@ -920,6 +920,10 @@ impl Api {
         self.remove("Schedule", &format!("/schedules/{id}"))
     }
 
+    pub fn remove_experiment(&self, id: i64) -> Result<(), ApiError> {
+        self.remove("Simulation", &format!("/simulations/{id}"))
+    }
+
     pub fn results(&self, experiment: i64) -> Result<Results, ApiError> {
         let path = format!("/simulations/{experiment}/detail");
         self.call(Method::GET, &path, None).map(Detail::into)
