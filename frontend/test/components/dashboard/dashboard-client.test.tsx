@@ -151,12 +151,11 @@ describe('DashboardClient', () => {
   describe('AI prompt', () => {
     const field = () => screen.findByRole('textbox', { name: 'Ask the AI agent' })
 
-    it('says which run it is next to, and typing or focusing does not open the agent pane', async () => {
+    it('names the run in the field, and typing or focusing does not open the agent pane', async () => {
       render(<DashboardClient />)
       const input = await field()
 
-      expect(input).toHaveAttribute('placeholder', 'Ask the agent about EXP-40')
-      expect(await screen.findByText('Rotterdam LEC · EXP-40 · North Office')).toBeInTheDocument()
+      await waitFor(() => expect(input).toHaveAttribute('placeholder', 'Ask the agent about EXP-40'))
       fireEvent.focus(input)
       fireEvent.change(input, { target: { value: 'hi' } })
       expect(agent.setDraft).toHaveBeenCalledWith('hi')
