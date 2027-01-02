@@ -380,6 +380,20 @@ async def test_simulation_status_progress_and_results_hardening() -> None:
     db.delete.assert_awaited_once_with(sim)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "goes"), [("PENDING", True), ("RUNNING", False)])
+async def test_a_simulation_that_waits_can_be_deleted(name: str, goes: bool) -> None:
+    from app.models.enums import SimulationStatus
+    from app.models.simulation import Simulation
+    from app.repositories import simulation as simulation_repo
+
+    status = SimulationStatus[name]
+    db = AsyncMock()
+    assert (
+        await simulation_repo.delete_simulation(db, Simulation(status=status)) is goes
+    )
+
+
 # ---------------------------------------------------------------------------
 # reference_repository.py
 # ---------------------------------------------------------------------------

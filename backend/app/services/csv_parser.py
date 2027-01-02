@@ -232,7 +232,13 @@ def _resample_to_hourly(values: list[float], rows_per_hour: int) -> list[float]:
     return hourly
 
 
+# fromisoformat wants leading zeros; strptime also reads "2025-7-1 0:00".
 _TIMESTAMP_FORMATS = (
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%d %H:%M",
+    "%Y-%m-%dT%H:%M",
+    "%Y-%m-%d",
     "%d/%m/%Y %H:%M:%S",
     "%d/%m/%Y %H:%M",
     "%d-%m-%Y %H:%M:%S",
@@ -264,12 +270,55 @@ def parse_timestamps(cells: list[str]) -> list[datetime]:
 
     Day and month are told apart by the whole column: 01/02 alone could be either.
     """
-    for parse in (_parse_iso, *(_parse_as(fmt) for fmt in _TIMESTAMP_FORMATS)):
+    for parse in _timestamp_parsers():
         try:
             return [parse(cell) for cell in cells]
         except ValueError:
             continue
     return []
+
+
+def _timestamp_parsers() -> tuple[Callable[[str], datetime], ...]:
+    return (_parse_iso, *(_parse_as(fmt) for fmt in _TIMESTAMP_FORMATS))
+
+
+def _read_times(cells: list[str]) -> tuple[list[datetime], str | None]:
+    """The times of a column, and what to tell when not every cell could be read.
+
+    A row whose time cannot be read stays with the row before it.
+    """
+    times = parse_timestamps(cells)
+    if times or not cells:
+        return times, None
+
+    def try_all(parse: Callable[[str], datetime]) -> list[datetime | None]:
+        found: list[datetime | None] = []
+        for cell in cells:
+            try:
+                found.append(parse(cell))
+            except ValueError:
+                found.append(None)
+        return found
+
+    best = max(
+        (try_all(parse) for parse in _timestamp_parsers()),
+        key=lambda found: sum(time is not None for time in found),
+    )
+    unread = [row for row, time in enumerate(best) if time is None]
+    first = f"row {unread[0] + 1}: {cells[unread[0]]!r}"
+    if len(unread) * 2 >= len(cells):
+        return [], (
+            f"The times in this file could not be read ({first}). "
+            "Its rows were taken in the order of the file."
+        )
+    last = next(time for time in best if time is not None)
+    for time in best:
+        last = time or last
+        times.append(last)
+    return times, (
+        f"{len(unread)} rows have a time that could not be read (first {first}). "
+        "They were kept after the row before."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -380,7 +429,9 @@ def _extract_values(
         if ts_col is not None and ts_col < len(row):
             times.append(row[ts_col])
 
-    timestamps = parse_timestamps(times) if len(times) == len(values) else []
+    timestamps, unread = _read_times(times if len(times) == len(values) else [])
+    if unread:
+        warnings.append(unread)
     return values, timestamps, value_col, warnings
 
 

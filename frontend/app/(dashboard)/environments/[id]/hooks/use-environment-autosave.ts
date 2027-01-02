@@ -41,11 +41,19 @@ interface SaveState {
   latest: Snapshot | null
   /** Saves run one after the other, so an older one never lands last. */
   queue: Promise<void>
+  /** The building settings were edited here and sent. */
+  sentBuildingEdit: boolean
   /** A failure was reported and nothing has been saved since. */
   failed: boolean
 }
 
-const newSaveState = (): SaveState => ({ saved: null, latest: null, queue: Promise.resolve(), failed: false })
+const newSaveState = (): SaveState => ({
+  saved: null,
+  latest: null,
+  queue: Promise.resolve(),
+  sentBuildingEdit: false,
+  failed: false,
+})
 
 // Only sizes `saved` already knows: a size that first appears later is a
 // measurement by the canvas, not an edit. shortcut: a user resize of a bus with
@@ -65,16 +73,16 @@ function signatureOf(saved: Snapshot, of: Snapshot) {
 
 const isChanged = (saved: Snapshot, latest: Snapshot) => signatureOf(saved, saved) !== signatureOf(saved, latest)
 
-function metadataOf(saved: Snapshot, latest: Snapshot): EnvironmentMetadata {
+function metadataOf(latest: Snapshot, editedBuilding: boolean): EnvironmentMetadata {
   const stored = latest.env.metadata as EnvironmentMetadata | null | undefined
   return {
     ...(stored ?? {}),
     canvas_state: serializeCanvasState(latest.config),
     grid_canvas_state: serializeGridCanvasState(latest.gridCanvasState),
     simulation_rows: serializeSimulationRows(latest.simulationRows),
-    // A run stores the building and the experiments it ran with; those stay unless edited here.
-    building_info:
-      stored?.building_info && latest.buildingInfo === saved.buildingInfo ? stored.building_info : latest.buildingInfo,
+    // A run stores the building and the experiments it ran with; those stay unless edited here. A save
+    // that waited holds the environment from before an earlier one, so its stored copy is not used then.
+    building_info: stored?.building_info && !editedBuilding ? stored.building_info : latest.buildingInfo,
     visualization_run: { ...stored?.visualization_run, ...latest.runConfig },
   }
 }
@@ -124,10 +132,12 @@ export function useEnvironmentAutosave({
     const result = state.queue.then(async () => {
       const { saved, latest } = state
       if (!saved || !latest || !isChanged(saved, latest)) return
-      const metadata = metadataOf(saved, latest)
+      const editedBuilding = state.sentBuildingEdit || latest.buildingInfo !== saved.buildingInfo
+      const metadata = metadataOf(latest, editedBuilding)
       const keepalive = leaving && JSON.stringify(metadata).length < KEEPALIVE_MAX_CHARS
       const updated = await updateEnvironment(latest.token, latest.env.id, { metadata }, { keepalive })
       state.saved = latest
+      state.sentBuildingEdit = editedBuilding
       state.failed = false
       if (stateRef.current === state) callbacksRef.current.onSaved(updated)
     })

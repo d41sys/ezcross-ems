@@ -162,4 +162,27 @@ describe('useEnvironmentAutosave', () => {
     })
     expect(vi.mocked(api.updateEnvironment).mock.calls[0][2].metadata?.visualization_run).toMatchObject({ selectedIds: ['1'] })
   })
+
+  it('does not put old building settings back with a save that waited', async () => {
+    const stored = { ...env, metadata: { building_info: { floorArea: 1 } } } as unknown as Environment
+    const args = { ...baseArgs, env: stored, gridCanvasState: extractGridCanvasState({ metadata: null }) }
+    const { rerender } = renderHook((p) => useEnvironmentAutosave(p), { initialProps: args })
+    let land: (value: Environment) => void = () => {}
+    vi.mocked(api.updateEnvironment).mockImplementationOnce(() => new Promise((resolve) => (land = resolve)))
+
+    const edited = { ...args, buildingInfo: { floorArea: 2 } as never }
+    rerender(edited)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    // Another change while the first save is on its way.
+    rerender({ ...edited, ...withRows('More solar') })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+      land(stored)
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(vi.mocked(api.updateEnvironment).mock.calls[1][2].metadata?.building_info).toEqual({ floorArea: 2 })
+  })
 })

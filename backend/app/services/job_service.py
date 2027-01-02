@@ -798,6 +798,14 @@ class JobService:
             self._revoker(job.celery_task_id)
         if db is not None and job.target_id and job.kind in _EXPERIMENT_KINDS:
             await cancel_experiment_under_way(db, job.target_id)
+        elif db is not None and job.target_id and job.kind in _RUN_OF_KIND:
+            await fail_waiting_run(
+                db,
+                _RUN_OF_KIND[job.kind],
+                job.target_id,
+                "Cancelled before it started.",
+                task_id=job.job_id,
+            )
 
         now = datetime.now(UTC)
         cancel_msg = reason or "Job cancelled by user"

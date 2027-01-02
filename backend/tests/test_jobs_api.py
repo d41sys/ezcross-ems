@@ -1181,8 +1181,17 @@ async def test_a_job_is_made_only_for_a_run_that_is_not_done(
         status, why = await stored()
         assert status == SimulationStatus.FAILED and "worker" in (why or "")
         service._dispatcher = lambda job: job.job_id
-        assert (await client.post(retry, headers=headers)).status_code == 201
+        again = await client.post(retry, headers=headers)
+        assert again.status_code == 201
         assert await stored() == (SimulationStatus.PENDING, None)
+
+        # Cancelled before a worker had it: it does not wait for ever.
+        new_job = again.json()["job"]["job_id"]
+        await client.post(f"/api/v1/jobs/{new_job}/cancel", headers=headers)
+        assert await stored() == (
+            SimulationStatus.FAILED,
+            "Cancelled before it started.",
+        )
 
 
 @pytest.mark.asyncio

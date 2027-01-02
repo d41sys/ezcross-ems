@@ -143,15 +143,44 @@ def _schedule_zone(name: str | None) -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
+# In template_config: the time of day of a schedule of whole days.
+_TIME_OF_DAY = "time_of_day"
+
+
+def _with_time_of_day(
+    config: dict[str, Any] | None,
+    run: datetime | None,
+    interval_seconds: int | None,
+    zone: ZoneInfo,
+) -> dict[str, Any]:
+    """``config`` with the time of day of ``run``, when it does not have one yet.
+
+    It is kept apart from the next run: on the day the clock goes forward a run at 02:30
+    happens at 03:30, and the days after it are at 02:30 again.
+    """
+    kept = dict(config or {})
+    if run is not None and interval_seconds and interval_seconds % _DAY_SECONDS == 0:
+        kept.setdefault(_TIME_OF_DAY, run.astimezone(zone).strftime("%H:%M:%S"))
+    return kept
+
+
 def _next_interval_run(
-    planned: datetime, now: datetime, interval_seconds: int, zone: ZoneInfo
+    planned: datetime,
+    now: datetime,
+    interval_seconds: int,
+    zone: ZoneInfo,
+    time_of_day: str | None = None,
 ) -> datetime:
     """The first time after ``now`` in the rhythm of ``planned``.
 
     An interval of whole days keeps its time of day in ``zone`` when the clock changes.
     """
     interval = timedelta(seconds=interval_seconds)
-    start = planned.astimezone(zone if interval_seconds % _DAY_SECONDS == 0 else UTC)
+    whole_days = interval_seconds % _DAY_SECONDS == 0
+    start = planned.astimezone(zone if whole_days else UTC)
+    if whole_days and time_of_day:
+        hour, minute, second = (int(part) for part in time_of_day.split(":"))
+        start = start.replace(hour=hour, minute=minute, second=second)
     steps = max(1, (now - planned) // interval)
     while (following := (start + steps * interval).astimezone(UTC)) <= now:
         steps += 1
@@ -203,7 +232,11 @@ def next_usual_run(schedule: ExperimentSchedule, now: datetime) -> datetime | No
         return planned
     if planned is not None and schedule.interval_seconds:
         return _next_interval_run(
-            planned, now, schedule.interval_seconds, _schedule_zone(schedule.timezone)
+            planned,
+            now,
+            schedule.interval_seconds,
+            _schedule_zone(schedule.timezone),
+            (schedule.template_config or {}).get(_TIME_OF_DAY),
         )
     return compute_next_schedule_run(
         now=now,
@@ -477,6 +510,13 @@ async def run_due_schedules(
 
     for schedule in due:
         try:
+            # One from before the time of day was kept takes that of its planned run.
+            schedule.template_config = _with_time_of_day(
+                schedule.template_config,
+                schedule.next_run_at,
+                schedule.interval_seconds,
+                _schedule_zone(schedule.timezone),
+            )
             next_run = next_usual_run(schedule, now_utc)
             if next_run is None and schedule.cron_expression:
                 logger.warning("Invalid cron expression %r", schedule.cron_expression)
@@ -550,7 +590,9 @@ async def create_user_schedule(
     schedule = ExperimentSchedule(
         owner_id=owner_id,
         name=name,
-        template_config=merged_config,
+        template_config=_with_time_of_day(
+            merged_config, first_run, interval_seconds, _schedule_zone(timezone)
+        ),
         interval_seconds=interval_seconds,
         cron_expression=cron_expression,
         timezone=timezone,
@@ -642,6 +684,10 @@ async def update_user_schedule(
     if name is not None:
         schedule.name = name
     if interval_seconds is not None:
+        if interval_seconds != schedule.interval_seconds:
+            config = dict(schedule.template_config or {})
+            config.pop(_TIME_OF_DAY, None)
+            schedule.template_config = config
         schedule.interval_seconds = interval_seconds
     if enabled is not None:
         if enabled and not schedule.enabled:

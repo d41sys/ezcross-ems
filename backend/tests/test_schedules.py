@@ -75,6 +75,20 @@ def test_a_cron_expression_and_whole_days_keep_their_time_of_day_in_the_zone() -
     daily.timezone = None
     assert next_usual_run(daily, eight_o_clock) == datetime(2026, 3, 29, 7, tzinfo=UTC)
 
+    # 02:30 does not exist on 29 March: that run is at 03:30, the next one at 02:30.
+    night = ExperimentSchedule(
+        name="Night",
+        interval_seconds=86400,
+        timezone="Europe/Amsterdam",
+        next_run_at=datetime(2026, 3, 28, 1, 30, tzinfo=UTC),
+        template_config={"time_of_day": "02:30:00"},
+    )
+    night.next_run_at = next_usual_run(night, night.next_run_at)
+    assert night.next_run_at == datetime(2026, 3, 29, 1, 30, tzinfo=UTC)
+    assert next_usual_run(night, night.next_run_at) == datetime(
+        2026, 3, 30, 0, 30, tzinfo=UTC
+    )
+
 
 def test_relative_target_rule_rejects_invalid_time() -> None:
     with pytest.raises(ValueError, match="execute_time"):

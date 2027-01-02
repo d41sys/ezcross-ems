@@ -95,3 +95,26 @@ def test_a_file_that_does_not_tell_its_column_is_refused() -> None:
 def test_a_column_that_counts_the_rows_is_not_the_value() -> None:
     content = _file(["1,5.5", "2,7.0", "3,6.5"], "")
     assert parse_demand_csv(content, expected_hours=3).values == [5.5, 7.0, 6.5]
+
+
+@pytest.mark.parametrize("day", ["2025-7-1", "2025-07-01"])
+def test_quarters_are_seen_in_times_without_leading_zeros(day: str) -> None:
+    rows = [
+        f"{day} {hour}:{minute:02d},1"
+        for hour in range(24)
+        for minute in (0, 15, 30, 45)
+    ]
+    result = parse_demand_csv(_file(rows, "timestamp,load_kw"), expected_hours=24)
+    assert result.values == [1.0] * 24
+
+
+def test_one_unreadable_time_is_told_and_the_others_still_count() -> None:
+    rows = [
+        f"2025-07-01 {hour:02d}:{minute:02d},1"
+        for hour in range(24)
+        for minute in (0, 15, 30, 45)
+    ]
+    rows[5] = "n/a,1"
+    result = parse_demand_csv(_file(rows, "timestamp,load_kw"), expected_hours=24)
+    assert result.values == [1.0] * 24
+    assert any("row 6: 'n/a'" in warning for warning in result.warnings)

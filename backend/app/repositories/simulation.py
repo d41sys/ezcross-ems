@@ -314,9 +314,13 @@ async def requeue_simulation(
 
 
 async def delete_simulation(db: AsyncSession, sim: Simulation) -> bool:
-    """Delete a simulation. False for one that is queued or running: it stays."""
+    """Delete a simulation. False for one that is running: it stays.
+
+    One that waits can go. Its message may be lost, and a worker that still gets it finds
+    nothing to run.
+    """
     await lock_run(db, sim)
-    if sim.status in (SimulationStatus.PENDING, SimulationStatus.RUNNING):
+    if sim.status == SimulationStatus.RUNNING:
         await db.rollback()
         return False
     await db.delete(sim)

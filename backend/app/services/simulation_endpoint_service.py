@@ -410,7 +410,7 @@ class SimulationEndpointService:
         if not await simulation_repo.delete_simulation(self._db, sim):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="This simulation is queued or running. Delete it when it is over.",
+                detail="This simulation is running. Delete it when it is over.",
             )
         logger.info(
             "Simulation %d deleted (user %d)",

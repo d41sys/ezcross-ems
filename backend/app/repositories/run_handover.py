@@ -73,12 +73,21 @@ async def hand_over_run(
 
 
 async def fail_waiting_run(
-    db: AsyncSession, run: Run, run_id: int, error_message: str
+    db: AsyncSession,
+    run: Run,
+    run_id: int,
+    error_message: str,
+    *,
+    task_id: str | None = None,
 ) -> None:
-    """Fail a run that no worker knows of: it would wait for ever."""
+    """Fail a run that no worker knows of: it would wait for ever.
+
+    With ``task_id`` only while it waits for the worker of that task.
+    """
+    of_task = () if task_id is None else (run.task_id == task_id,)
     await db.execute(
         update(run)
-        .where(run.id == run_id, run.status == SimulationStatus.PENDING)
+        .where(run.id == run_id, run.status == SimulationStatus.PENDING, *of_task)
         .values(
             status=SimulationStatus.FAILED,
             completed_at=datetime.now(UTC),
