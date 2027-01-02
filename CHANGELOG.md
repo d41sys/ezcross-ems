@@ -41,6 +41,97 @@
 * **agent:** preserve warning and failure outcomes for tool envelopes without a data payload after the Zod update.
 * **deps:** align the Vitest runner, V8 coverage and Playwright browser provider at 5.0.5 to satisfy their exact peer dependencies.
 
+## [1.3.0](https://github.com/d41sys/ezcross-ems/compare/v1.2.0...v1.3.0) (2027-01-02)
+
+
+### Features
+
+* **agent:** choose the assistant's model and reasoning level ([#530](https://github.com/d41sys/ezcross-ems/issues/530)) ([eb32a77](https://github.com/d41sys/ezcross-ems/commit/eb32a77c113832cf11765bbe4d7c45ba0f3306f3))
+* **agent:** copy answers, keep marked text, and say what could not be drawn ([c15639b](https://github.com/d41sys/ezcross-ems/commit/c15639bef2cab0f2f82e34d36d7c837aa05ebfcb))
+* **agent:** float the chat on the map and rebuild its look and motion ([#544](https://github.com/d41sys/ezcross-ems/issues/544)) ([4b2712c](https://github.com/d41sys/ezcross-ems/commit/4b2712c578b9839a02fe8c840dc3c27ff5b8be68))
+* **agent:** read experiment results by their number ([328f21f](https://github.com/d41sys/ezcross-ems/commit/328f21f2004270764c6cff0afa3be0449ca9bda2))
+* **agent:** redesign the chat with model, effort and context in reach ([#532](https://github.com/d41sys/ezcross-ems/issues/532)) ([ac6a288](https://github.com/d41sys/ezcross-ems/commit/ac6a2883be50c573900688b4e2e5deb83e8c5698))
+* **agent:** use Codex with ChatGPT sign-in, and Claude Code, over ACP ([#520](https://github.com/d41sys/ezcross-ems/issues/520)) ([95925b1](https://github.com/d41sys/ezcross-ems/commit/95925b12170ae4c7ab838e3b8e08dba8fe3c414c))
+* **agent:** write answers out smoothly and draw interface with OpenUI ([ea653f0](https://github.com/d41sys/ezcross-ems/commit/ea653f0d974ab6e5e59d32412ed75d23232caf5c))
+* **agent:** write answers out smoothly and draw interface with OpenUI ([dbfb492](https://github.com/d41sys/ezcross-ems/commit/dbfb49206d1501b029a1a64e912953f3cbd08c6a))
+* **desktop:** find, place and add buildings on the native map ([#564](https://github.com/d41sys/ezcross-ems/issues/564)) ([8d48dad](https://github.com/d41sys/ezcross-ems/commit/8d48dadcdd51f95c7830ce7bdcee1c3944120fab))
+* **desktop:** give a building its hourly profiles in the Rust app ([#629](https://github.com/d41sys/ezcross-ems/issues/629)) ([598fe0b](https://github.com/d41sys/ezcross-ems/commit/598fe0bb2f2065c2d8fc57ae9737dca120cac044))
+* **desktop:** make a copy of an environment in the Rust app ([#586](https://github.com/d41sys/ezcross-ems/issues/586)) ([e9f96fa](https://github.com/d41sys/ezcross-ems/commit/e9f96fae4ebd5a6333e56f2b96a2998e1f9d5273))
+* **desktop:** make an account ([#643](https://github.com/d41sys/ezcross-ems/issues/643)) ([12a7372](https://github.com/d41sys/ezcross-ems/commit/12a737226b66a0923e37cc2b5601d706d656e18c))
+* **desktop:** make the Rust app look like the web app ([#573](https://github.com/d41sys/ezcross-ems/issues/573)) ([f161391](https://github.com/d41sys/ezcross-ems/commit/f1613919891169b1910065d45cb38166f69ae3a1))
+* **desktop:** make, change and delete energy communities in the Rust app ([#588](https://github.com/d41sys/ezcross-ems/issues/588)) ([984b626](https://github.com/d41sys/ezcross-ems/commit/984b6263f43259616a4148eea4d4d069a5d38fb8))
+* **desktop:** make, rename, publish and delete an environment in the Rust app ([#576](https://github.com/d41sys/ezcross-ems/issues/576)) ([2af0948](https://github.com/d41sys/ezcross-ems/commit/2af09483d8838f7a3e062c07e6a5fa31c0098a61))
+* **desktop:** put experiments side by side in the Rust app ([#578](https://github.com/d41sys/ezcross-ems/issues/578)) ([f91b40d](https://github.com/d41sys/ezcross-ems/commit/f91b40d81eb7e9fc1769eb88b480cfdfccf1f125))
+* **desktop:** run an experiment again, delete it, and save it as a CSV file ([#651](https://github.com/d41sys/ezcross-ems/issues/651)) ([6a3bd39](https://github.com/d41sys/ezcross-ems/commit/6a3bd395122b200294493492ea34e2adbf8994d4))
+* **desktop:** run an experiment in the Rust trial and see what came of it ([#571](https://github.com/d41sys/ezcross-ems/issues/571)) ([40737eb](https://github.com/d41sys/ezcross-ems/commit/40737eb6e24f73b408ef1f4189556f06b0f23b22))
+* **desktop:** see and change a building in the Rust app ([#568](https://github.com/d41sys/ezcross-ems/issues/568)) ([527797f](https://github.com/d41sys/ezcross-ems/commit/527797fde045b0a97f23b998fe023f4d6195f2e4))
+* **desktop:** show the activity log in the Rust app ([#596](https://github.com/d41sys/ezcross-ems/issues/596)) ([19c04f7](https://github.com/d41sys/ezcross-ems/commit/19c04f734d7ff9233f7d04fee2c38675c6b1c2ee))
+* **desktop:** show the datasets in the Rust app ([#605](https://github.com/d41sys/ezcross-ems/issues/605)) ([320bc4a](https://github.com/d41sys/ezcross-ems/commit/320bc4a833dd1bba2a9edf2b9c86b38813f448ec))
+* **desktop:** show the schedules in the Rust app ([#614](https://github.com/d41sys/ezcross-ems/issues/614)) ([b221305](https://github.com/d41sys/ezcross-ems/commit/b221305509b5f7fdbd8a0ff1d7c64a33bd98fda2))
+* **desktop:** show the site on a map in the Rust app ([#562](https://github.com/d41sys/ezcross-ems/issues/562)) ([4068d99](https://github.com/d41sys/ezcross-ems/commit/4068d99afa0da2a682ead1ec13b9244557e13dcc))
+* **desktop:** try the app in Rust, with sign-in, environments and the diagram ([#557](https://github.com/d41sys/ezcross-ems/issues/557)) ([d58ad3e](https://github.com/d41sys/ezcross-ems/commit/d58ad3ec77fbbfe6603899d21c607735c68434bc))
+* **desktop:** upload and download datasets in the Rust app ([#624](https://github.com/d41sys/ezcross-ems/issues/624)) ([45c8baf](https://github.com/d41sys/ezcross-ems/commit/45c8baf1dc7bc162810e3c924c0bebe3287e8227))
+* **environments:** make a copy of an environment ([#582](https://github.com/d41sys/ezcross-ems/issues/582)) ([d8c0445](https://github.com/d41sys/ezcross-ems/commit/d8c0445102ba3a171c42b4a4cd1c9a273f89aa10))
+* **environments:** mark results that reset the battery every day ([728d8f1](https://github.com/d41sys/ezcross-ems/commit/728d8f152297744746c7694b191ff085e528d1fc))
+* **environments:** split a run's battery power by direction ([1a0e458](https://github.com/d41sys/ezcross-ems/commit/1a0e4582d750e91671244d76fd2e0e84172f7043))
+* **experiments:** give every algorithm the same energy prices, and show what a battery saves ([#648](https://github.com/d41sys/ezcross-ems/issues/648)) ([17fc8a6](https://github.com/d41sys/ezcross-ems/commit/17fc8a6f97abb23968cb441e3ebc554c2576bfe6))
+* **monitoring:** show where the battery's power comes from and goes ([58c2039](https://github.com/d41sys/ezcross-ems/commit/58c203922b872e7fed6a9e18535f5f16c04d0f94))
+* **results:** see a whole year of an environment run in one picture ([#631](https://github.com/d41sys/ezcross-ems/issues/631)) ([38e69ee](https://github.com/d41sys/ezcross-ems/commit/38e69eebe265aa355da350fbd0963f529930b873))
+* run the Bun agent by default, with Claude over ACP ([#518](https://github.com/d41sys/ezcross-ems/issues/518)) ([9441f1d](https://github.com/d41sys/ezcross-ems/commit/9441f1d6321a0d2d6a9a9cd2900ef3af4ebc4642))
+* **simulations:** create and list the simulations of an environment in one request ([632168e](https://github.com/d41sys/ezcross-ems/commit/632168ebbffbe5235f9b885e52087aad92c0e92b))
+* **simulations:** simulate an energy community from the Rust app ([#617](https://github.com/d41sys/ezcross-ems/issues/617)) ([4053e58](https://github.com/d41sys/ezcross-ems/commit/4053e5878dc7b5d1faf6e14baddfe76798bad15e))
+
+
+### Bug Fixes
+
+* **agent:** keep a run going when Codex looks for MCP resources ([#546](https://github.com/d41sys/ezcross-ems/issues/546)) ([faa0eff](https://github.com/d41sys/ezcross-ems/commit/faa0effbd10498c989a3624d3b0f71a10ee0ec67))
+* **agent:** keep an aggregator margin and foreign KPIs out of comparisons ([a496efa](https://github.com/d41sys/ezcross-ems/commit/a496efa8ec8665c7a57b0955428d4feee603bf52))
+* **agent:** keep small figures in an answer from reading as zero ([6316622](https://github.com/d41sys/ezcross-ems/commit/631662278c0eab80b99dc7084c3d42e1d2e0e153))
+* **api:** apply the scopes of personal access tokens ([7b0b8a2](https://github.com/d41sys/ezcross-ems/commit/7b0b8a27a673fefa0e8c1918ee778731eb085f2d))
+* **api:** count the whole environment, not its first page ([#619](https://github.com/d41sys/ezcross-ems/issues/619)) ([cfa5319](https://github.com/d41sys/ezcross-ems/commit/cfa531922bd42fd06d1a7df1e73c18d6b4760620))
+* **assets:** keep one size for each asset and read saved percents ([#566](https://github.com/d41sys/ezcross-ems/issues/566)) ([791b7aa](https://github.com/d41sys/ezcross-ems/commit/791b7aaa63b9b4bd25dd2b4ff04397ab97289a2c))
+* **ci:** remove the volumes of the smoke test's containers ([#556](https://github.com/d41sys/ezcross-ems/issues/556)) ([121d717](https://github.com/d41sys/ezcross-ems/commit/121d7174923759cf9e9e297ce489e8ec7d754e6f))
+* **communities:** run communities made in the app with their own year and batteries ([#603](https://github.com/d41sys/ezcross-ems/issues/603)) ([c234519](https://github.com/d41sys/ezcross-ems/commit/c23451929854a1b44b4a9c06eda4d0bd354f263c))
+* **desktop:** ask before unsaved work is dropped on the sign-in screen ([#589](https://github.com/d41sys/ezcross-ems/issues/589)) ([799eb30](https://github.com/d41sys/ezcross-ems/commit/799eb30d36043e6a78a6f276e1aaf7378f987f48))
+* **desktop:** choose changes by the environments there are now ([#601](https://github.com/d41sys/ezcross-ems/issues/601)) ([f8e994f](https://github.com/d41sys/ezcross-ems/commit/f8e994f4a7f62c94e20016347adc0194677f5816))
+* **desktop:** let an upload go on without its dialog, and ask before a file is lost ([#626](https://github.com/d41sys/ezcross-ems/issues/626)) ([ffbae72](https://github.com/d41sys/ezcross-ems/commit/ffbae7216d8046ee515cb475b1f5389f01e02275))
+* **desktop:** save a diagram after a session that ended during the save ([#580](https://github.com/d41sys/ezcross-ems/issues/580)) ([102328f](https://github.com/d41sys/ezcross-ems/commit/102328ff260409bfc425f2caf5f57f8b7ed0d716))
+* **desktop:** say what a profile file needs and replaces, and read the years again after saving ([#632](https://github.com/d41sys/ezcross-ems/issues/632)) ([638d69e](https://github.com/d41sys/ezcross-ems/commit/638d69e932f40df2a25eddf6d4d6d019f3c2100d))
+* **desktop:** tell what came of a copy wherever the person is ([#595](https://github.com/d41sys/ezcross-ems/issues/595)) ([2f8102b](https://github.com/d41sys/ezcross-ems/commit/2f8102b598cf29929aeda30ad263cc1c9b28415a))
+* **editor:** ask before deleting a building, community or environment ([da7b494](https://github.com/d41sys/ezcross-ems/commit/da7b494feca7cfc30a5b892f80b53bdbb0889550))
+* **editor:** do not save defaults over settings that could not be read ([#610](https://github.com/d41sys/ezcross-ems/issues/610)) ([e2c4cd3](https://github.com/d41sys/ezcross-ems/commit/e2c4cd3d5abad26a850a1a0cca62ef07a126077a))
+* **environments:** carry the battery's charge from one day to the next ([0c9d7b9](https://github.com/d41sys/ezcross-ems/commit/0c9d7b9ae4d1d176c9c86cd518f1c8089e0a27ae))
+* **environments:** copy an environment as it is at one moment ([#591](https://github.com/d41sys/ezcross-ems/issues/591)) ([43673ce](https://github.com/d41sys/ezcross-ems/commit/43673ce0973ecccde594a5868235746543523433))
+* **environments:** count experiments on the cards, not editor rows ([#587](https://github.com/d41sys/ezcross-ems/issues/587)) ([89f920f](https://github.com/d41sys/ezcross-ems/commit/89f920f12239840da7e69f41e22bce1d57cefa72))
+* **environments:** keep every file when several are uploaded at once ([4ddadfd](https://github.com/d41sys/ezcross-ems/commit/4ddadfd4342b4e056f47325d0806b57ad0638b5d))
+* **environments:** refuse non-finite numbers in the battery flows response ([2b3c2e9](https://github.com/d41sys/ezcross-ems/commit/2b3c2e9798bcd4592e84aff8ced5e7a01c635509))
+* **environments:** run a site on the files uploaded for it ([77004ff](https://github.com/d41sys/ezcross-ems/commit/77004ff50d27bad7d7d3b8e20197fa0b344073aa))
+* **environments:** run an environment as it is at one moment ([#597](https://github.com/d41sys/ezcross-ems/issues/597)) ([bda9b11](https://github.com/d41sys/ezcross-ems/commit/bda9b114c7586c854e569a784b69a3d7476e7fa5))
+* **experiments:** compare runs only on what they reported ([#607](https://github.com/d41sys/ezcross-ems/issues/607)) ([087a700](https://github.com/d41sys/ezcross-ems/commit/087a7008dfd23bbbf5079c961594e1c88d15cab8))
+* **experiments:** keep runs of large environments within their limits ([#622](https://github.com/d41sys/ezcross-ems/issues/622)) ([b9fe8a2](https://github.com/d41sys/ezcross-ems/commit/b9fe8a2fc2fc2b55be9ff290703ec4f1e9837537))
+* **experiments:** show the energy cost as a cost, not as a saving ([#611](https://github.com/d41sys/ezcross-ems/issues/611)) ([ae503e8](https://github.com/d41sys/ezcross-ems/commit/ae503e87cbcc0ca651fe6262668403608cd503f4))
+* **map:** load detailed buildings from 3DBAG's new address ([#561](https://github.com/d41sys/ezcross-ems/issues/561)) ([f563ba7](https://github.com/d41sys/ezcross-ems/commit/f563ba7a8f0de579290a00b380aab742368cb783))
+* **monitoring:** keep the chart when a stored result lacks a series ([e7660f6](https://github.com/d41sys/ezcross-ems/commit/e7660f62fffc8dd5789ebb338f1c858af5a7be42))
+* **monitoring:** keep the plot readable when battery flows add legend lines ([dc7744a](https://github.com/d41sys/ezcross-ems/commit/dc7744a7e8286b9262537c1b237b6d4abcf1d3d3))
+* **monitoring:** say when a run had no PV file ([47b079a](https://github.com/d41sys/ezcross-ems/commit/47b079a6fd6c6d5bf440464dd8eeb5e3e5b95f48))
+* **runs:** apply the PV factor once in building runs ([52d0553](https://github.com/d41sys/ezcross-ems/commit/52d05537bd7752151efbd63436ba302db33cb97a))
+* **runs:** apply the PV factor once in building runs ([9548174](https://github.com/d41sys/ezcross-ems/commit/9548174dccf4c283ec743c1cea72d7cdf1bc2e2c))
+* **runs:** hold each run by its own name, and say how it really ended ([#645](https://github.com/d41sys/ezcross-ems/issues/645)) ([cac7579](https://github.com/d41sys/ezcross-ems/commit/cac7579399552792f6825d0d9df9d9dd74a6b31d))
+* **runs:** leave a run alone while its first process lives ([#642](https://github.com/d41sys/ezcross-ems/issues/642)) ([73563e0](https://github.com/d41sys/ezcross-ems/commit/73563e017da5a4f2ebed70db797756d1328c29a9))
+* **schedules:** give a run to one worker, and end the ones that were lost ([#640](https://github.com/d41sys/ezcross-ems/issues/640)) ([f05fdcf](https://github.com/d41sys/ezcross-ems/commit/f05fdcf094a1d0ec43a88c0afd55f7c0eb71c2c4))
+* **schedules:** wait for the next usual time after a pause, and run a schedule now ([#636](https://github.com/d41sys/ezcross-ems/issues/636)) ([acd1fda](https://github.com/d41sys/ezcross-ems/commit/acd1fda8708af98de0cd42e93d9a747c2d2994d3))
+* **simulations:** create an experiment from the Simulations page again ([0f0bb59](https://github.com/d41sys/ezcross-ems/commit/0f0bb5933400f1182c3388c731c0387f65aba81d))
+* **simulations:** create an experiment from the Simulations page again ([14b1c09](https://github.com/d41sys/ezcross-ems/commit/14b1c09d1159c53443682799c0e90a0ac129244a))
+* **simulations:** leave nothing behind when a simulation cannot be queued ([7ad641d](https://github.com/d41sys/ezcross-ems/commit/7ad641d6c9f6154fbf924071b7f726ef43db8f05))
+* **simulations:** say in the form that the grid limit caps the supply ([d946951](https://github.com/d41sys/ezcross-ems/commit/d9469518fdd736e1e848ce833114016d8560b061))
+* **simulations:** show the new experiment when it is created from the view of a single one ([623119a](https://github.com/d41sys/ezcross-ems/commit/623119a235b7089035eb0a740081dd93cb4817b5))
+* **smoke:** never reuse a frontend build made for another backend ([14c8ae4](https://github.com/d41sys/ezcross-ems/commit/14c8ae4d98a574797250e323df39695ce66fba0f))
+
+
+### Performance Improvements
+
+* **editor:** draw diagram wires without a blurred glow ([#553](https://github.com/d41sys/ezcross-ems/issues/553)) ([1d2dcf8](https://github.com/d41sys/ezcross-ems/commit/1d2dcf81ca8a8db878f7ae6b1a25138daf1fee31))
+
 ## [1.2.0](https://github.com/d41sys/ezcross-ems/compare/v1.1.0...v1.2.0) (2026-12-24)
 
 
