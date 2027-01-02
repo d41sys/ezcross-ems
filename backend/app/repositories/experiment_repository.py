@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, inspect, select
+from sqlalchemy import func, inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -257,6 +257,53 @@ async def list_recent_experiments_by_schedules(
         if exp.source_schedule_id is not None:
             grouped.setdefault(exp.source_schedule_id, []).append(exp)
     return grouped
+
+
+async def cancel_experiment_under_way(db: AsyncSession, experiment_id: int) -> None:
+    """Cancel a run that is waiting or running. One that is over stays as it is."""
+    await db.execute(
+        update(Experiment)
+        .where(
+            Experiment.id == experiment_id,
+            Experiment.status.in_([ExperimentStatus.QUEUED, ExperimentStatus.RUNNING]),
+        )
+        .values(status=ExperimentStatus.CANCELLED, completed_at=datetime.now(UTC))
+    )
+    await db.commit()
+
+
+async def requeue_experiment(db: AsyncSession, experiment_id: int) -> None:
+    """Let a run that failed or was cancelled wait for a worker again."""
+    await db.execute(
+        update(Experiment)
+        .where(
+            Experiment.id == experiment_id,
+            Experiment.status.in_(
+                [ExperimentStatus.FAILED, ExperimentStatus.CANCELLED]
+            ),
+        )
+        .values(
+            status=ExperimentStatus.QUEUED,
+            completed_at=None,
+            duration_sec=None,
+            error_message=None,
+            progress_pct=0,
+        )
+    )
+    await db.commit()
+
+
+async def has_experiment_under_way(db: AsyncSession, schedule_id: int) -> bool:
+    """Whether a run that the schedule made is waiting or running."""
+    result = await db.execute(
+        select(Experiment.id)
+        .where(
+            Experiment.source_schedule_id == schedule_id,
+            Experiment.status.in_([ExperimentStatus.QUEUED, ExperimentStatus.RUNNING]),
+        )
+        .limit(1)
+    )
+    return result.scalar_one_or_none() is not None
 
 
 async def count_experiments(db: AsyncSession, created_by: int) -> int:

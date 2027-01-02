@@ -17,6 +17,7 @@ from app.models.experiment_schedule import ExperimentSchedule
 from app.repositories import workspace_repository
 from app.repositories.experiment_repository import (
     create_experiment,
+    has_experiment_under_way,
     list_recent_experiments_by_schedules,
     update_experiment_status,
 )
@@ -58,6 +59,12 @@ class ScheduleValidationError(ScheduleServiceError):
     """Raised when schedule timing or configuration is invalid."""
 
     status_code = 422
+
+
+class ScheduleBusyError(ScheduleServiceError):
+    """Raised when a run is asked for while one of the same schedule is under way."""
+
+    status_code = 409
 
 
 class RelativeTargetRule(BaseModel):
@@ -155,6 +162,29 @@ def compute_next_schedule_run(
     return None
 
 
+def next_run_after_pause(
+    schedule: ExperimentSchedule, now: datetime
+) -> datetime | None:
+    """The next usual time of a schedule whose own next time may be past.
+
+    An interval keeps its rhythm: one that ran at 06:00 runs at 06:00 again.
+    """
+    planned = schedule.next_run_at
+    if planned is not None and planned > now:
+        return planned
+    if planned is not None and schedule.interval_seconds:
+        interval = timedelta(seconds=schedule.interval_seconds)
+        return planned + ((now - planned) // interval + 1) * interval
+    return compute_next_schedule_run(
+        now=now,
+        interval_seconds=schedule.interval_seconds,
+        cron_expression=schedule.cron_expression,
+        relative_target_rule=(schedule.template_config or {}).get(
+            "relative_target_rule"
+        ),
+    )
+
+
 _MAX_PG_INT32 = 2_147_483_647
 
 
@@ -249,6 +279,16 @@ async def _validate_schedule_resources(
             raise JobWorkspaceAccessError("You do not have access to this dataset")
 
 
+async def _mark_not_started(db: AsyncSession, exp: Experiment) -> Experiment:
+    """Fail a run that no worker knows of: it would wait for ever."""
+    return await update_experiment_status(
+        db,
+        exp,
+        ExperimentStatus.FAILED,
+        error_message="The run could not be handed to a worker.",
+    )
+
+
 async def trigger_schedule_run(
     db: AsyncSession,
     schedule: ExperimentSchedule,
@@ -311,29 +351,35 @@ async def trigger_schedule_run(
         weather_source=config.get("weather_source"),
     )
 
-    job = await service.start_job(
-        user_id=schedule.owner_id,
-        kind=JobKind.SCHEDULED,
-        workspace_id=workspace_id,
-        target_id=exp.id,
-        payload={
-            "experiment_id": exp.id,
-            "schedule_id": schedule.id,
-            "schedule_name": schedule.name,
-            "engine_id": exp.engine_id,
-            "service": exp.service,
-        },
-        trigger=JobTrigger.SCHEDULE,
-        schedule_id=schedule.id,
-        name=f"{schedule.name} (scheduled)",
-        db=db,
-        dispatcher=dispatcher,
-    )
+    try:
+        job = await service.start_job(
+            user_id=schedule.owner_id,
+            kind=JobKind.SCHEDULED,
+            workspace_id=workspace_id,
+            target_id=exp.id,
+            payload={
+                "experiment_id": exp.id,
+                "schedule_id": schedule.id,
+                "schedule_name": schedule.name,
+                "engine_id": exp.engine_id,
+                "service": exp.service,
+            },
+            trigger=JobTrigger.SCHEDULE,
+            schedule_id=schedule.id,
+            name=f"{schedule.name} (scheduled)",
+            db=db,
+            dispatcher=dispatcher,
+        )
+    except Exception:
+        await _mark_not_started(db, exp)
+        raise
 
     if job.celery_task_id:
         exp = await update_experiment_status(
             db, exp, ExperimentStatus.QUEUED, task_id=job.celery_task_id
         )
+    else:
+        exp = await _mark_not_started(db, exp)
 
     await db.execute(
         update(ExperimentSchedule)
@@ -350,6 +396,27 @@ async def trigger_schedule_run(
         job.celery_task_id,
     )
     return exp, job
+
+
+async def run_schedule_now(
+    db: AsyncSession,
+    *,
+    schedule_id: int,
+    owner_id: int,
+    job_service: JobService | None = None,
+) -> JobResponse:
+    """Make one run of an owned schedule, paused or not. Its next usual time stays.
+
+    The lock on the schedule is held until its new run is stored, so that of two
+    requests at once the second one sees the run of the first.
+    """
+    schedule = await get_owned_schedule(
+        db, schedule_id=schedule_id, owner_id=owner_id, lock=True
+    )
+    if await has_experiment_under_way(db, schedule.id):
+        raise ScheduleBusyError("A run of this schedule is still under way.")
+    _, job = await trigger_schedule_run(db, schedule, job_service=job_service)
+    return job
 
 
 async def run_due_schedules(
@@ -465,11 +532,13 @@ async def get_owned_schedule(
     *,
     schedule_id: int,
     owner_id: int,
+    lock: bool = False,
 ) -> ExperimentSchedule:
     """Fetch a schedule by ID and enforce owner access."""
-    result = await db.execute(
-        select(ExperimentSchedule).where(ExperimentSchedule.id == schedule_id)
-    )
+    stmt = select(ExperimentSchedule).where(ExperimentSchedule.id == schedule_id)
+    if lock:
+        stmt = stmt.with_for_update()
+    result = await db.execute(stmt)
     schedule = result.scalar_one_or_none()
     if schedule is None:
         raise ScheduleNotFoundError("Schedule not found")
@@ -528,14 +597,19 @@ async def update_user_schedule(
     enabled: bool | None = None,
     interval_seconds: int | None = None,
 ) -> ExperimentSchedule:
-    """Update mutable fields on an owned schedule and persist the changes."""
+    """Update mutable fields on an owned schedule and persist the changes.
+
+    A schedule that is resumed does not make up for the times it was paused.
+    """
     schedule = await get_owned_schedule(db, schedule_id=schedule_id, owner_id=owner_id)
     if name is not None:
         schedule.name = name
-    if enabled is not None:
-        schedule.enabled = enabled
     if interval_seconds is not None:
         schedule.interval_seconds = interval_seconds
+    if enabled is not None:
+        if enabled and not schedule.enabled:
+            schedule.next_run_at = next_run_after_pause(schedule, datetime.now(UTC))
+        schedule.enabled = enabled
     await db.commit()
     await db.refresh(schedule)
     return schedule

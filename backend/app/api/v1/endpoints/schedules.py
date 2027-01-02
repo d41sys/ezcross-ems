@@ -4,6 +4,7 @@ POST   /schedules          201  create a new recurring schedule
 GET    /schedules          200  list schedules for the current user
 GET    /schedules/{id}     200  get a single schedule
 PATCH  /schedules/{id}     200  enable / disable / rename
+POST   /schedules/{id}/trigger  201  make one run now
 DELETE /schedules/{id}     204  delete
 
 Schedules trigger new experiment runs automatically via the Celery beat
@@ -36,10 +37,9 @@ from app.services.schedule_service import (
     ScheduleServiceError,
     create_user_schedule,
     delete_user_schedule,
-    get_owned_schedule,
     get_user_schedule_with_recent_runs,
     list_user_schedules_with_recent_runs,
-    trigger_schedule_run,
+    run_schedule_now,
     update_user_schedule,
 )
 
@@ -201,12 +201,14 @@ async def trigger_schedule_endpoint(
     current_user: User = Depends(get_current_user),
     job_service: JobService = Depends(get_job_service),
 ) -> JobResponse:
-    """Trigger an immediate run of a schedule through the unified job contract."""
+    """Make one run of a schedule now, unless one of it is under way (409)."""
     try:
-        schedule = await get_owned_schedule(
-            db, schedule_id=schedule_id, owner_id=current_user.id
+        job = await run_schedule_now(
+            db,
+            schedule_id=schedule_id,
+            owner_id=current_user.id,
+            job_service=job_service,
         )
-        _, job = await trigger_schedule_run(db, schedule, job_service=job_service)
     except ScheduleServiceError as exc:
         raise _to_http_error(exc) from exc
     except ValueError as exc:
