@@ -111,6 +111,10 @@ async def start_job_endpoint(
             name=payload.name,
             db=db,
         )
+    except JobStateError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
     except JobNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

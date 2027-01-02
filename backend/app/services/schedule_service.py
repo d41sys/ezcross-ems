@@ -10,19 +10,20 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession as AsyncSession
 
 from app.models.dataset import Dataset
-from app.models.enums import ExperimentStatus
 from app.models.environment import Environment
 from app.models.experiment import Experiment
 from app.models.experiment_schedule import ExperimentSchedule
 from app.repositories import workspace_repository
 from app.repositories.experiment_repository import (
     create_experiment,
+    fail_waiting_experiment,
     has_experiment_under_way,
     list_recent_experiments_by_schedules,
-    update_experiment_status,
 )
 from app.schemas.job import JobKind, JobResponse, JobTrigger
+from app.services.forecast_task_service import create_forecast_run
 from app.services.job_service import (
+    NO_WORKER,
     JobDispatcher,
     JobNotFoundError,
     JobService,
@@ -279,24 +280,10 @@ async def _validate_schedule_resources(
             raise JobWorkspaceAccessError("You do not have access to this dataset")
 
 
-async def _mark_not_started(db: AsyncSession, exp: Experiment) -> Experiment:
-    """Fail a run that no worker knows of: it would wait for ever."""
-    return await update_experiment_status(
-        db,
-        exp,
-        ExperimentStatus.FAILED,
-        error_message="The run could not be handed to a worker.",
-    )
-
-
-async def trigger_schedule_run(
-    db: AsyncSession,
-    schedule: ExperimentSchedule,
-    *,
-    job_service: JobService | None = None,
-    dispatcher: JobDispatcher | None = None,
-) -> tuple[Experiment, JobResponse]:
-    """Create an Experiment for *schedule* and start it via ``JobService``."""
+async def _create_template_run(
+    db: AsyncSession, schedule: ExperimentSchedule, job_service: JobService
+) -> Experiment:
+    """Make the experiment that the template of a schedule describes."""
     config = dict(schedule.template_config or {})
     workspace_id = _parse_optional_positive_int(
         config.get("workspace_id"), "template_config.workspace_id"
@@ -312,10 +299,8 @@ async def trigger_schedule_run(
         *([dataset_id] if dataset_id is not None else []),
         *ts_dataset_ids,
     ]
-    service = job_service or get_default_job_service()
-
     if workspace_id is not None:
-        await service.validate_workspace_access(db, schedule.owner_id, workspace_id)
+        await job_service.validate_workspace_access(db, schedule.owner_id, workspace_id)
 
     await _validate_schedule_resources(
         db,
@@ -325,7 +310,7 @@ async def trigger_schedule_run(
         dataset_ids=referenced_dataset_ids,
     )
 
-    exp = await create_experiment(
+    return await create_experiment(
         db,
         created_by=schedule.owner_id,
         environment_id=environment_id,
@@ -351,11 +336,31 @@ async def trigger_schedule_run(
         weather_source=config.get("weather_source"),
     )
 
+
+async def trigger_schedule_run(
+    db: AsyncSession,
+    schedule: ExperimentSchedule,
+    *,
+    job_service: JobService | None = None,
+    dispatcher: JobDispatcher | None = None,
+) -> tuple[Experiment, JobResponse]:
+    """Create an Experiment for *schedule* and start it via ``JobService``."""
+    service = job_service or get_default_job_service()
+    if schedule.forecast_task_id is not None:
+        exp = await create_forecast_run(
+            db,
+            schedule.forecast_task_id,
+            schedule.owner_id,
+            source_schedule_id=schedule.id,
+        )
+    else:
+        exp = await _create_template_run(db, schedule, service)
+
     try:
         job = await service.start_job(
             user_id=schedule.owner_id,
             kind=JobKind.SCHEDULED,
-            workspace_id=workspace_id,
+            workspace_id=exp.workspace_id,
             target_id=exp.id,
             payload={
                 "experiment_id": exp.id,
@@ -371,15 +376,8 @@ async def trigger_schedule_run(
             dispatcher=dispatcher,
         )
     except Exception:
-        await _mark_not_started(db, exp)
+        await fail_waiting_experiment(db, exp.id, NO_WORKER)
         raise
-
-    if job.celery_task_id:
-        exp = await update_experiment_status(
-            db, exp, ExperimentStatus.QUEUED, task_id=job.celery_task_id
-        )
-    else:
-        exp = await _mark_not_started(db, exp)
 
     await db.execute(
         update(ExperimentSchedule)
@@ -387,6 +385,7 @@ async def trigger_schedule_run(
         .values(last_run_experiment_id=exp.id)
     )
     await db.commit()
+    await db.refresh(exp)
 
     logger.info(
         "Schedule %d dispatched experiment %d via job %s (task %s)",

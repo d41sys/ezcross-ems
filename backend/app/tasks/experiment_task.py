@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from app.tasks.async_bridge import on_time_limit, run_async_task, truncate_error_message
@@ -19,7 +20,9 @@ from app.tasks.celery_app import celery_app
 logger = logging.getLogger(__name__)
 
 
-def _mark_failed(experiment_id: int, error_message: str) -> None:
+def _mark_failed(
+    experiment_id: int, error_message: str, task_id: str | None = None
+) -> None:
     from app.core.database import AsyncSessionLocal
     from app.models.enums import ExperimentStatus
     from app.repositories.experiment_repository import (
@@ -39,6 +42,8 @@ def _mark_failed(experiment_id: int, error_message: str) -> None:
         async with AsyncSessionLocal() as db:
             experiment = await get_experiment(db, experiment_id)
             if experiment is None or experiment.status in terminal_statuses:
+                return
+            if task_id is not None and experiment.task_id not in (None, task_id):
                 return
             completed_at = datetime.now(UTC)
             duration_sec: float | None = None
@@ -68,9 +73,14 @@ def _mark_failed(experiment_id: int, error_message: str) -> None:
         )
 
 
+def _on_failure(task: Any, exc: Exception, task_id: str, args: Any, *rest: Any) -> None:
+    mark_failed = partial(_mark_failed, task_id=task_id)
+    on_time_limit(mark_failed)(task, exc, task_id, args, *rest)
+
+
 @celery_app.task(
     bind=True,
-    on_failure=on_time_limit(_mark_failed),
+    on_failure=_on_failure,
     name="experiment.run",
     max_retries=0,
 )  # type: ignore[untyped-decorator]
@@ -89,11 +99,12 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
     already-terminal records (``COMPLETED``, ``FAILED``, or ``CANCELLED``).
     """
     from app.core.database import AsyncSessionLocal
+    from app.repositories.experiment_repository import RunTakenError
     from app.services.experiment_runner import run_experiment
 
     async def _run(eid: int) -> None:
         async with AsyncSessionLocal() as db:
-            await run_experiment(eid, db)
+            await run_experiment(eid, db, task_id=self.request.id)
 
     try:
         self.update_state(
@@ -108,6 +119,11 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
         logger.info("Experiment task completed: experiment_id=%d", experiment_id)
         return {"status": "COMPLETED", "experiment_id": experiment_id}
 
+    except RunTakenError:
+        # It was cancelled and started again. What is stored is of the other worker.
+        logger.info("Experiment %d has another worker now", experiment_id)
+        return {"status": "CANCELLED", "experiment_id": experiment_id}
+
     except Exception as exc:
         error_message = str(exc) or type(exc).__name__
         logger.exception(
@@ -116,7 +132,7 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
             error_message,
         )
 
-        _mark_failed(experiment_id, error_message)
+        _mark_failed(experiment_id, error_message, self.request.id)
 
         return {
             "status": "FAILED",

@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.experiment import Experiment
 from app.services import experiment_runner, forecast_task_service, library_service
+from app.services.job_service import create_in_memory_job_service
+from app.services.schedule_service import run_due_schedules
 
 
 class _DummyResult:
@@ -148,6 +150,54 @@ async def test_model_catalog_rejects_unknown_forecast_type(
         "/api/v1/forecast-tasks/model-catalog", params={"forecast_type": "gas"}
     )
     assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_the_schedule_of_a_task_runs_it_as_run_does(
+    auth_client: AsyncClient, db: AsyncSession, upload_dir: Path, queued_runs: list[int]
+) -> None:
+    task_id = await _create_task(
+        auth_client,
+        model_id="ets",
+        covariates=["temp_c"],
+        advanced_config={"horizon_hours": 48, "validation_days": 3},
+    )
+    await auth_client.post(f"/api/v1/forecast-tasks/{task_id}/run")
+    by_hand = await _experiment(db, queued_runs[0])
+    set_up = await auth_client.put(
+        f"/api/v1/forecast-tasks/{task_id}/schedule",
+        json={
+            "first_run_at": "2026-01-01T06:00:00Z",
+            "timezone": "UTC",
+            "repeat_every_days": 1,
+        },
+    )
+    assert set_up.status_code == 200, set_up.text
+
+    service = create_in_memory_job_service(dispatcher=lambda job: job.job_id)
+    jobs = await run_due_schedules(db, job_service=service)
+
+    made = [
+        await _experiment(db, job.target_id)
+        for job in jobs
+        if job.target_id is not None
+    ]
+    [run] = [run for run in made if run.forecast_task_id == task_id]
+    for column in (
+        "dataset_id",
+        "target_column",
+        "covariate_columns",
+        "algorithm_ids",
+        "kpi_ids",
+        "forecast_horizon_steps",
+        "validation_window_days",
+        "forecast_run_config",
+        "workspace_id",
+    ):
+        assert getattr(run, column) == getattr(by_hand, column), column
+    assert run.source_schedule_id is not None
+    runs = await auth_client.get(f"/api/v1/forecast-tasks/{task_id}/runs")
+    assert run.id in [item["experiment_id"] for item in runs.json()]
 
 
 @pytest.mark.asyncio
