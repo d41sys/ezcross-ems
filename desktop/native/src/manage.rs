@@ -56,6 +56,10 @@ pub enum Task {
         id: i64,
         name: String,
     },
+    DeleteSchedule {
+        id: i64,
+        name: String,
+    },
     /// Whether to drop what the session that ended did not save.
     Discard {
         /// Where the person goes then. `None` signs in as somebody else.
@@ -229,6 +233,13 @@ impl App {
         }
     }
 
+    /// Asks before the schedule that is looked at is deleted.
+    pub fn ask_to_delete_schedule(&mut self) {
+        if let Some(d) = self.schedules.chosen() {
+            self.ask_person(Task::DeleteSchedule { id: d.id, name: d.name.clone() });
+        }
+    }
+
     pub fn ask_to_discard(&mut self, to: Option<Leave>) {
         self.ask_person(Task::Discard { to });
     }
@@ -241,7 +252,10 @@ impl App {
             | Task::Copy { name, .. }
             | Task::Rename { name }
             | Task::Community { name, .. } => *name = cut(words, LONGEST_NAME),
-            Task::Delete { .. } | Task::DeleteDataset { .. } | Task::Discard { .. } => {}
+            Task::Delete { .. }
+            | Task::DeleteDataset { .. }
+            | Task::DeleteSchedule { .. }
+            | Task::Discard { .. } => {}
         }
     }
 
@@ -271,7 +285,7 @@ impl App {
             Task::Community { id, name, members, .. } => {
                 !name.trim().is_empty() && (id.is_some() || !members.is_empty())
             }
-            Task::DeleteDataset { .. } | Task::Discard { .. } => true,
+            Task::DeleteDataset { .. } | Task::DeleteSchedule { .. } | Task::Discard { .. } => true,
             Task::Delete { runs: Loaded::Loading, .. } => false,
             Task::Delete { target: Target::Environment | Target::Community(_), .. } => true,
             // What is changed of it is kept first: the diagram is read anew without it.
@@ -425,6 +439,13 @@ impl App {
                 self.work(
                     move |api| api.remove_dataset(id),
                     move |s, a, answer| s.done(a, answer, |s, _, ()| s.forget_dataset(id)),
+                );
+            }
+            (Task::DeleteSchedule { id, .. }, _) => {
+                let id = *id;
+                self.work(
+                    move |api| api.remove_schedule(id),
+                    move |s, a, answer| s.done(a, answer, |s, _, ()| s.forget_schedule(id)),
                 );
             }
             (Task::Discard { to }, _) => {

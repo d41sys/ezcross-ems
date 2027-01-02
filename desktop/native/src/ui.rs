@@ -7,8 +7,8 @@ use weft::motion::Motion;
 use weft::prelude::*;
 use weft::{Cursor, Icon, Placement, Shadow, Size, Transition};
 use weft_kit::{
-    Background, Button, ButtonSize, ButtonVariant, DotsLayer, IconButton, Segment, SegmentTrack,
-    Tone,
+    Background, Button, ButtonSize, ButtonVariant, DotsLayer, IconButton, InputSize, Segment,
+    SegmentTrack, Select, TextInput, Tone,
 };
 
 use crate::app::App;
@@ -340,6 +340,56 @@ pub fn search(key: &str, cx: &Cx, build: impl FnOnce(&Cx) -> El<App>) -> El<App>
     })
 }
 
+/// A small [`search`] field over a list.
+pub fn find(
+    key: &'static str,
+    name: &str,
+    words: &str,
+    cx: &Cx,
+    change: impl Fn(&mut App, &mut Act, String) + 'static,
+) -> El<App> {
+    let field = search(key, cx, |cx| {
+        TextInput::new(key, name, words)
+            .placeholder("Search")
+            .size(InputSize::Small)
+            .leading_icon(Builtin::Search)
+            .clearable(true)
+            .on_change(change)
+            .build(cx)
+            .pad_end(1.0)
+    });
+    field.w(200.0).shrink(1.0)
+}
+
+/// A small list of names that what is under it is chosen with.
+pub struct Picker<'a> {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub names: Vec<&'a str>,
+    /// The place of the one that is chosen.
+    pub at: usize,
+    pub open: bool,
+}
+
+impl Picker<'_> {
+    pub fn build(
+        self,
+        cx: &Cx,
+        on_open: impl Fn(&mut App, bool) + 'static,
+        choose: impl Fn(&mut App, usize) + 'static,
+    ) -> El<App> {
+        let list = select(cx.theme().text.xs.size, self.open, cx, |cx| {
+            let select = Select::new(self.key, self.name)
+                .selected(Some(self.at))
+                .open(self.open)
+                .on_open(on_open)
+                .on_choose(choose);
+            self.names.into_iter().fold(select, |select, name| select.option(name)).build(cx)
+        });
+        list.w(128.0).shrink(1.0)
+    }
+}
+
 /// weft's board with the dots of a [`frame`].
 pub fn on_canvas(cx: &Cx, build: impl FnOnce(&Cx) -> El<App>) -> El<App> {
     tuned(
@@ -559,6 +609,80 @@ pub fn head(
         .gap(PART)
         .child(row().w_full().gap(PART).child(words).children(does))
         .children(figures)
+}
+
+/// The first card of a page about one thing: the way `back`, its name, and what can be done.
+pub fn head_of_one(
+    back: El<App>,
+    named: El<App>,
+    about: String,
+    does: impl IntoIterator<Item = El<App>>,
+    figures: El<App>,
+    cx: &Cx,
+) -> El<App> {
+    let about = prose(about, cx).w_full().max_lines(1).tooltip_when_cut();
+    let words = col().grow(1.0).w(0.0).gap(3.0).child(named).child(about);
+    let line = row()
+        .w_full()
+        .align(Align::Center)
+        .gap(PART)
+        .child(back.border(1.0, cx.theme().colors.line))
+        .child(words)
+        .child(row().shrink(0.0).gap(NEAR).children(does));
+    card(cx).w_full().shrink(0.0).pad_xy(16.0, 14.0).gap(PART).child(line).child(figures)
+}
+
+/// The top of a card with a list: what is in it, how many, and what they are chosen with.
+pub fn list_head(
+    name_of: &str,
+    n: Option<usize>,
+    chosen_with: impl IntoIterator<Item = El<App>>,
+    cx: &Cx,
+) -> El<App> {
+    row()
+        .w_full()
+        .pad(PART)
+        .pad_start(PART + 4.0)
+        .gap(GAP)
+        .align(Align::Center)
+        .child(name(name_of, cx))
+        .children(n.map(|n| count(n, cx)))
+        .child(el().grow(1.0))
+        .children(chosen_with)
+}
+
+/// The columns of a list. Those from `ends` on end under one another.
+pub struct Columns {
+    pub tracks: Vec<Track>,
+    pub ends: usize,
+}
+
+impl Columns {
+    fn cells(&self, high: f32, what: impl IntoIterator<Item = El<App>>) -> El<App> {
+        let cells = what.into_iter().enumerate().map(|(i, what)| {
+            let cell = row().min_w(0.0).h(high).align(Align::Center).child(what);
+            if i < self.ends { cell } else { cell.justify(Justify::End) }
+        });
+        el().w_full().grid(self.tracks.clone()).gap(PART).pad_xy(PART + 4.0, 0.0).children(cells)
+    }
+
+    pub fn line(&self, what: impl IntoIterator<Item = El<App>>) -> El<App> {
+        self.cells(56.0, what)
+    }
+
+    /// The line with the names of the columns.
+    pub fn names(&self, names: &[&str], cx: &Cx) -> El<App> {
+        let names = names.iter().map(|name| label(*name, cx).max_lines(1));
+        self.cells(36.0, names).fill(cx.theme().colors.sunken)
+    }
+}
+
+/// The name of a thing in a list, over what is said of it.
+pub fn named(words: &str, about: Option<String>, cx: &Cx) -> El<App> {
+    let weight = cx.theme().text.weight.medium;
+    let name = name(words, cx).weight(weight).w_full().max_lines(1).tooltip_when_cut();
+    let about = about.map(|about| note(about, cx).w_full().max_lines(1).tooltip_when_cut());
+    col().w_full().min_w(0.0).gap(3.0).child(name).children(about)
 }
 
 /// The surface that fills the window under its bar. What is on it is cut to its corners.

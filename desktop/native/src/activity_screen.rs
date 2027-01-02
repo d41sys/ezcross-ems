@@ -3,7 +3,7 @@
 use weft::Size;
 use weft::motion::Motion;
 use weft::prelude::*;
-use weft_kit::{Button, EmptyState, InputSize, Select, Spinner, TextInput};
+use weft_kit::{Button, EmptyState, Spinner};
 
 use crate::activity::{self, Activity, Chooser, Day, KINDS, Log, PAGE};
 use crate::api::Change;
@@ -12,7 +12,7 @@ use crate::experiments_screen::instead;
 use crate::icons::art;
 use crate::screens::{MONTHS, plain};
 use crate::shell;
-use crate::ui::{self, GAP, Mark, NEAR, PART, Tint};
+use crate::ui::{self, Mark, NEAR, PART, Tint};
 
 pub fn activity(s: &App, cx: &Cx) -> El<App> {
     let x = &s.activity;
@@ -69,35 +69,6 @@ fn nothing(x: &Activity, cx: &Cx) -> El<App> {
         .build(cx)
 }
 
-/// A list of `names` that changes are chosen with. The first of them is all changes.
-fn chooser<'a>(
-    which: Chooser,
-    x: &Activity,
-    names: impl Iterator<Item = &'a str>,
-    at: usize,
-    cx: &Cx,
-    choose: impl Fn(&mut Activity, usize) + 'static,
-) -> El<App> {
-    let open = x.open == Some(which);
-    let (key, said) = match which {
-        Chooser::Kind => ("change-kind", "Type"),
-        Chooser::Environment => ("change-environment", "Environment"),
-    };
-    ui::select(cx.theme().text.xs.size, open, cx, |cx| {
-        let mut select = Select::new(key, said)
-            .selected(Some(at))
-            .open(open)
-            .on_open(move |s: &mut App, open| s.activity.open = open.then_some(which))
-            .on_choose(move |s: &mut App, at| s.narrow(|x| choose(x, at)));
-        for name in names {
-            select = select.option(name);
-        }
-        select.build(cx)
-    })
-    .w(152.0)
-    .shrink(1.0)
-}
-
 fn choosers(s: &App, cx: &Cx) -> El<App> {
     let x = &s.activity;
     let environments: Vec<(i64, &str)> = match &s.list {
@@ -107,52 +78,38 @@ fn choosers(s: &App, cx: &Cx) -> El<App> {
     let at = environments.iter().position(|(id, _)| Some(*id) == x.environment);
     let ids: Vec<i64> = environments.iter().map(|(id, _)| *id).collect();
     let names = environments.iter().map(|(_, name)| *name);
-    let places = chooser(
-        Chooser::Environment,
-        x,
-        ["All environments"].into_iter().chain(names),
-        at.map_or(0, |at| at + 1),
-        cx,
-        move |x, at| x.environment = at.checked_sub(1).map(|at| ids[at]),
-    );
-    let kinds = chooser(
-        Chooser::Kind,
-        x,
-        ["All types"].into_iter().chain(KINDS.iter().map(|(_, name, _)| *name)),
-        x.kind.map_or(0, |at| at + 1),
-        cx,
-        |x, at| x.kind = at.checked_sub(1),
-    );
-    let search = ui::search("find-change", cx, |cx| {
-        TextInput::new("find-change", "Search activity", x.words.as_str())
-            .placeholder("Search")
-            .size(InputSize::Small)
-            .leading_icon(Builtin::Search)
-            .clearable(true)
-            .on_change(|s: &mut App, a, words| s.look_for(a, words))
-            .build(cx)
-            .pad_end(1.0)
+    let places = ui::Picker {
+        key: "change-environment",
+        name: "Environment",
+        names: ["All environments"].into_iter().chain(names).collect(),
+        at: at.map_or(0, |at| at + 1),
+        open: x.open == Some(Chooser::Environment),
+    };
+    let kinds = ui::Picker {
+        key: "change-kind",
+        name: "Type",
+        names: ["All types"].into_iter().chain(KINDS.iter().map(|(_, name, _)| *name)).collect(),
+        at: x.kind.map_or(0, |at| at + 1),
+        open: x.open == Some(Chooser::Kind),
+    };
+    let open = |which| move |s: &mut App, open: bool| s.activity.open = open.then_some(which);
+    let kinds = kinds.build(cx, open(Chooser::Kind), |s, at| {
+        s.narrow(|x| x.kind = at.checked_sub(1));
     });
-    let count = match &x.log {
-        Loaded::Ready(log) => Some(ui::count(log.total, cx)),
+    let places = places.build(cx, open(Chooser::Environment), move |s, at| {
+        s.narrow(|x| x.environment = at.checked_sub(1).map(|at| ids[at]));
+    });
+    let search = ui::find("find-change", "Search activity", &x.words, cx, App::look_for);
+    let n = match &x.log {
+        Loaded::Ready(log) => Some(log.total),
         _ => None,
     };
-    row()
-        .w_full()
-        .pad(PART)
-        .pad_start(PART + 4.0)
-        .gap(GAP)
-        .align(Align::Center)
-        .child(ui::name("Changes", cx))
-        .children(count)
-        .child(el().grow(1.0))
-        .child(kinds)
-        .child(places)
-        .child(search.w(200.0).shrink(1.0))
+    ui::list_head("Changes", n, [kinds.w(152.0), places.w(152.0), search], cx)
 }
 
-fn day_name(day: i64, today: i64) -> String {
+pub fn day_name(day: i64, today: i64) -> String {
     match today - day {
+        -1 => "Tomorrow".into(),
         0 => "Today".into(),
         1 => "Yesterday".into(),
         _ => {
@@ -209,7 +166,8 @@ fn did(change: &Change) -> &'static str {
     }
 }
 
-fn state(status: &str) -> Tint {
+/// The colour of how a run went.
+pub fn state(status: &str) -> Tint {
     match status {
         "completed" | "published" | "enabled" => Tint::Success,
         "failed" => Tint::Danger,
