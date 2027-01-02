@@ -6,14 +6,13 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset
 from app.models.enums import AssetType
 from app.models.environment import Environment
 
-DEFAULT_LIMIT = 50
 MAX_LIMIT = 1000
 
 _ALLOWED_ASSET_FIELDS = frozenset(
@@ -29,11 +28,10 @@ _ALLOWED_ASSET_FIELDS = frozenset(
 )
 
 
-def _clamp_pagination(skip: int, limit: int) -> tuple[int, int]:
-    """Clamp pagination inputs to safe non-negative bounded values."""
-    safe_skip = max(0, skip)
-    safe_limit = min(max(limit, 0), MAX_LIMIT)
-    return safe_skip, safe_limit
+def _page(stmt: Select[Asset], skip: int, limit: int | None) -> Select[Asset]:
+    """Take one page, or all that comes after ``skip`` when there is no limit."""
+    stmt = stmt.order_by(Asset.id.asc()).offset(max(0, skip))
+    return stmt if limit is None else stmt.limit(min(limit, MAX_LIMIT))
 
 
 def _require_finite_float(name: str, value: object) -> float:
@@ -112,17 +110,16 @@ async def get_assets(
     db: AsyncSession,
     environment_id: int,
     skip: int = 0,
-    limit: int = DEFAULT_LIMIT,
+    limit: int | None = None,
     *,
     user_id: int | None = None,
 ) -> list[Asset]:
-    """List assets in ``environment_id`` with bounded pagination and optional owner scope."""
+    """List the assets in ``environment_id``: all of them, or the page that is asked for."""
     if environment_id <= 0:
         return []
     if user_id is not None and user_id <= 0:
         return []
-    safe_skip, safe_limit = _clamp_pagination(skip, limit)
-    if safe_limit == 0:
+    if limit is not None and limit <= 0:
         return []
 
     stmt = select(Asset).where(Asset.environment_id == environment_id)
@@ -130,8 +127,7 @@ async def get_assets(
         stmt = stmt.join(Environment, Asset.environment_id == Environment.id).where(
             Environment.user_id == user_id
         )
-    stmt = stmt.order_by(Asset.id.asc()).offset(safe_skip).limit(safe_limit)
-    result = await db.execute(stmt)
+    result = await db.execute(_page(stmt, skip, limit))
     return list(result.scalars().all())
 
 
@@ -139,20 +135,19 @@ async def get_assets_by_building(
     db: AsyncSession,
     building_id: int,
     skip: int = 0,
-    limit: int = DEFAULT_LIMIT,
+    limit: int | None = None,
     *,
     environment_id: int | None = None,
     user_id: int | None = None,
 ) -> list[Asset]:
-    """List assets attached to ``building_id`` with bounded pagination and optional scoping."""
+    """List the assets of ``building_id``: all of them, or the page that is asked for."""
     if building_id <= 0:
         return []
     if environment_id is not None and environment_id <= 0:
         return []
     if user_id is not None and user_id <= 0:
         return []
-    safe_skip, safe_limit = _clamp_pagination(skip, limit)
-    if safe_limit == 0:
+    if limit is not None and limit <= 0:
         return []
 
     stmt = select(Asset).where(Asset.building_id == building_id)
@@ -162,8 +157,7 @@ async def get_assets_by_building(
         stmt = stmt.join(Environment, Asset.environment_id == Environment.id).where(
             Environment.user_id == user_id
         )
-    stmt = stmt.order_by(Asset.id.asc()).offset(safe_skip).limit(safe_limit)
-    result = await db.execute(stmt)
+    result = await db.execute(_page(stmt, skip, limit))
     return list(result.scalars().all())
 
 

@@ -117,15 +117,11 @@ async def _load_environment_context(
     assets = await asset_repo.get_assets(
         db,
         environment_id,
-        skip=0,
-        limit=1000,
         user_id=user_id,
     )
     lecs = await lec_repo.get_lecs_by_environment(
         db,
         environment_id,
-        skip=0,
-        limit=1000,
     )
 
     pv_assets = [a for a in assets if a.asset_type == AssetType.SOLAR_PV]

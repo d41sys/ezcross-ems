@@ -1541,12 +1541,8 @@ class FlexibilityService:
                     detail="Environment not found",
                 )
 
-        buildings = await building_repo.get_buildings(
-            self._db, environment_id, skip=0, limit=1000
-        )
-        assets = await asset_repo.get_assets(
-            self._db, environment_id, skip=0, limit=1000
-        )
+        buildings = await building_repo.get_buildings(self._db, environment_id)
+        assets = await asset_repo.get_assets(self._db, environment_id)
         return environment, buildings, assets
 
     async def compute_region(

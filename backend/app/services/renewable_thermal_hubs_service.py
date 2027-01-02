@@ -69,9 +69,7 @@ async def _load_owned_environment_context(
     if env is None:
         raise EnvironmentNotFoundError("Environment not found")
 
-    assets = await asset_repo.get_assets(
-        db, environment_id, limit=1000, user_id=user_id
-    )
+    assets = await asset_repo.get_assets(db, environment_id, user_id=user_id)
     counts: Counter[str] = Counter()
     totals_kw: dict[AssetType, float] = defaultdict(float)
     for item in assets:

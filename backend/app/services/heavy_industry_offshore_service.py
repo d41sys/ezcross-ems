@@ -81,9 +81,7 @@ async def _load_authorized_site_snapshot(
         if member is None:
             raise EnvironmentNotFoundError("Environment not found")
 
-    assets = await asset_repo.get_assets(
-        db, environment_id, limit=1000, user_id=user_id
-    )
+    assets = await asset_repo.get_assets(db, environment_id, user_id=user_id)
     lecs = await lec_repo.get_lecs_by_environment(db, environment_id)
 
     transformer_kw = sum(

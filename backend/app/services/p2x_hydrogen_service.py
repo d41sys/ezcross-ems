@@ -75,7 +75,7 @@ class P2xHydrogenService:
         if env is None or env.user_id != user_id:
             raise EnvironmentNotFoundError(f"Environment {environment_id} not found")
 
-        assets = await get_assets(self._db, environment_id, skip=0, limit=500)
+        assets = await get_assets(self._db, environment_id)
         solar_pv_kw = math.fsum(
             float(asset.capacity_kw)
             for asset in assets

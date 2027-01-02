@@ -107,8 +107,8 @@ async def _load_owned_environment_snapshot(
     if env is None:
         raise DsoDeferralNotFoundError(f"Environment {environment_id} not found")
 
-    lecs = await get_lecs_by_environment(db, env.id, limit=1000)
-    assets = await get_assets(db, env.id, limit=1000, user_id=user_id)
+    lecs = await get_lecs_by_environment(db, env.id)
+    assets = await get_assets(db, env.id, user_id=user_id)
 
     total_lec_kw = sum(
         float(lec.transformer_capacity_kw)
