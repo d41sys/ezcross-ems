@@ -138,6 +138,8 @@ export interface Algorithm {
   name: string
   description: string
   service: ServiceType
+  /** The most buildings that a run with it can have. */
+  maxBuildings?: number | null
 }
 
 export interface KpiOption {
@@ -254,6 +256,7 @@ interface AlgorithmApiResponse {
   name: string
   description: string
   service: string
+  max_buildings: number | null
 }
 
 // ─── Mappers ──────────────────────────────────────────────────────────────────
@@ -274,9 +277,14 @@ const KPI_NAMES: Record<string, string> = {
 }
 const kpiName = (id: string) => KPI_NAMES[id] ?? id
 
-/** The chosen algorithms that did not finish, so that the rule-based one ran instead. */
+/** Says of each algorithm that did not finish which one its results are from. */
 export function replacedAlgorithms(results: ExperimentResults | null | undefined): string[] {
-  return Object.entries(results?.perAlgorithm ?? {}).flatMap(([id, run]) => (run.status === 'fallback' ? [id] : []))
+  return Object.entries(results?.perAlgorithm ?? {}).flatMap(([id, run]) =>
+    run.status === 'fallback'
+      ? // Older runs do not say which one ran.
+        [`${id} did not finish, so its results are from ${run.ranAlgorithm ?? 'another algorithm'}.`]
+      : [],
+  )
 }
 
 /** Older runs stored their energy cost, or an aggregator's margin, as `cost_saving`. It is no saving, so it is not shown. */
@@ -370,6 +378,7 @@ function mapToAlgorithm(r: AlgorithmApiResponse): Algorithm {
     name: r.name,
     description: r.description,
     service: r.service as ServiceType,
+    maxBuildings: r.max_buildings,
   }
 }
 

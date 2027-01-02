@@ -616,7 +616,13 @@ class QMIX(OptimizationAlgorithm):
                 supports_multi_building=True,
                 supports_rl_step=True,
                 requires_extras=("rl",),
-                extra_info={"fallback_reason": reason},
+                extra_info={
+                    "fallback_reason": reason,
+                    # district_milp can have fallen back in its turn.
+                    "fallback_algorithm": base.metadata.extra_info.get(
+                        "fallback_algorithm", "district_milp"
+                    ),
+                },
             ),
         )
 

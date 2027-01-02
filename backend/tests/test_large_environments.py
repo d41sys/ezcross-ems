@@ -28,10 +28,12 @@ from app.models.enums import (
 from app.models.environment import Environment
 from app.models.environment_run import EnvironmentRun
 from app.models.experiment import Experiment
+from app.models.lec import LEC
 from app.models.scenario import Scenario
 from app.models.simulation import Simulation
 from app.models.strategy import Strategy
 from app.services import experiment_runner
+from app.services.run_limits import max_buildings
 from tests.conftest import test_engine
 
 
@@ -185,7 +187,7 @@ async def test_a_building_runs_on_its_newest_profiles_and_its_own_battery(
 async def test_a_run_of_too_many_buildings_says_how_many_it_takes(
     db: AsyncSession, environment_id: int, districts: list[Any]
 ) -> None:
-    most = experiment_runner._MAX_BUILDINGS_BY_ALGORITHM["day_ahead_aggregator"]
+    most = max_buildings("day_ahead_aggregator")
     experiment = await _experiment(
         db, environment_id, buildings=most + 1, algorithm="day_ahead_aggregator"
     )
@@ -198,6 +200,71 @@ async def test_a_run_of_too_many_buildings_says_how_many_it_takes(
         f"{most + 1}. Choose fewer buildings."
     )
     assert districts == []
+
+
+async def test_a_run_of_too_many_buildings_is_not_made(
+    auth_client: AsyncClient,
+    db: AsyncSession,
+    environment_id: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[int] = []
+
+    def start(experiment_id: int) -> SimpleNamespace:
+        started.append(experiment_id)
+        return SimpleNamespace(id="task")
+
+    monkeypatch.setattr(
+        "app.api.v1.endpoints.experiments.run_experiment_task.delay", start
+    )
+    most = max_buildings("day_ahead_aggregator")
+    source = await _experiment(
+        db, environment_id, buildings=most + 1, algorithm="day_ahead_aggregator"
+    )
+    houses = (
+        await db.scalars(
+            select(Building).where(Building.environment_id == environment_id)
+        )
+    ).all()
+    community = LEC(
+        name="Two houses",
+        environment_id=environment_id,
+        transformer_capacity_kw=100.0,
+    )
+    db.add(community)
+    await db.flush()
+    for house in houses[:2]:
+        house.lec_id = community.id
+    await db.commit()
+
+    async def make(**which: Any) -> Any:
+        body = {
+            "name": "Run",
+            "environment_id": environment_id,
+            "engine_id": "ezcross",
+            "service": "optimisation",
+            "algorithm_ids": ["rule_based", "day_ahead_aggregator"],
+            "kpi_ids": [],
+        }
+        return await auth_client.post("/api/v1/experiments", json=body | which)
+
+    everything = [house.id for house in houses]
+    for refused in (
+        await make(),
+        await make(optimization_scope="building", building_ids=everything),
+        await auth_client.post(f"/api/v1/experiments/{source.id}/clone"),
+    ):
+        assert refused.status_code == 422, refused.text
+        assert f"takes up to {most} buildings" in refused.json()["detail"]
+    assert started == []
+
+    for made in (
+        await make(algorithm_ids=["rule_based"]),
+        await make(optimization_scope="building", building_ids=everything[:most]),
+        await make(optimization_scope="lec", lec_id=community.id),
+    ):
+        assert made.status_code == 201, made.text
+    assert len(started) == 3
 
 
 async def test_a_run_says_when_another_algorithm_ran_instead(

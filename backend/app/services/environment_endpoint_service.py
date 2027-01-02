@@ -410,7 +410,6 @@ class EnvironmentEndpointService:
             algorithm=payload.algorithm,
             selected_simulation_ids=payload.selected_simulation_ids,
             input_metadata_snapshot=payload.input_metadata_snapshot,
-            status=payload.status,
         )
 
         # Run synchronously so the response always contains result_summary.

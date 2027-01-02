@@ -7,6 +7,10 @@ from datetime import datetime, timedelta
 import pytest
 
 from ezcross_engine import Building, District, ForecastBundle, Scenario, run_optimization
+from ezcross_engine.algorithms import district_milp
+from ezcross_engine.algorithms.district_milp import DistrictMILP
+from ezcross_engine.algorithms.qmix import QMIX
+from ezcross_engine.algorithms.rule_based import RuleBasedDispatch
 from ezcross_engine.data import EnergyProfile
 from ezcross_engine.devices import Battery
 from ezcross_engine.timeseries import TimeSeries
@@ -164,3 +168,35 @@ def test_district_milp_fallback_when_pyomo_missing() -> None:
     assert solution.status in ("optimal", "feasible", "fallback")
     if solution.status == "fallback":
         assert "fallback_reason" in solution.metadata.extra_info
+
+
+def test_a_fallback_names_the_algorithm_that_ran(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*_: object) -> None:
+        raise RuntimeError("no memory left")
+
+    monkeypatch.setattr(QMIX, "_solve_with_torch", broken)
+    scenario = Scenario(
+        name="lec-fallback",
+        district=_district_scenario(),
+        forecasts=ForecastBundle(
+            demand=_series("electric_demand", tuple([4.5] * 24)),
+            pv=_series("pv_generation", tuple([2.0] * 12 + [0.0] * 12)),
+            price=_series("price", tuple([0.1] * 24), unit="EUR/kWh"),
+        ),
+        horizon_hours=24,
+    )
+
+    def ran() -> object:
+        solution = run_optimization(scenario, algorithm="qmix")
+        assert solution.status == "fallback"
+        return solution.metadata.extra_info["fallback_algorithm"]
+
+    solved = RuleBasedDispatch().solve(scenario)
+    with monkeypatch.context() as patch:
+        patch.setattr(DistrictMILP, "solve", lambda *_: solved)
+        assert ran() == "district_milp"
+    # district_milp has no solver either.
+    monkeypatch.setattr(district_milp, "_find_solver", lambda: None)
+    assert ran() == "rule_based"

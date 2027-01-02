@@ -314,9 +314,9 @@ export const forecastAlgorithms: Algorithm[] = [
 ]
 
 export const optimisationAlgorithms: Algorithm[] = [
-  { id: 'milp_dispatch', name: 'MILP dispatch', description: 'Cost-optimal PV + BESS + heat pump schedule', service: 'optimisation' },
-  { id: 'rule_based', name: 'Rule-based', description: 'Self-consumption first, charge on PV surplus', service: 'optimisation' },
-  { id: 'day_ahead_aggregator', name: 'Day-Ahead Aggregator', description: 'Bilevel aggregator bidding into EPEX day-ahead', service: 'optimisation' },
+  { id: 'milp_dispatch', name: 'MILP dispatch', description: 'Cost-optimal PV + BESS + heat pump schedule', service: 'optimisation', maxBuildings: 500 },
+  { id: 'rule_based', name: 'Rule-based', description: 'Self-consumption first, charge on PV surplus', service: 'optimisation', maxBuildings: 500 },
+  { id: 'day_ahead_aggregator', name: 'Day-Ahead Aggregator', description: 'Bilevel aggregator bidding into EPEX day-ahead', service: 'optimisation', maxBuildings: 12 },
 ]
 
 export const forecastKpis: KpiOption[] = [

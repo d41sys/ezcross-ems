@@ -10,11 +10,19 @@ def result_rows(results: dict[str, Any]) -> list[dict[str, Any]]:
     rows = (
         # Runs made before the rows were built on demand have them stored.
         results.get("dataframeRows")
-        or (results.get("buildingChartData") and _building_rows(results))
+        or (_has_building_rows(results) and _building_rows(results))
         or results.get("forecastRows")
         or results.get("chartData")
     )
     return rows if isinstance(rows, list) else []
+
+
+def _has_building_rows(results: dict[str, Any]) -> bool:
+    """A MetaLearn run keeps the hours of its buildings too, but not all of these columns."""
+    return bool(
+        results.get("buildingChartData")
+        and "day_ahead_aggregator" in (results.get("perAlgorithm") or {})
+    )
 
 
 def _building_rows(results: dict[str, Any]) -> list[dict[str, Any]]:

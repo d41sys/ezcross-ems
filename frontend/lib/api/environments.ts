@@ -174,6 +174,15 @@ export function getAssets(token: string, envId: number): Promise<Asset[]> {
   return apiFetchAll<Asset>(`/environments/${envId}/assets`, { token, cache: 'no-store' })
 }
 
+/** The assets of an environment by the building they are in. */
+export async function getAssetsByBuilding(token: string, envId: number): Promise<Record<number, Asset[]>> {
+  const byBuilding: Record<number, Asset[]> = {}
+  for (const asset of await getAssets(token, envId)) {
+    if (asset.building_id != null) (byBuilding[asset.building_id] ??= []).push(asset)
+  }
+  return byBuilding
+}
+
 export function getBuildingAssets(token: string, buildingId: number): Promise<Asset[]> {
   return apiFetchAll<Asset>(`/assets?building_id=${buildingId}`, { token, cache: 'no-store' })
 }
@@ -417,7 +426,6 @@ export interface EnvironmentRunCreate {
   algorithm: string
   selected_simulation_ids: string[]
   input_metadata_snapshot: Record<string, unknown>
-  status?: 'PENDING'
 }
 
 export function createEnvironmentRun(

@@ -533,7 +533,6 @@ describe('frontend/lib/api/environments.ts', () => {
         algorithm: 'milp',
         selected_simulation_ids: ['sim-1'],
         input_metadata_snapshot: { horizon_hours: 24 },
-        status: 'PENDING' as const,
       }
       const created = await createEnvironmentRun('tok-r', 10, runPayload)
       expect(created).toEqual(sampleRun)

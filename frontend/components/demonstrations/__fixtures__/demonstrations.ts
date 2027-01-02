@@ -201,9 +201,10 @@ export const fallbackRow: ExperimentRow = {
   results: {
     ...optimisationResults(1, 5184.2),
     perAlgorithm: {
-      day_ahead_aggregator: {
+      milp: { status: 'optimal', kpis: { total_cost_eur: 4820.6, self_sufficiency_pct: 49.3 } },
+      qmix: {
         status: 'fallback',
-        ranAlgorithm: 'rule_based',
+        ranAlgorithm: 'district_milp',
         fallbackReason: 'RuntimeError: time limit reached',
         kpis: { total_cost_eur: 5184.2, self_sufficiency_pct: 47.1 },
       },
@@ -327,11 +328,13 @@ function asset(id: number, name: string, asset_type: string, capacity_kw: number
   return { id, name, asset_type, capacity_kw, storage_kwh, efficiency: storage_kwh ? 0.92 : null, environment_id: 12, building_id }
 }
 
-const assetsByBuilding: Record<number, Asset[]> = {
-  3: [asset(101, 'Rooftop PV', 'SOLAR_PV', 180, 3), asset(102, 'Community BESS', 'BATTERY', 250, 3, 500)],
-  4: [asset(103, 'Heat pump cluster', 'HEAT_PUMP', 120, 4), asset(104, 'EV chargers', 'EV_CHARGER', 132, 4)],
-  5: [asset(105, 'School PV', 'SOLAR_PV', 90, 5)],
-}
+const assets = [
+  asset(101, 'Rooftop PV', 'SOLAR_PV', 180, 3),
+  asset(102, 'Community BESS', 'BATTERY', 250, 3, 500),
+  asset(103, 'Heat pump cluster', 'HEAT_PUMP', 120, 4),
+  asset(104, 'EV chargers', 'EV_CHARGER', 132, 4),
+  asset(105, 'School PV', 'SOLAR_PV', 90, 5),
+]
 
 const engines = [
   { id: 'metalearn', name: 'MetaLearn MILP (Gurobi)', description: 'Aggregator MILP scheduler', license_status: 'licensed' },
@@ -343,8 +346,7 @@ export function demonstrationsMockApi(rows: ExperimentRow[] = experimentRows) {
   return {
     '/api/v1/experiments': experimentsApi(rows),
     '/buildings': buildings,
-    '/assets?building_id=': (url: string) =>
-      assetsByBuilding[Number(new URL(url, window.location.origin).searchParams.get('building_id'))] ?? [],
+    '/environments/12/assets': assets,
     '/api/v1/environments': environments,
     '/api/v1/engines': engines,
   }

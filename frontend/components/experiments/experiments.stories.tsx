@@ -336,7 +336,7 @@ export const Overview: Story = {
           </div>
           <div>
             <StateLabel>Algorithms · optimisation, no price CSV</StateLabel>
-            <StepAlgorithms algorithms={optimisationAlgorithms} value={[]} onChange={fn()} priceFileAttached={false} />
+            <StepAlgorithms algorithms={optimisationAlgorithms} value={[]} onChange={fn()} priceFileAttached={false} buildingCount={50} />
           </div>
           <div><StateLabel>KPIs · forecasting selected</StateLabel><StepKpis kpis={forecastKpis} value={forecastKpis.slice(0, 2).map(k => k.id)} onChange={fn()} /></div>
           <div><StateLabel>KPIs · optimisation none selected</StateLabel><StepKpis kpis={optimisationKpis} value={[]} onChange={fn()} /></div>

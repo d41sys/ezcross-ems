@@ -373,7 +373,7 @@ export const ResultsFromAnotherAlgorithm: Story = {
   render: renderResults,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(await canvas.findByText('These results are from rule_based')).toBeVisible()
+    await expect(await canvas.findByText(/^qmix did not finish, so its results are from district_milp/)).toBeVisible()
   },
 }
 
@@ -410,7 +410,7 @@ export const CompareWithAnotherAlgorithm: Story = {
   render: renderCompare,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(await canvas.findByText(/did not finish in EXP-1041, so rule_based ran instead/)).toBeVisible()
+    await expect(await canvas.findByText('EXP-1041: qmix did not finish, so its results are from district_milp.')).toBeVisible()
   },
 }
 

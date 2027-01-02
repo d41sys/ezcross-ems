@@ -3166,10 +3166,6 @@
             },
             "title": "Selected Simulation Ids",
             "type": "array"
-          },
-          "status": {
-            "$ref": "#/components/schemas/SimulationStatus",
-            "default": "PENDING"
           }
         },
         "required": [

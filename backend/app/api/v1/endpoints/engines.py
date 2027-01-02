@@ -21,6 +21,7 @@ from app.services.engine_registry import (
     list_engines,
 )
 from app.services.providers import ProviderRegistry, get_default_provider_registry
+from app.services.run_limits import max_buildings
 
 router = APIRouter(prefix="/engines", tags=["engines"])
 
@@ -47,6 +48,8 @@ class AlgorithmOut(BaseModel):
     description: str
     service: str
     engine_id: str
+    # The most buildings that a run can have. None: it says nothing of that.
+    max_buildings: int | None = None
 
     @classmethod
     def from_info(cls, info: AlgorithmInfo) -> "AlgorithmOut":
@@ -56,6 +59,9 @@ class AlgorithmOut(BaseModel):
             description=info.description,
             service=info.service,
             engine_id=info.engine_id,
+            max_buildings=(
+                max_buildings(info.id) if info.service == "optimisation" else None
+            ),
         )
 
 

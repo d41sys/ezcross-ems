@@ -50,6 +50,7 @@ from app.services.config_service import ConfigService
 from app.services.environment_file_storage import read_environment_input_file
 from app.services.library_service import UPLOAD_DIR
 from app.services.run_errors import RunStoppedError
+from app.services.run_limits import refuse_too_many_buildings
 
 logger = logging.getLogger(__name__)
 
@@ -97,9 +98,6 @@ _HORIZON_HOURS = 8760
 
 # A building's profiles are about 1 MB in memory, so they are read a few at a time.
 _BUILDINGS_PER_READ = 50
-_MAX_BUILDINGS = 500
-# The aggregator solves 365 days one by one and keeps the hours of every building.
-_MAX_BUILDINGS_BY_ALGORITHM = {"day_ahead_aggregator": 12}
 
 
 def _make_timestamp() -> str:
@@ -211,17 +209,6 @@ def _resolve_day_ahead_price_profile(
     except Exception as exc:
         logger.warning("Failed to parse the price file %s: %s", stored.name, exc)
         return None
-
-
-def _refuse_too_many_buildings(count: int, algorithm_ids: list[str]) -> None:
-    """Raise when one of the algorithms can not finish a run of *count* buildings."""
-    for algorithm_id in algorithm_ids:
-        most = _MAX_BUILDINGS_BY_ALGORITHM.get(algorithm_id, _MAX_BUILDINGS)
-        if count > most:
-            raise ValueError(
-                f"{algorithm_id} takes up to {most} buildings, and this run has "
-                f"{count}. Choose fewer buildings."
-            )
 
 
 def _sum_profiles(profiles: list[tuple[float, ...]]) -> tuple[float, ...]:
@@ -1363,7 +1350,7 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
                 f"scope={exp.optimization_scope}, "
                 f"building_ids={exp.building_ids}, lec_id={exp.lec_id}"
             )
-        _refuse_too_many_buildings(len(db_buildings), algorithm_ids)
+        refuse_too_many_buildings(len(db_buildings), algorithm_ids)
         engine_buildings: list[EngineBuilding] = []
         demand_profiles: list[tuple[float, ...]] = []
         pv_profiles: list[tuple[float, ...]] = []
@@ -1662,12 +1649,14 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
             }
             outcome = f"completed (status={solution.status.value})"
             if solution.status.value == "fallback":
-                reason = str(solution.metadata.extra_info.get("fallback_reason", ""))
+                info = solution.metadata.extra_info
+                ran = info["fallback_algorithm"]
+                reason = str(info["fallback_reason"])
                 per_algorithm[alg_id] |= {
-                    "ranAlgorithm": "rule_based",
+                    "ranAlgorithm": ran,
                     "fallbackReason": reason,
                 }
-                outcome = f"did not finish, so rule_based ran instead: {reason}"
+                outcome = f"did not finish, so {ran} ran instead: {reason}"
 
             # Progress: 30 % base + up to 60 % spread across algorithms
             progress = 30 + int(60 * (idx + 1) / total_algos)

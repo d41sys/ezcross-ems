@@ -776,7 +776,10 @@ class DistrictMILP(OptimizationAlgorithm):
                 supports_multi_building=True,
                 supports_rl_step=False,
                 requires_extras=("milp",),
-                extra_info={"fallback_reason": reason},
+                extra_info={
+                    "fallback_reason": reason,
+                    "fallback_algorithm": "rule_based",
+                },
             ),
         )
 

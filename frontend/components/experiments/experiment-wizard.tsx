@@ -20,6 +20,7 @@ import {
   type Engine, type Algorithm, type KpiOption, type ServiceType,
   type OptimizationScope, type Experiment, type MetaLearnDatasetSummary,
 } from '@/lib/api/experiments'
+import { ApiError } from '@/lib/api/core'
 import { getDatasets, type Dataset } from '@/lib/api/datasets'
 import { getForecastModels, type ForecastModel } from '@/lib/api/models'
 import { getEnvironment, getBuildings, getLecs } from '@/lib/api/environments'
@@ -720,8 +721,8 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
         dispatch({ type: 'RESET' })
         onClose()
         router.push(`/experiments/${exp.id}/results`)
-      } catch {
-        setError('Failed to start experiment. Please try again.')
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'Failed to start experiment. Please try again.')
         setSubmitting(false)
       }
       return
@@ -792,8 +793,8 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
       dispatch({ type: 'RESET' })
       onClose()
       router.push(`/experiments/${exp.id}/results`)
-    } catch {
-      setError('Failed to start experiment. Please try again.')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to start experiment. Please try again.')
       setSubmitting(false)
     }
   }
@@ -974,6 +975,7 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
               availableModels={availableModels}
               modelSelection={state.modelSelection}
               priceFileAttached={hasPriceCsv}
+              buildingCount={state.buildingIds.length}
               onModelSelectionChange={(algorithmId, modelId) =>
                 dispatch({ type: 'SET_MODEL_SELECTION', algorithmId, modelId })
               }

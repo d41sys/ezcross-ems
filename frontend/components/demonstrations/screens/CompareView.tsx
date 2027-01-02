@@ -192,7 +192,9 @@ export function CompareView({ token }: { token: string }) {
       }
     })
     .filter((r) => r.experiment.results)
-  const replaced = selected.filter((r) => replacedAlgorithms(r.experiment.results).length > 0)
+  const replaced = selected.flatMap((r) =>
+    replacedAlgorithms(r.experiment.results).map((words) => `EXP-${r.id}: ${words}`),
+  )
 
   const effectiveBaselineId =
     baselineId != null && selected.some((r) => r.id === baselineId)
@@ -296,8 +298,8 @@ export function CompareView({ token }: { token: string }) {
         {replaced.length > 0 && (
           <Alert
             variant="warning"
-            title="Some results are from rule_based"
-            description={`The chosen algorithm did not finish in ${replaced.map((r) => `EXP-${r.id}`).join(', ')}, so rule_based ran instead.`}
+            title="Some results are from another algorithm"
+            description={replaced.join(' ')}
           />
         )}
 

@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { fn, userEvent, within } from 'storybook/test'
-import type { Asset, LEC } from '@/lib/api/environments'
+import type { LEC } from '@/lib/api/environments'
 import { useEnvironmentEditorStore } from '@/stores/environment-editor-store'
 import { LecDetailDialog } from './lec-detail-dialog'
 import { asset, assetParameters, buildingProfiles, ENV_ID, makeBuilding } from '../building-panel/__fixtures__/building'
@@ -12,11 +12,11 @@ const buildings = [
   makeBuilding(9, 'Sports hall (other LEC)', 'SPORTS', 2200),
 ]
 
-const assetsByBuilding: Record<number, Asset[]> = {
-  3: [asset(101, 'SOLAR_PV', 'Rooftop PV', 180, 3), asset(102, 'BATTERY', 'Community BESS', 250, 3, { storage_kwh: 500 })],
-  4: [asset(104, 'HEAT_PUMP', 'Heat pump', 90, 4)],
-  5: [],
-}
+const assets = [
+  asset(101, 'SOLAR_PV', 'Rooftop PV', 180, 3),
+  asset(102, 'BATTERY', 'Community BESS', 250, 3, { storage_kwh: 500 }),
+  asset(104, 'HEAT_PUMP', 'Heat pump', 90, 4),
+]
 
 const lec: LEC = {
   id: 7,
@@ -37,7 +37,7 @@ const mockApi = {
   '/assets/': assetParameters,
   '/buildings/': (url: string) => (url.includes('/profiles') ? buildingProfiles : []),
   [`/environments/${ENV_ID}/buildings`]: buildings,
-  '/assets?building_id=': (url: string) => assetsByBuilding[Number(new URL(url, window.location.origin).searchParams.get('building_id'))] ?? [],
+  [`/environments/${ENV_ID}/assets`]: assets,
 }
 
 const meta: Meta<typeof LecDetailDialog> = {

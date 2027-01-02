@@ -19,6 +19,7 @@ from app.repositories.experiment_repository import (
 )
 from app.services.engine_registry import list_engines
 from app.services.library_service import LibraryService
+from app.services.run_limits import refuse_too_large_run
 from app.tasks.experiment_task import run_experiment_task
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,17 @@ async def create_and_enqueue(
         env = await get_environment(db, environment_id)
         if env is None or env.user_id != created_by:
             raise ValueError("Environment not found or not owned by user")
+
+    await refuse_too_large_run(
+        db,
+        engine_id=engine_id,
+        service=service,
+        environment_id=environment_id,
+        optimization_scope=extra.get("optimization_scope"),
+        building_ids=extra.get("building_ids"),
+        lec_id=extra.get("lec_id"),
+        algorithm_ids=algorithm_ids,
+    )
 
     if dataset_id is not None or extra.get("time_series_inputs"):
         provenance_cfg = await LibraryService.resolve_dataset_provenance_for_run(

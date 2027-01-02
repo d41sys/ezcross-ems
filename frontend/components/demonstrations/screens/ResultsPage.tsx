@@ -381,8 +381,8 @@ function OverviewTab({
       {replaced.length > 0 && (
         <Alert
           variant="warning"
-          title="These results are from rule_based"
-          description={`${replaced.join(', ')} did not finish, so rule_based ran instead. The execution log says why.`}
+          title="Some results are from another algorithm"
+          description={`${replaced.join(' ')} The execution log says why.`}
         />
       )}
       {hasPerAlgorithm && <OptimizationResultsChart perAlgorithm={perAlgorithm} kpiIds={experiment.kpiIds} />}
