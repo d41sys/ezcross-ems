@@ -46,6 +46,14 @@ const NODE_TOKENS = {
   heatDemand: '--node-heat-demand',
 } as const
 
+/** The lines of an energy balance, the same in every chart. */
+const FLOW_TOKENS = {
+  pv: '--series-pv',
+  load: '--series-load',
+  grid: '--series-grid',
+  battery: '--series-battery',
+} as const
+
 const STATUS_TOKENS = {
   blue: '--status-blue',
   indigo: '--status-indigo',
@@ -68,11 +76,13 @@ const SERIES_ORDER = ['blue', 'yellow', 'red', 'emerald', 'cyan'] as const satis
 
 type BaseKey = keyof typeof BASE_TOKENS
 type ChartNodeKey = keyof typeof NODE_TOKENS
+type ChartFlowKey = keyof typeof FLOW_TOKENS
 export type ChartStatusKey = keyof typeof STATUS_TOKENS
 
 export type ChartTheme = Record<BaseKey, string> & {
   isDark: boolean
   node: Record<ChartNodeKey, string>
+  flow: Record<ChartFlowKey, string>
   status: Record<ChartStatusKey, string>
   /** Categorical series colours, resolved from `--status-*`. */
   series: readonly string[]
@@ -111,6 +121,13 @@ const FALLBACK_NODE: Record<ChartNodeKey, string> = {
   heatDemand: 'rgb(220, 38, 38)',
 }
 
+const FALLBACK_FLOW: Record<ChartFlowKey, string> = {
+  pv: 'rgb(224, 169, 18)',
+  load: 'rgb(225, 87, 89)',
+  grid: 'rgb(78, 121, 167)',
+  battery: 'rgb(89, 161, 79)',
+}
+
 const FALLBACK_STATUS: Record<ChartStatusKey, string> = {
   blue: 'rgb(59, 130, 246)',
   indigo: 'rgb(99, 102, 241)',
@@ -138,6 +155,7 @@ const FALLBACK: ChartTheme = Object.freeze({
   ...FALLBACK_BASE,
   isDark: false,
   node: Object.freeze({ ...FALLBACK_NODE }),
+  flow: Object.freeze({ ...FALLBACK_FLOW }),
   status: Object.freeze({ ...FALLBACK_STATUS }),
   series: Object.freeze([FALLBACK_BASE.accent, ...SERIES_ORDER.map((key) => FALLBACK_STATUS[key])]),
   monoFont: FALLBACK_MONO,
@@ -232,6 +250,7 @@ export function sequentialRamp(theme: ChartTheme, steps = 5): string[] {
 
 const BASE_KEYS = Object.keys(BASE_TOKENS) as BaseKey[]
 const NODE_KEYS = Object.keys(NODE_TOKENS) as ChartNodeKey[]
+const FLOW_KEYS = Object.keys(FLOW_TOKENS) as ChartFlowKey[]
 const STATUS_KEYS = Object.keys(STATUS_TOKENS) as ChartStatusKey[]
 
 function areChartThemesEqual(a: ChartTheme, b: ChartTheme): boolean {
@@ -246,6 +265,9 @@ function areChartThemesEqual(a: ChartTheme, b: ChartTheme): boolean {
   }
   for (const key of NODE_KEYS) {
     if (a.node[key] !== b.node[key]) return false
+  }
+  for (const key of FLOW_KEYS) {
+    if (a.flow[key] !== b.flow[key]) return false
   }
   for (const key of STATUS_KEYS) {
     if (a.status[key] !== b.status[key]) return false
@@ -331,6 +353,7 @@ export function resolveChartTheme(): ChartTheme {
 
     const base = resolveAll(BASE_TOKENS, FALLBACK_BASE)
     const node = resolveAll(NODE_TOKENS, FALLBACK_NODE)
+    const flow = resolveAll(FLOW_TOKENS, FALLBACK_FLOW)
     const status = resolveAll(STATUS_TOKENS, FALLBACK_STATUS)
 
     const monoFont =
@@ -338,7 +361,7 @@ export function resolveChartTheme(): ChartTheme {
       (rootStyle.getPropertyValue('--font-mono') ?? '').trim() ||
       FALLBACK_MONO
 
-    return withSeries({ ...base, isDark, node, status, monoFont })
+    return withSeries({ ...base, isDark, node, flow, status, monoFont })
   } finally {
     probe?.remove?.()
   }

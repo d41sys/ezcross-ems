@@ -234,12 +234,14 @@ describe('simulation-hourly hardening', () => {
       socMax: 85,
       batteryScale: 2,
       batteryCapacity: 500,
+      powerContract: 100,
     }) as Record<string, unknown>
 
     const extracted = extractHourlyRun(makeRun(), 'sim-1', inherited)
     expect(extracted?.config).toEqual({
       year: DEFAULT_SIMULATION_YEAR,
       batteryCapacityKwh: 0,
+      gridLimitKw: null,
       socMinPct: null,
       socMaxPct: null,
       socUnit: 'fraction',

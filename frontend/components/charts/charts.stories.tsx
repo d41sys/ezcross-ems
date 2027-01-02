@@ -384,6 +384,27 @@ export const VisualizationDayAndYear: Story = {
   },
 }
 
+/** A run's year under its lines: the highest hour opens its day above. */
+export const YearAtAGlance: Story = {
+  parameters: { mockApi: overviewMockApi },
+  render: () => (
+    <div className="h-screen">
+      <EnvironmentVisualizationClient id={String(ENV_ID)} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await userEvent.click(await page.findByRole('button', { name: 'Compare' }))
+    await expect(await page.findByText('Year at a glance')).toBeInTheDocument()
+    await expect(page.getByRole('img', { name: /^Hours at each level of grid power/ })).toBeInTheDocument()
+    await userEvent.click(page.getByRole('radio', { name: 'Base load' }))
+    const highest = page.getByRole('button', { name: /^Base load peak/ })
+    const date = /· (\d+ \w{3})/.exec(highest.textContent ?? '')?.[1] ?? 'no date'
+    await userEvent.click(highest)
+    await expect(page.getByRole('button', { name: new RegExp(`Choose day, \\w+, 0?${date}`) })).toBeInTheDocument()
+  },
+}
+
 const exportSavedRun = fn(() => ({ workbook: true }))
 
 /** A saved link shows and exports its older result even though newer runs exist for the same rows. */
@@ -439,7 +460,7 @@ export const ExportMenu: Story = {
     </div>
   ),
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(canvasElement).findByRole('button', { name: /Export/ }))
+    await userEvent.click(await within(canvasElement).findByRole('button', { name: 'Export' }))
     await expect(await within(document.body).findByRole('menuitem', { name: 'Download PDF' })).toBeInTheDocument()
   },
 }

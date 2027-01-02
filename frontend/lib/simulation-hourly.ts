@@ -46,6 +46,8 @@ interface HourlyRunConfig {
   /** SoC band the run dispatched within (%); null when its simulation row does not say. */
   socMinPct: number | null
   socMaxPct: number | null
+  /** Most the grid connection of the building, or of the whole community, may carry (kW); null when not recorded. */
+  gridLimitKw: number | null
   /** `soc` samples are a 0–1 fraction (TROEF MILP) or stored energy in kWh (engine AI dispatch). */
   socUnit: 'fraction' | 'kwh'
 }
@@ -205,6 +207,10 @@ export function extractHourlyRun(
     return fraction == null ? null : +(fraction * 100).toFixed(2)
   }
 
+  const limit = community
+    ? isPlainObject(hidden.data_used) ? finiteNumber(hidden.data_used.group_limit_kw) : null
+    : read('powerContract')
+
   const sampleInputs = [
     result.inputs?.demand?.source === 'sample' ? 'demand' : null,
     result.inputs?.pv?.source === 'sample' ? 'PV' : null,
@@ -221,6 +227,7 @@ export function extractHourlyRun(
       year,
       // The run's own installed capacity first; the row's scale × capacity is what the backend multiplies.
       batteryCapacityKwh,
+      gridLimitKw: limit != null && limit > 0 ? limit : null,
       socMinPct: community ? usedPercent('soc_min') : percent('socMin'),
       socMaxPct: community ? usedPercent('soc_max') : percent('socMax'),
       socUnit,

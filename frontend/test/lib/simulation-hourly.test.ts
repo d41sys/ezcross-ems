@@ -68,6 +68,13 @@ function hourlyRun(
 }
 
 describe('extractHourlyRun', () => {
+  it('reads the connection limit of the experiment, and none when it is not set', () => {
+    const limit = (powerContract: string) =>
+      extractHourlyRun(hourlyRun({}, [{ id: 'sim-1', powerContract }]), 'sim-1')?.config.gridLimitKw
+    expect(limit('100.00')).toBe(100)
+    expect(limit('0')).toBeNull()
+  })
+
   it('reads the simulated year and SoC band from the run snapshot before the current row', () => {
     const run = hourlyRun({}, [{ id: 'sim-1', year: '2024', socMin: '20.00', socMax: '90.00' }])
     const current = { id: 'sim-1', year: '2026', socMin: '5', socMax: '95' }
@@ -75,7 +82,7 @@ describe('extractHourlyRun', () => {
     expect(extractHourlyRun(run, 'sim-1', current)).toEqual({
       source: { environmentId: 7, runId: 1, simulationId: 'sim-1' },
       series: HOURLY_SERIES,
-      config: { year: 2024, batteryCapacityKwh: 200, socMinPct: 20, socMaxPct: 90, socUnit: 'fraction' },
+      config: { year: 2024, batteryCapacityKwh: 200, gridLimitKw: null, socMinPct: 20, socMaxPct: 90, socUnit: 'fraction' },
       sampleInputs: null,
       withoutPvFile: false,
       batteryResetDaily: false,
@@ -108,7 +115,7 @@ describe('extractHourlyRun', () => {
     )
 
     const hourly = extractHourlyRun(run, 'sim-1')
-    expect(hourly?.config).toMatchObject({ year: 2025, socMinPct: 10, socMaxPct: 95 })
+    expect(hourly?.config).toMatchObject({ year: 2025, gridLimitKw: 500, socMinPct: 10, socMaxPct: 95 })
     expect(hourly?.series.soc).toEqual([0.5, 0.5])
     expect(hourly?.dataUsed).toEqual(
       expect.arrayContaining([
