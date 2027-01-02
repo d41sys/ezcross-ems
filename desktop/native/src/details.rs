@@ -5,12 +5,13 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value, json};
 use weft::prelude::*;
-use weft_kit::{NumberEvent, Toast, Tone};
+use weft_kit::{NumberEvent, NumberInput, NumberModel, Toast, Tone, snap_and_clamp};
 
 use crate::api::{Api, ApiError, Asset, Building, Dataset};
 use crate::app::{App, Editor, Loaded, Screen, place_of};
 use crate::editor_screen;
 use crate::profiles::{Profile, ProfileKind};
+use crate::shapes::LonLat;
 
 /// The types of a building: what the API calls them, and what people do.
 pub const TYPES: [(&str, &str); 8] = [
@@ -101,6 +102,52 @@ pub fn plain_number(value: f64) -> String {
     ((value * 100.0).round() / 100.0).to_string()
 }
 
+/// The number in what a person typed: `85,5`, `1,200` or `1.200,5`. A mark with three digits after
+/// it is between thousands where a field takes those.
+pub fn typed_number(words: &str, most: f64) -> Option<f64> {
+    const MARKS: [char; 2] = ['.', ','];
+    let mut plain: String =
+        words.chars().filter(|c| !c.is_whitespace() && !matches!(c, '\'' | '’')).collect();
+    if let Some(at) = plain.rfind(MARKS) {
+        let (whole, part) = (&plain[..at], &plain[at + 1..]);
+        let parts = |mark: char| whole.contains(mark) && plain[at..].starts_with(mark);
+        let digits = whole.trim_start_matches('-');
+        let thousands = MARKS.into_iter().any(parts)
+            || (!whole.contains(MARKS)
+                && most >= 1000.0
+                && part.len() == 3
+                && (1..=3).contains(&digits.len())
+                && !digits.starts_with('0'));
+        let whole = whole.replace(MARKS, "");
+        plain = if thousands { whole + part } else { format!("{whole}.{part}") };
+    }
+    plain.parse().ok().filter(|n: &f64| n.is_finite())
+}
+
+/// Has a field show `model` and change it. By itself it shows `1,000`, and reads that as 1.
+pub fn number_of(
+    input: NumberInput<App>,
+    model: &NumberModel,
+    (least, most): (f64, f64),
+    decimals: usize,
+    of: fn(&mut App) -> &mut NumberModel,
+) -> NumberInput<App> {
+    let shown = model.draft().map_or_else(|| plain_number(model.value()), Into::into);
+    input.range(least, most).decimals(decimals).value(model.value()).draft(Some(&shown)).on_event(
+        move |s: &mut App, _, event| {
+            let model = of(s);
+            let typed = match event {
+                NumberEvent::Commit(_) | NumberEvent::Revert => model.draft(),
+                _ => None,
+            };
+            match typed.and_then(|words| typed_number(words, most)) {
+                Some(n) => model.set(snap_and_clamp(n, least, most, decimals)),
+                None => model.apply(event),
+            }
+        },
+    )
+}
+
 /// A text that is being typed, and is not kept yet.
 pub struct Draft {
     building: i64,
@@ -126,6 +173,8 @@ pub struct Panel {
     draft: Option<Draft>,
     /// The street address of each building that was looked at.
     pub addresses: HashMap<i64, Address>,
+    /// The place of each building that an address is being looked up for.
+    pub seeking: HashMap<i64, LonLat>,
     /// The profiles of each building that was looked at.
     pub profiles: HashMap<i64, Loaded<Vec<Profile>>>,
     /// How often the profiles of each building were asked for.
@@ -381,6 +430,25 @@ impl Editor {
         }
     }
 
+    /// Gives a building the address of the place it got, unless it was moved on or the person typed
+    /// an address meanwhile.
+    pub fn found_address(&mut self, building: i64, at: LonLat, found: Option<String>) {
+        if self.panel.seeking.get(&building) != Some(&at) {
+            return;
+        }
+        self.panel.seeking.remove(&building);
+        let Some(address) = found else { return };
+        if self.panel.draft(building, Field::Address).is_some() {
+            return;
+        }
+        let now = Address::Known(address.clone());
+        let before = match self.panel.addresses.insert(building, now) {
+            Some(Address::Known(before)) => before,
+            _ => String::new(),
+        };
+        self.keep(Edit::Address { id: building, address, before });
+    }
+
     /// Keeps what was typed. What can not be is dropped, and the field shows what was there.
     pub fn take_draft(&mut self) {
         let Some(Draft { building, field, text }) = self.panel.draft.take() else { return };
@@ -396,20 +464,15 @@ impl Editor {
                     return;
                 };
                 if address != words {
+                    self.panel.seeking.remove(&building);
                     let before = std::mem::replace(address, words.into());
                     self.keep(Edit::Address { id: building, address: words.into(), before });
                 }
             }
             _ => {
                 let Limits { least, most, decimals } = self.limits(field);
-                let number = words.replace(',', ".").parse::<f64>();
-                if let Some(n) = number.ok().filter(|n| n.is_finite()) {
-                    let parts = 10_f64.powi(decimals as i32);
-                    self.set_number(
-                        building,
-                        field,
-                        ((n * parts).round() / parts).clamp(least, most),
-                    );
+                if let Some(n) = typed_number(words, most) {
+                    self.set_number(building, field, snap_and_clamp(n, least, most, decimals));
                 }
             }
         }
@@ -444,6 +507,14 @@ impl App {
     pub fn number_event(&mut self, building: i64, field: Field, event: NumberEvent) {
         match event {
             NumberEvent::Edit(text) => self.typed(building, field, text),
+            NumberEvent::Commit(_) | NumberEvent::Revert
+                if self
+                    .editor
+                    .as_ref()
+                    .is_some_and(|e| e.panel.draft(building, field).is_some()) =>
+            {
+                self.keep_draft();
+            }
             NumberEvent::Commit(value) | NumberEvent::Step(value) => self.edit(|e| {
                 e.panel.draft = None;
                 e.set_number(building, field, value);
@@ -561,5 +632,25 @@ mod tests {
         assert_eq!(plain_number(0.29 * 100.0), "29");
         assert_eq!(plain_number(0.35 * 10.0), "3.5");
         assert_eq!(plain_number(1917.0), "1917");
+    }
+
+    #[test]
+    fn a_number_is_read_as_people_write_it() {
+        for (words, number) in [
+            ("85,5", 85.5),
+            ("3.25", 3.25),
+            ("1,200", 1200.0),
+            ("1.200", 1200.0),
+            ("1 200,5", 1200.5),
+            ("1,200.5", 1200.5),
+            ("1.200,5", 1200.5),
+            ("1,200,500", 1_200_500.0),
+            ("0,125", 0.125),
+            ("1500", 1500.0),
+        ] {
+            assert_eq!(typed_number(words, 1e6), Some(number), "{words}");
+        }
+        assert_eq!(typed_number("1.125", 10.0), Some(1.125), "no thousands fit in it");
+        assert_eq!(typed_number("a lot", 1e6), None);
     }
 }

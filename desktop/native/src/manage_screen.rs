@@ -11,6 +11,7 @@ use crate::app::{App, Editor, Leave, Loaded, Save};
 use crate::compare::listed;
 use crate::datasets::{KINDS, Upload};
 use crate::datasets_screen::size;
+use crate::details::number_of;
 use crate::icons::art;
 use crate::manage::{Question, Target, Task};
 use crate::ui::{self, PART};
@@ -284,18 +285,16 @@ fn name_field(q: &Question, name: &str, cx: &Cx) -> El<App> {
 
 fn capacity_field(q: &Question, capacity: &NumberModel, cx: &Cx) -> El<App> {
     let input = ui::field("community-capacity", cx.theme().text.xs.size, cx, |cx| {
-        NumberInput::new("community-capacity", "Transformer capacity")
+        let input = NumberInput::new("community-capacity", "Transformer capacity")
             .size(InputSize::Small)
-            .range(1.0, 1_000_000.0)
             .step(50.0)
-            .decimals(0)
             .unit("kW")
-            .disabled(q.sending)
-            .bind(capacity, |s: &mut App| match &mut s.question {
-                Some(Question { task: Task::Community { capacity, .. }, .. }) => capacity,
-                _ => unreachable!("the field is of a question about a community"),
-            })
-            .build(cx)
+            .disabled(q.sending);
+        number_of(input, capacity, (1.0, 1e6), 0, |s| match &mut s.question {
+            Some(Question { task: Task::Community { capacity, .. }, .. }) => capacity,
+            _ => unreachable!("the field is of a question about a community"),
+        })
+        .build(cx)
     });
     ui::labelled("Transformer capacity", input, cx)
 }

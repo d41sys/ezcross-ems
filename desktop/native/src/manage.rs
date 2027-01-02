@@ -525,8 +525,8 @@ impl App {
                             match api.remove_experiment(id) {
                                 Ok(()) => gone.push(id),
                                 Err(why) => {
-                                    let ends =
-                                        matches!(why, ApiError::SignedOut | ApiError::NoAnswer);
+                                    // The next one would wait as long for nothing.
+                                    let ends = !matches!(why, ApiError::Refused(_));
                                     kept.push((name, why));
                                     if ends {
                                         break;

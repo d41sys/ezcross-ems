@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use weft::prelude::*;
 use weft::{FileChoice, PanelKind};
+use weft_kit::NumberEvent;
 
 use crate::api::{Community, Status};
 use crate::app::{App, Editor, Entry, Leave, Listing, Loaded, NOT_SURE, Save, Screen, TAKEN, Tab};
@@ -719,6 +720,28 @@ fn a_building_that_is_placed_keeps_its_place_and_its_address() {
 }
 
 #[test]
+fn an_address_that_is_typed_while_the_place_is_looked_up_stays() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().addresses.push((1, "Old street 1".into()));
+    rt.update(|s, _| s.ask_address(1));
+    until(&mut rt, |s| matches!(editor(s).panel.addresses.get(&1), Some(Address::Known(_))));
+    backend.lock().unwrap().holds = Some("/reverse");
+    rt.update(|s, a| s.place_building(a, 1, AT));
+    until(&mut rt, |_| backend.lock().unwrap().held == 1);
+    type_in(&mut rt, Field::Address, "Markt 1");
+    until(&mut rt, |s| !editor(s).busy());
+    backend.lock().unwrap().holds = None;
+    for _ in 0..100 {
+        rt.advance(0.016);
+        rt.frame();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let known = editor(rt.state()).panel.addresses.get(&1);
+    assert!(matches!(known, Some(Address::Known(address)) if address == "Markt 1"));
+    assert_eq!(backend.lock().unwrap().addresses.last(), Some(&(1, "Markt 1".to_string())));
+}
+
+#[test]
 fn a_building_that_is_added_joins_a_diagram_that_is_being_edited() {
     let (backend, mut rt) = opened();
     let on_diagram = |s: &App| {
@@ -1029,6 +1052,21 @@ fn the_move_is_saved_by_the_next_session(backend: &Shared, rt: &mut Runtime<App>
     });
     until(rt, |s| s.screen == Screen::Diagram && *save_of(s) == Save::Saved);
     assert_eq!(canvas(backend)["nodePositions"]["building-1"]["x"], 100.0);
+}
+
+#[test]
+fn a_diagram_without_edits_is_not_saved_by_the_next_session() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().metadata["grid_canvas_state"]["nodePositions"] =
+        json!({ "building-1": { "x": 7.0, "y": 7.0 } });
+    rt.update(|s, a| {
+        s.session_ended(a);
+        s.password = "demo1234".into();
+        s.sign_in(a);
+    });
+    until(&mut rt, |s| s.screen == Screen::Diagram);
+    assert_eq!(*save_of(rt.state()), Save::Saved);
+    assert_eq!(backend.lock().unwrap().writes, 0);
 }
 
 #[test]
@@ -1385,6 +1423,42 @@ fn those_that_can_be_deleted_are_and_the_others_are_named() {
 }
 
 #[test]
+fn experiments_are_not_tried_one_by_one_when_the_backend_does_not_answer() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().experiments =
+        vec![done(1, "One"), done(2, "Two"), done(3, "Three"), done(4, "Four")];
+    experiments(&mut rt);
+    for key in ["pick-2", "pick-3", "pick-4", "delete-picked"] {
+        press(&mut rt, key);
+    }
+    backend.lock().unwrap().silent = true;
+    rt.update(|s, a| s.do_it(a));
+    until(&mut rt, |s| s.question.as_ref().is_some_and(|q| q.error.is_some()));
+    assert_eq!(backend.lock().unwrap().experiments.len(), 3, "only the first was tried");
+}
+
+#[test]
+fn an_experiment_that_this_app_can_not_run_as_it_was_says_so() {
+    let (backend, mut rt) = opened();
+    let (mut planned, mut same) = (done(1, "Planned"), done(2, "Same"));
+    (planned["algorithm_used"], planned["sim_year"]) = ("district_milp".into(), 2024.into());
+    same["algorithm_used"] = "rule_based".into();
+    backend.lock().unwrap().experiments = vec![planned, same];
+    experiments(&mut rt);
+    for (id, can) in [(1, false), (2, true)] {
+        rt.update(|s, _| s.choose_experiment(id));
+        press(&mut rt, "run-again");
+        rt.frame();
+        let shown = rt.tree().to_string();
+        assert_eq!(shown.contains("With the same settings"), can);
+        assert_eq!(shown.contains("was planned by district milp"), !can);
+        assert_eq!(shown.contains("was 2024"), !can);
+        rt.update(|s, _| s.experiments(|x| x.form = None));
+        rt.frame();
+    }
+}
+
+#[test]
 fn an_experiment_that_is_under_way_is_not_deleted() {
     let (backend, mut rt) = opened();
     run(&mut rt, "One");
@@ -1468,7 +1542,15 @@ fn what_came_of_an_experiment_is_saved_whole_or_not_at_all() {
     save(&mut rt, folder.join("hours.csv"));
     let file = fs::read_to_string(folder.join("hours.csv")).unwrap();
     assert_eq!(file.lines().count(), 25);
-    assert_eq!(file.lines().last(), Some("24,1 Jan,23:00,2,1,1,0,0"));
+    assert_eq!(file.lines().last(), Some("24,1,1,23:00,2,1,1,0,0"));
+
+    // It is deleted elsewhere while a place is chosen.
+    read(&mut rt, 1);
+    rt.update(|s, _| s.forget_experiments(&[1]));
+    save(&mut rt, folder.join("gone.csv"));
+    assert!(rt.tree().to_string().contains("The file isn't saved"));
+    assert!(!folder.join("gone.csv").exists());
+    until(&mut rt, |s| editor(s).experiments.all().iter().any(|one| one.id == 1));
 
     // Only the totals are known of this one.
     read(&mut rt, 1);
@@ -2069,6 +2151,44 @@ fn a_building_that_was_taken_out_of_a_half_saved_community_can_be_put_back() {
     rt.update(|s, _| s.pick_member(1));
     answered(&mut rt);
     assert_eq!(communities(rt.state()), [("North".into(), vec![1])]);
+}
+
+#[test]
+fn a_number_above_a_thousand_is_kept_as_it_is_shown_and_typed() {
+    let (_backend, mut rt) = opened();
+    rt.set_system_locales(vec!["en-US".into()]);
+    rt.update(|s, _| {
+        s.ask_about_community(None);
+        let Some(Task::Community { capacity, .. }) = s.question.as_mut().map(|q| &mut q.task)
+        else {
+            panic!("no community is asked about");
+        };
+        capacity.set(1500.0);
+    });
+    let capacity = |s: &App| match &s.question.as_ref().unwrap().task {
+        Task::Community { capacity, .. } => capacity.clone(),
+        _ => panic!("no community is asked about"),
+    };
+    let enter = |rt: &mut Runtime<App>| {
+        rt.frame();
+        rt.update(|_, a| a.focus("community-capacity:field"));
+        rt.frame();
+        rt.key_down(&KeyEvent::new("Enter"));
+        rt.frame();
+    };
+    enter(&mut rt);
+    assert_eq!(capacity(rt.state()).value(), 1500.0);
+    rt.update(|s, _| {
+        if let Some(Task::Community { capacity, .. }) = s.question.as_mut().map(|q| &mut q.task) {
+            capacity.apply(NumberEvent::Edit("1,600".into()));
+        }
+    });
+    enter(&mut rt);
+    let now = capacity(rt.state());
+    assert_eq!((now.value(), now.draft()), (1600.0, None));
+
+    type_in(&mut rt, Field::Area, "1.200,5");
+    assert_eq!(editor(rt.state()).building(1).unwrap().floor_area_m2, Some(1200.5));
 }
 
 #[test]

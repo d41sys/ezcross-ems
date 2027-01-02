@@ -15,7 +15,7 @@ use crate::api::{
     Api, ApiError, Asset, Building, Environment, KNOWN_EMAIL, NewAccount, Opened, SaveError,
 };
 use crate::datasets::Datasets;
-use crate::details::{Address, Edit, Panel};
+use crate::details::{Edit, Panel};
 use crate::diagram::{Diagram, Refusal, building_of};
 use crate::experiments::Experiments;
 use crate::manage::{Question, Target, Task};
@@ -621,7 +621,10 @@ impl App {
         self.email = email;
         if unsaved {
             self.go(Screen::Diagram);
-            self.save(false);
+            // What is saved already may have been changed elsewhere since.
+            if self.editor.as_ref().is_some_and(|e| e.save != Save::Saved) {
+                self.save(false);
+            }
             self.send_edits();
             self.load_experiments();
         } else {
@@ -948,24 +951,15 @@ impl App {
     }
 
     /// Keeps the street address of the place a building got. The place itself is kept already.
-    fn find_address(&self, building: i64, at: LonLat) {
+    fn find_address(&mut self, building: i64, at: LonLat) {
+        let Some(e) = &mut self.editor else { return };
+        e.panel.seeking.insert(building, at);
         let geocoder = self.geocoder.clone();
         self.work(
-            move |api| {
-                let address = geocoder.address(at).map_err(drop)?;
-                if let Some(address) = &address {
-                    api.set_address(building, address).map_err(drop)?;
-                }
-                Ok(address)
-            },
-            move |s, _, kept: Result<Option<String>, ()>| match kept {
-                Ok(None) => {}
-                Ok(Some(address)) => {
-                    if let Some(e) = &mut s.editor {
-                        e.panel.addresses.insert(building, Address::Known(address));
-                    }
-                }
-                Err(()) => {
+            move |_| geocoder.address(at),
+            move |s, _, found| match found {
+                Ok(found) => s.edit(|e| e.found_address(building, at, found)),
+                Err(_) => {
                     let words = "The place is saved, but its street address could not be found.";
                     s.toasts.push(Toast::new(Tone::Warning, words));
                 }
