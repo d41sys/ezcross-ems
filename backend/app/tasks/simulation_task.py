@@ -15,6 +15,7 @@ from typing import Any
 from celery.exceptions import Retry  # type: ignore[import-untyped]
 
 from app.tasks.async_bridge import (
+    how_it_ended,
     on_time_limit,
     run_async_task,
     run_once,
@@ -75,12 +76,15 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
     already-terminal records.
     """
     from app.core.database import AsyncSessionLocal
+    from app.repositories.simulation import get_simulation
     from app.services.simulation_runner import run_simulation
 
-    async def _run() -> None:
+    async def _run() -> dict[str, Any]:
         # AsyncSessionLocal is an async_sessionmaker — works as async ctx manager
         async with AsyncSessionLocal() as db:
             await run_simulation(simulation_id, db)
+            sim = await get_simulation(db, simulation_id)
+            return how_it_ended(sim, simulation_id=simulation_id)
 
     try:
         self.update_state(
@@ -91,9 +95,9 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
             state="PROGRESS",
             meta={"percent": 10, "step": "running", "simulation_id": simulation_id},
         )
-        run_once(self, _run)
-        logger.info("Simulation task completed: simulation_id=%d", simulation_id)
-        return {"status": "COMPLETED", "simulation_id": simulation_id}
+        answer = run_once(self, f"simulation:{simulation_id}", _run)
+        logger.info("Simulation task ended: %s", answer)
+        return answer
 
     except Retry:
         raise

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -24,10 +24,11 @@ from app.repositories import (
 from app.repositories import (
     experiment_repository as experiment_repo,
 )
+from app.repositories import run_lock
 from app.repositories import (
     simulation as simulation_repo,
 )
-from app.repositories.task_lock import hold_task
+from app.repositories.run_lock import hold_run
 from app.services import (
     comparison_runner,
     environment_run_runner,
@@ -101,6 +102,7 @@ def patch_db_bridge(monkeypatch: pytest.MonkeyPatch) -> _StubCeleryTask:
         core_database, "AsyncSessionLocal", _make_fake_session_factory()
     )
     monkeypatch.setattr(core_database, "engine", _StubEngine())
+    monkeypatch.setattr(run_lock, "hold_run", lambda _name: nullcontext())
     for task in (
         run_simulation_task,
         run_experiment_task,
@@ -312,21 +314,6 @@ def test_resolve_task_time_limits_defaults_and_env_overrides(
 # ---------------------------------------------------------------------------
 
 
-def test_simulation_task_happy_path(
-    monkeypatch: pytest.MonkeyPatch, patch_db_bridge: _StubCeleryTask
-) -> None:
-    called_ids: list[int] = []
-
-    async def fake_run_simulation(simulation_id: int, db: Any) -> None:
-        called_ids.append(simulation_id)
-
-    monkeypatch.setattr(simulation_runner, "run_simulation", fake_run_simulation)
-
-    result = run_simulation_task.run(42)
-    assert result == {"status": "COMPLETED", "simulation_id": 42}
-    assert called_ids == [42]
-
-
 @pytest.mark.parametrize(
     "exc_factory,expected_error",
     [
@@ -442,21 +429,6 @@ def test_simulation_task_double_fault_returns_structured_failure(
 # ---------------------------------------------------------------------------
 # 4. Task reliability tests — run_experiment_task
 # ---------------------------------------------------------------------------
-
-
-def test_experiment_task_happy_path(
-    monkeypatch: pytest.MonkeyPatch, patch_db_bridge: _StubCeleryTask
-) -> None:
-    called_ids: list[int] = []
-
-    async def fake_run_experiment(experiment_id: int, db: Any, **_: Any) -> None:
-        called_ids.append(experiment_id)
-
-    monkeypatch.setattr(experiment_runner, "run_experiment", fake_run_experiment)
-
-    result = run_experiment_task.run(17)
-    assert result == {"status": "COMPLETED", "experiment_id": 17}
-    assert called_ids == [17]
 
 
 @pytest.mark.parametrize(
@@ -614,21 +586,6 @@ def test_experiment_task_double_fault_and_truncation(
 # ---------------------------------------------------------------------------
 # 5. Task reliability tests — execute_environment_run_task
 # ---------------------------------------------------------------------------
-
-
-def test_environment_run_task_happy_path(
-    monkeypatch: pytest.MonkeyPatch, patch_db_bridge: _StubCeleryTask
-) -> None:
-    called_ids: list[int] = []
-
-    async def fake_run(run_id: int, db: Any) -> None:
-        called_ids.append(run_id)
-
-    monkeypatch.setattr(environment_run_runner, "run_environment_run", fake_run)
-
-    result = execute_environment_run_task.run(7)
-    assert result == {"status": "COMPLETED", "run_id": 7}
-    assert called_ids == [7]
 
 
 @pytest.mark.parametrize(
@@ -887,7 +844,7 @@ def test_comparison_task_fallback_is_idempotent_on_terminal_row(
         "error": "late post-commit failure",
     }
     # Only the initial RUNNING transition happened; fallback did NOT overwrite terminal row.
-    assert status_transitions == [ComparisonStatus.RUNNING]
+    assert status_transitions == []
     assert record.status == terminal_status
     assert record.error_message == "persisted by runner"
 
@@ -976,6 +933,84 @@ def _one_record(
     monkeypatch.setattr(repo, f"update_{kind}_status", update)
 
 
+@pytest.mark.parametrize(
+    "task,repo,kind,runner,ended",
+    [
+        (task, repo, kind, runner, ended)
+        for task, repo, kind, runner, statuses in (
+            (
+                run_simulation_task,
+                simulation_repo,
+                "simulation",
+                simulation_runner,
+                (SimulationStatus.COMPLETED, SimulationStatus.FAILED),
+            ),
+            (
+                execute_environment_run_task,
+                environment_run_repo,
+                "environment_run",
+                environment_run_runner,
+                (SimulationStatus.COMPLETED, SimulationStatus.FAILED),
+            ),
+            (
+                run_experiment_task,
+                experiment_repo,
+                "experiment",
+                experiment_runner,
+                (
+                    ExperimentStatus.COMPLETED,
+                    ExperimentStatus.FAILED,
+                    ExperimentStatus.CANCELLED,
+                ),
+            ),
+        )
+        for ended in statuses
+    ],
+)
+def test_a_task_answers_how_its_run_ended(
+    monkeypatch: pytest.MonkeyPatch,
+    patch_db_bridge: _StubCeleryTask,
+    task: Any,
+    repo: Any,
+    kind: str,
+    runner: Any,
+    ended: Any,
+) -> None:
+    record = _FakeRecord(id=5, status=None)
+    _one_record(monkeypatch, repo, kind, record)
+    ran: list[int] = []
+
+    async def run(run_id: int, _db: Any, **_: Any) -> None:
+        ran.append(run_id)
+        record.status, record.error_message = ended, "It broke"
+
+    monkeypatch.setattr(runner, f"run_{kind}", run)
+    answer = task.run(5)
+
+    assert ran == [5]
+    assert answer["status"] == ended.value.upper()
+    assert answer.get("error") == ("It broke" if ended == type(ended).FAILED else None)
+
+
+@pytest.mark.parametrize("task,repo,kind,status", _RUN_KINDS)
+@pytest.mark.parametrize("ended", ["COMPLETED", "FAILED"])
+def test_a_task_that_comes_again_after_its_run_ended_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    patch_db_bridge: _StubCeleryTask,
+    task: Any,
+    repo: Any,
+    kind: str,
+    status: Any,
+    ended: str,
+) -> None:
+    record = _FakeRecord(id=5, status=status[ended], error_message="It broke")
+    _one_record(monkeypatch, repo, kind, record)
+    monkeypatch.setattr(repo, f"update_{kind}_status", pytest.fail)
+
+    assert task.run(5)["status"] == ended
+    assert (record.status, record.error_message) == (status[ended], "It broke")
+
+
 @pytest.mark.parametrize("task,repo,kind,status", _RUN_KINDS)
 def test_a_run_handed_out_again_after_a_kill_fails(
     monkeypatch: pytest.MonkeyPatch,
@@ -1022,17 +1057,17 @@ def test_a_run_killed_at_the_time_limit_fails(
     )
 
 
-def test_a_task_that_is_handed_out_twice_runs_once() -> None:
-    """The computer slept during a run: Redis gives the same task to a second process."""
+def test_a_run_has_one_process_at_a_time() -> None:
+    """The computer slept during it, or it was started again while its process lived."""
     runs: list[str] = []
     looks: list[int] = []
 
     def retry(*, countdown: int, max_retries: int) -> Retry:
+        assert max_retries > 0
         looks.append(countdown)
         return Retry()
 
-    def task(task_id: str) -> Any:
-        return SimpleNamespace(request=SimpleNamespace(id=task_id), retry=retry)
+    task = SimpleNamespace(retry=retry)
 
     def work(name: str) -> Any:
         async def _work() -> None:
@@ -1042,16 +1077,16 @@ def test_a_task_that_is_handed_out_twice_runs_once() -> None:
 
     first = asyncio.new_event_loop()
     try:
-        held = hold_task("one")
+        held = hold_run("simulation:1")
         first.run_until_complete(held.__aenter__())
         with pytest.raises(Retry):
-            run_once(task("one"), work("again"))
-        run_once(task("two"), work("another"))
+            run_once(task, "simulation:1", work("again"))
+        run_once(task, "simulation:2", work("another"))
         assert runs == ["another"] and len(looks) == 1
 
         # The first process ends, or is killed.
         first.run_until_complete(held.__aexit__(None, None, None))
-        run_once(task("one"), work("again"))
+        run_once(task, "simulation:1", work("again"))
         assert runs == ["another", "again"]
     finally:
         first.close()
@@ -1059,7 +1094,12 @@ def test_a_task_that_is_handed_out_twice_runs_once() -> None:
 
 @pytest.mark.parametrize(
     "task",
-    [run_simulation_task, run_experiment_task, execute_environment_run_task],
+    [
+        run_simulation_task,
+        run_experiment_task,
+        execute_environment_run_task,
+        run_comparison_task,
+    ],
 )
 def test_a_run_that_is_left_to_another_process_is_not_failed(
     task: Any, patch_db_bridge: _StubCeleryTask, monkeypatch: pytest.MonkeyPatch

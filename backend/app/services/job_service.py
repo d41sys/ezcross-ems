@@ -28,6 +28,7 @@ from app.repositories.experiment_repository import (
     hand_over_experiment,
     has_experiment_under_way,
 )
+from app.repositories.run_handover import Run, fail_waiting_run, hand_over_run
 from app.schemas.job import (
     TERMINAL_JOB_STATUSES,
     JobCancelResponse,
@@ -58,6 +59,11 @@ _JOB_STATUS_TO_CELERY_STATE: dict[JobStatus, str] = {
 
 # Kinds whose target is an experiment.
 _EXPERIMENT_KINDS = {JobKind.EXPERIMENT, JobKind.FORECAST, JobKind.SCHEDULED}
+_RUN_OF_KIND: dict[JobKind, Run] = {
+    JobKind.SIMULATION: Simulation,
+    JobKind.OPTIMIZATION: Simulation,
+    JobKind.ENVIRONMENT_RUN: EnvironmentRun,
+}
 
 _LIST_SYNC_CONCURRENCY = 8
 
@@ -167,6 +173,22 @@ def _default_inspect_celery_task(celery_task_id: str) -> dict[str, Any] | None:
     except Exception as exc:  # noqa: BLE001
         logger.debug("Celery state inspection skipped for %s: %s", celery_task_id, exc)
         return None
+
+
+def _dispatched(job: JobResponse, dispatcher: JobDispatcher) -> JobResponse:
+    """The job with the task it was sent as, or failed when no worker could be reached."""
+    celery_task_id = dispatcher(job)
+    if celery_task_id:
+        return job.model_copy(update={"celery_task_id": celery_task_id})
+    return job.model_copy(
+        update={
+            "status": JobStatus.FAILED,
+            "stage": "failed",
+            "message": NO_WORKER,
+            "error": NO_WORKER,
+            "finished_at": job.created_at,
+        }
+    )
 
 
 class JobService:
@@ -349,6 +371,8 @@ class JobService:
         active_dispatcher = dispatcher or self._dispatcher
         if db is not None and target_id is not None and kind in _EXPERIMENT_KINDS:
             job = await self._start_experiment(db, job, target_id, active_dispatcher)
+        elif db is not None and target_id is not None and kind in _RUN_OF_KIND:
+            job = await self._start_run(db, job, target_id, active_dispatcher)
         else:
             job = job.model_copy(update={"celery_task_id": active_dispatcher(job)})
 
@@ -395,19 +419,24 @@ class JobService:
         if not await hand_over_experiment(db, experiment_id, job.job_id, again=again):
             raise JobStateError("This run is under way or done already.")
 
-        celery_task_id = dispatcher(job)
-        if celery_task_id:
-            return job.model_copy(update={"celery_task_id": celery_task_id})
-        await fail_waiting_experiment(db, experiment_id, NO_WORKER)
-        return job.model_copy(
-            update={
-                "status": JobStatus.FAILED,
-                "stage": "failed",
-                "message": NO_WORKER,
-                "error": NO_WORKER,
-                "finished_at": job.created_at,
-            }
-        )
+        job = _dispatched(job, dispatcher)
+        if job.status == JobStatus.FAILED:
+            await fail_waiting_experiment(db, experiment_id, NO_WORKER)
+        return job
+
+    @staticmethod
+    async def _start_run(
+        db: AsyncSession, job: JobResponse, run_id: int, dispatcher: JobDispatcher
+    ) -> JobResponse:
+        """Hand a simulation or an environment run to a worker, unless it is done."""
+        run = _RUN_OF_KIND[job.kind]
+        again = job.trigger == JobTrigger.RETRY
+        if not await hand_over_run(db, run, run_id, again=again):
+            raise JobStateError("This run is under way or done already.")
+        job = _dispatched(job, dispatcher)
+        if job.status == JobStatus.FAILED:
+            await fail_waiting_run(db, run, run_id, NO_WORKER)
+        return job
 
     def _assert_access(
         self,
@@ -463,11 +492,16 @@ class JobService:
                 )
             return job
 
+        answered = (
+            str(task_result.get("status", "")).upper()
+            if state == "SUCCESS" and isinstance(task_result, dict)
+            else ""
+        )
+        if answered == "CANCELLED":
+            state = "REVOKED"
+
         if state == "SUCCESS":
-            if (
-                isinstance(task_result, dict)
-                and str(task_result.get("status", "")).upper() == "FAILED"
-            ):
+            if isinstance(task_result, dict) and answered == "FAILED":
                 err = str(task_result.get("error") or "Task reported failure")
                 return await self.mark_failed(job.job_id, err)
             result_dict: dict[str, Any] | None = (

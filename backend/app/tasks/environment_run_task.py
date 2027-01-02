@@ -16,6 +16,7 @@ from typing import Any
 from celery.exceptions import Retry  # type: ignore[import-untyped]
 
 from app.tasks.async_bridge import (
+    how_it_ended,
     on_time_limit,
     run_async_task,
     run_once,
@@ -78,11 +79,14 @@ def execute_environment_run_task(self: Any, run_id: int) -> dict[str, Any]:
     already-terminal records.
     """
     from app.core.database import AsyncSessionLocal
+    from app.repositories.environment_run import get_environment_run
     from app.services.environment_run_runner import run_environment_run
 
-    async def _run() -> None:
+    async def _run() -> dict[str, Any]:
         async with AsyncSessionLocal() as db:
             await run_environment_run(run_id, db)
+            run = await get_environment_run(db, run_id)
+            return how_it_ended(run, run_id=run_id)
 
     try:
         self.update_state(
@@ -93,9 +97,9 @@ def execute_environment_run_task(self: Any, run_id: int) -> dict[str, Any]:
             state="PROGRESS",
             meta={"percent": 10, "step": "running", "run_id": run_id},
         )
-        run_once(self, _run)
-        logger.info("EnvironmentRun task completed: run_id=%d", run_id)
-        return {"status": "COMPLETED", "run_id": run_id}
+        answer = run_once(self, f"environment_run:{run_id}", _run)
+        logger.info("EnvironmentRun task ended: %s", answer)
+        return answer
 
     except Retry:
         raise

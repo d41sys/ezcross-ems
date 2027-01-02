@@ -17,6 +17,7 @@ from typing import Any
 from celery.exceptions import Retry  # type: ignore[import-untyped]
 
 from app.tasks.async_bridge import (
+    how_it_ended,
     on_time_limit,
     run_async_task,
     run_once,
@@ -99,6 +100,7 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
 
         {"status": "COMPLETED", "experiment_id": 42}
         {"status": "FAILED",    "experiment_id": 42, "error": "..."}
+        {"status": "CANCELLED", "experiment_id": 42}
 
     If an unhandled exception (including ``SoftTimeLimitExceeded``) escapes
     before :func:`run_experiment` records a terminal status, a best-effort
@@ -106,12 +108,14 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
     already-terminal records (``COMPLETED``, ``FAILED``, or ``CANCELLED``).
     """
     from app.core.database import AsyncSessionLocal
-    from app.repositories.experiment_repository import RunTakenError
+    from app.repositories.experiment_repository import RunTakenError, get_experiment
     from app.services.experiment_runner import run_experiment
 
-    async def _run(eid: int) -> None:
+    async def _run() -> dict[str, Any]:
         async with AsyncSessionLocal() as db:
-            await run_experiment(eid, db, task_id=self.request.id)
+            await run_experiment(experiment_id, db, task_id=self.request.id)
+            experiment = await get_experiment(db, experiment_id)
+            return how_it_ended(experiment, experiment_id=experiment_id)
 
     try:
         self.update_state(
@@ -122,9 +126,9 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
             state="PROGRESS",
             meta={"percent": 5, "step": "running", "experiment_id": experiment_id},
         )
-        run_once(self, lambda: _run(experiment_id))
-        logger.info("Experiment task completed: experiment_id=%d", experiment_id)
-        return {"status": "COMPLETED", "experiment_id": experiment_id}
+        answer = run_once(self, f"experiment:{experiment_id}", _run)
+        logger.info("Experiment task ended: %s", answer)
+        return answer
 
     except RunTakenError:
         # It was cancelled and started again. What is stored is of the other worker.

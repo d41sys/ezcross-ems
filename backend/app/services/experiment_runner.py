@@ -1083,7 +1083,7 @@ async def run_experiment(
             started_at = exp.started_at or started_at
             raise RunStoppedError
         if exp.status in (ExperimentStatus.COMPLETED, ExperimentStatus.FAILED):
-            # The same task was handed out again while it ended.
+            # It was handed out again after it ended.
             return
 
         await update_experiment_status(

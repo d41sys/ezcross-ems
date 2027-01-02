@@ -11,14 +11,27 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.endpoints.jobs import get_job_service
 from app.core.database import get_db
 from app.main import app
+from app.models.enums import (
+    AlgorithmType,
+    Country,
+    EnvironmentType,
+    ScenarioStrategy,
+    SimulationScope,
+    SimulationStatus,
+)
+from app.models.environment import Environment
+from app.models.environment_run import EnvironmentRun
 from app.models.experiment import Experiment, ExperimentStatus
 from app.models.experiment_schedule import ExperimentSchedule
+from app.models.scenario import Scenario
+from app.models.simulation import Simulation
+from app.models.strategy import Strategy
 from app.repositories.experiment_repository import (
     RunTakenError,
     add_experiment_logs,
@@ -76,6 +89,44 @@ async def _register_user(
     assert resp.status_code == 201, f"Registration failed: {resp.text}"
     token = str(resp.json()["access_token"])
     return token, {"Authorization": f"Bearer {token}"}
+
+
+async def _seed_runs(owner_id: int) -> tuple[int, int]:
+    """A simulation and an environment run that wait, of this owner."""
+    async with TestSession() as db:
+        env = Environment(
+            name="Owner A Env",
+            environment_type=EnvironmentType.LEC,
+            country=Country.NL,
+            user_id=owner_id,
+        )
+        db.add(env)
+        await db.flush()
+
+        scenario = Scenario(
+            name="Base Scenario",
+            strategy=ScenarioStrategy.BALANCED,
+            environment_id=env.id,
+        )
+        db.add(scenario)
+        await db.flush()
+
+        strategy = Strategy(
+            name="Network MILP",
+            scenario_id=scenario.id,
+            scope=SimulationScope.NETWORK,
+            algorithm=AlgorithmType.MILP,
+        )
+        db.add(strategy)
+        await db.flush()
+
+        sim = Simulation(strategy_id=strategy.id)
+        db.add(sim)
+
+        env_run = EnvironmentRun(environment_id=env.id, algorithm="milp")
+        db.add(env_run)
+        await db.commit()
+        return sim.id, env_run.id
 
 
 @pytest.fixture
@@ -822,19 +873,6 @@ async def test_start_job_enforces_target_id_and_schedule_id_ownership(
     job_env: tuple[AsyncClient, JobService, list[str], list[str]],
 ) -> None:
     """User B cannot start jobs referencing User A's simulation, run, experiment, or schedule."""
-    from app.models.enums import (
-        AlgorithmType,
-        Country,
-        EnvironmentType,
-        ScenarioStrategy,
-        SimulationScope,
-    )
-    from app.models.environment import Environment
-    from app.models.environment_run import EnvironmentRun
-    from app.models.scenario import Scenario
-    from app.models.simulation import Simulation
-    from app.models.strategy import Strategy
-    from app.models.user import User
     from app.repositories.experiment_repository import create_experiment
 
     client, _, dispatched, _ = job_env
@@ -860,50 +898,14 @@ async def test_start_job_enforces_target_id_and_schedule_id_ownership(
     schedule_a_id = int(sched_resp.json()["id"])
     owner_a_id = int(sched_resp.json()["owner_id"])
 
-    # Seed owned Environment -> Scenario -> Strategy -> Simulation, EnvironmentRun, Experiment
+    sim_id, run_id = await _seed_runs(owner_a_id)
     async with TestSession() as db:
-        owner_row = (
-            await db.execute(select(User).where(User.id == owner_a_id))
-        ).scalar_one()
-        env = Environment(
-            name="Owner A Env",
-            environment_type=EnvironmentType.LEC,
-            country=Country.NL,
-            user_id=owner_row.id,
-        )
-        db.add(env)
-        await db.flush()
-
-        scenario = Scenario(
-            name="Base Scenario",
-            strategy=ScenarioStrategy.BALANCED,
-            environment_id=env.id,
-        )
-        db.add(scenario)
-        await db.flush()
-
-        strategy = Strategy(
-            name="Network MILP",
-            scenario_id=scenario.id,
-            scope=SimulationScope.NETWORK,
-            algorithm=AlgorithmType.MILP,
-        )
-        db.add(strategy)
-        await db.flush()
-
-        sim = Simulation(strategy_id=strategy.id)
-        db.add(sim)
-
-        env_run = EnvironmentRun(environment_id=env.id, algorithm="milp")
-        db.add(env_run)
-        await db.commit()
-        await db.refresh(sim)
-        await db.refresh(env_run)
-
+        env_run = await db.get(EnvironmentRun, run_id)
+        assert env_run is not None
         exp = await create_experiment(
             db,
-            created_by=owner_row.id,
-            environment_id=env.id,
+            created_by=owner_a_id,
+            environment_id=env_run.environment_id,
             name="Owner A Exp",
             engine_id="innova",
             service="forecasting",
@@ -914,8 +916,6 @@ async def test_start_job_enforces_target_id_and_schedule_id_ownership(
             algorithm_ids=["lightgbm"],
             kpi_ids=["rmse"],
         )
-        sim_id = sim.id
-        run_id = env_run.id
         exp_id = exp.id
 
     # User B must receive 404 for every foreign target_id and schedule_id, with zero dispatches
@@ -954,6 +954,63 @@ async def test_start_job_enforces_target_id_and_schedule_id_ownership(
     assert again.status_code == 409, "it has a worker already"
 
     assert len(dispatched) == 5
+
+
+@pytest.mark.asyncio
+async def test_a_job_is_made_only_for_a_run_that_is_not_done(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    client, service, dispatched, _ = job_env
+    _, headers = await _register_user(client, "done")
+    sim_id, run_id = await _seed_runs(
+        (await client.get("/api/v1/auth/me", headers=headers)).json()["id"]
+    )
+    for model, kind, target in (
+        (Simulation, "simulation", sim_id),
+        (EnvironmentRun, "environment_run", run_id),
+    ):
+
+        async def stored() -> tuple[SimulationStatus, str | None]:
+            async with TestSession() as db:
+                run = await db.get(model, target)
+                assert run is not None
+                return run.status, run.error_message
+
+        async def put(status: SimulationStatus, why: str | None = None) -> None:
+            async with TestSession() as db:
+                await db.execute(
+                    update(model)
+                    .where(model.id == target)
+                    .values(status=status, error_message=why)
+                )
+                await db.commit()
+
+        body = {"kind": kind, "target_id": target}
+        sent = len(dispatched)
+        for status in (SimulationStatus.COMPLETED, SimulationStatus.RUNNING):
+            await put(status)
+            answer = await client.post("/api/v1/jobs", headers=headers, json=body)
+            assert answer.status_code == 409
+            assert await stored() == (status, None)
+        assert len(dispatched) == sent
+
+        # One that failed is made again, and waits like a new one.
+        await put(SimulationStatus.FAILED, "It broke")
+        job = (await client.post("/api/v1/jobs", headers=headers, json=body)).json()
+        assert await stored() == (SimulationStatus.PENDING, None)
+
+        # Its job was cancelled, and its worker ended with it.
+        await put(SimulationStatus.RUNNING)
+        await client.post(f"/api/v1/jobs/{job['job_id']}/cancel", headers=headers)
+        retry = f"/api/v1/jobs/{job['job_id']}/retry"
+        service._dispatcher = lambda _job: None
+        lost = (await client.post(retry, headers=headers)).json()["job"]
+        assert lost["status"] == "failed"
+        status, why = await stored()
+        assert status == SimulationStatus.FAILED and "worker" in (why or "")
+        service._dispatcher = lambda job: job.job_id
+        assert (await client.post(retry, headers=headers)).status_code == 201
+        assert await stored() == (SimulationStatus.PENDING, None)
 
 
 @pytest.mark.asyncio
