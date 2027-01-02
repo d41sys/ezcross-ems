@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models.enums import SimulationStatus
 from app.schemas._validators import STRICT_REQUEST_CONFIG, NonBlankStr
@@ -20,11 +20,18 @@ class SimulationCreate(SimulationParameters):
     sim_year: int | None = Field(default=None, ge=2000, le=2100)
 
 
-class BuildingSimulationCreate(SimulationParameters):
-    """A named rule-based simulation of one building."""
+class EnvironmentSimulationCreate(SimulationParameters):
+    """A named rule-based simulation of one building, or of a whole community."""
 
     name: NonBlankStr = Field(min_length=1, max_length=200)
-    building_id: int = Field(gt=0)
+    building_id: int | None = Field(default=None, gt=0)
+    lec_id: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _of_one_thing(self) -> Self:
+        if (self.building_id is None) == (self.lec_id is None):
+            raise ValueError("Give either building_id or lec_id")
+        return self
 
 
 class SimulationResponse(BaseModel):
@@ -52,6 +59,7 @@ class EnvironmentSimulationResponse(SimulationResponse):
     building_id: int | None
     building_name: str | None
     lec_id: int | None
+    lec_name: str | None
 
 
 class SimulationDetail(SimulationResponse):

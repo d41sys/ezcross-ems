@@ -1409,61 +1409,6 @@
         "title": "BuildingResponse",
         "type": "object"
       },
-      "BuildingSimulationCreate": {
-        "description": "A named rule-based simulation of one building.",
-        "properties": {
-          "bess_factor": {
-            "default": 1.0,
-            "maximum": 10.0,
-            "minimum": 0.1,
-            "title": "Bess Factor",
-            "type": "number"
-          },
-          "building_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Building Id",
-            "type": "integer"
-          },
-          "horizon_hours": {
-            "default": 24,
-            "maximum": 8760.0,
-            "minimum": 1.0,
-            "title": "Horizon Hours",
-            "type": "integer"
-          },
-          "name": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "power_contract_kw": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Power Contract Kw"
-          },
-          "pv_factor": {
-            "default": 1.0,
-            "maximum": 10.0,
-            "minimum": 0.1,
-            "title": "Pv Factor",
-            "type": "number"
-          }
-        },
-        "required": [
-          "building_id",
-          "name"
-        ],
-        "title": "BuildingSimulationCreate",
-        "type": "object"
-      },
       "ColumnQualityRead": {
         "properties": {
           "column": {
@@ -3337,6 +3282,79 @@
         "title": "EnvironmentRunResponse",
         "type": "object"
       },
+      "EnvironmentSimulationCreate": {
+        "description": "A named rule-based simulation of one building, or of a whole community.",
+        "properties": {
+          "bess_factor": {
+            "default": 1.0,
+            "maximum": 10.0,
+            "minimum": 0.1,
+            "title": "Bess Factor",
+            "type": "number"
+          },
+          "building_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building Id"
+          },
+          "horizon_hours": {
+            "default": 24,
+            "maximum": 8760.0,
+            "minimum": 1.0,
+            "title": "Horizon Hours",
+            "type": "integer"
+          },
+          "lec_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lec Id"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "power_contract_kw": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Power Contract Kw"
+          },
+          "pv_factor": {
+            "default": 1.0,
+            "maximum": 10.0,
+            "minimum": 0.1,
+            "title": "Pv Factor",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "EnvironmentSimulationCreate",
+        "type": "object"
+      },
       "EnvironmentSimulationResponse": {
         "properties": {
           "algorithm_used": {
@@ -3435,6 +3453,17 @@
             ],
             "title": "Lec Id"
           },
+          "lec_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lec Name"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -3508,6 +3537,7 @@
           "id",
           "kpis",
           "lec_id",
+          "lec_name",
           "name",
           "power_contract_kw",
           "pv_factor",
@@ -11039,8 +11069,8 @@
         ]
       },
       "post": {
-        "description": "Create a rule-based simulation of one building and enqueue it.",
-        "operationId": "create_building_simulation_api_v1_environments__environment_id__simulations_post",
+        "description": "Create a rule-based simulation of a building or a community and enqueue it.",
+        "operationId": "create_environment_simulation_api_v1_environments__environment_id__simulations_post",
         "parameters": [
           {
             "in": "path",
@@ -11056,7 +11086,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BuildingSimulationCreate"
+                "$ref": "#/components/schemas/EnvironmentSimulationCreate"
               }
             }
           },
@@ -11089,7 +11119,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Create Building Simulation",
+        "summary": "Create Environment Simulation",
         "tags": [
           "simulations"
         ]

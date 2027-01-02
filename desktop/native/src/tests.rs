@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use weft::prelude::*;
 
-use crate::api::Status;
+use crate::api::{Community, Status};
 use crate::app::{App, Editor, Leave, Listing, Loaded, Save, Screen, Tab};
 use crate::details::{Address, Field, KINDS};
+use crate::experiments::Subject;
 use crate::manage::{Target, Task};
 use crate::places::Geocoder;
 
@@ -958,7 +959,7 @@ fn an_experiment_is_followed_until_it_is_done_and_read() {
     assert!(editor(rt.state()).experiments.form.is_none(), "it is the person who asks for one");
     rt.update(|s, _| s.new_experiment());
     let form = editor(rt.state()).experiments.form.as_ref();
-    assert_eq!(form.unwrap().building, Some(2), "it is of the chosen building");
+    assert_eq!(form.unwrap().of, Some(Subject::Building(2)), "it is of the chosen building");
 
     run(&mut rt, " A year ");
     until(&mut rt, |s| status(s) == Some(Status::Running));
@@ -969,6 +970,47 @@ fn an_experiment_is_followed_until_it_is_done_and_read() {
     let sent = &b.experiments[0];
     assert_eq!((&sent["name"], &sent["building_id"]), (&json!("A year"), &json!(2)));
     assert_eq!((&sent["horizon_hours"], &sent["pv_factor"]), (&json!(8760), &json!(1.0)));
+}
+
+#[test]
+fn an_experiment_of_a_community_is_held_to_its_transformer() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, _| {
+        let community = |id, name: &str, carries, building_ids| Community {
+            id,
+            name: name.into(),
+            transformer_capacity_kw: carries,
+            building_ids,
+        };
+        let site = &mut s.editor.as_mut().unwrap().site;
+        site.communities =
+            vec![community(1, "Empty", 50.0, vec![]), community(3, "North", 250.0, vec![1, 2])];
+        s.new_experiment();
+    });
+    let can_be: Vec<Subject> =
+        Subject::all(&editor(rt.state()).site).into_iter().map(|(of, _)| of).collect();
+    assert!(!can_be.contains(&Subject::Community(1)), "it has nothing to simulate");
+    assert!(can_be.contains(&Subject::Building(1)));
+
+    let limit =
+        |rt: &Runtime<App>| editor(rt.state()).experiments.form.as_ref().unwrap().limit.value();
+    let before = limit(&rt);
+    rt.update(|s, _| s.experiment_on(Subject::Community(3)));
+    assert_eq!(limit(&rt), 250.0);
+    rt.update(|s, _| s.experiment_on(Subject::Building(1)));
+    assert_eq!(limit(&rt), before, "a building has its own connection");
+
+    rt.update(|s, a| {
+        s.experiment_on(Subject::Community(3));
+        s.run_experiment(a);
+    });
+    until(&mut rt, |s| status(s) == Some(Status::Completed));
+    let sent = backend.lock().unwrap().experiments[0].clone();
+    assert_eq!((&sent["lec_id"], &sent["building_id"]), (&json!(3), &Value::Null));
+    assert_eq!(
+        (&sent["name"], &sent["power_contract_kw"]),
+        (&json!("North, 1 year"), &json!(250.0))
+    );
 }
 
 #[test]

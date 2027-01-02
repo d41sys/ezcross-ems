@@ -30,6 +30,16 @@ pub enum ApiError {
     NoAnswer,
 }
 
+impl ApiError {
+    /// What is said of a change that failed. Only one that was refused is known not to be made.
+    pub fn title(&self, refused: &'static str) -> &'static str {
+        match self {
+            ApiError::Refused(_) => refused,
+            _ => "The change was not confirmed",
+        }
+    }
+}
+
 impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -132,6 +142,7 @@ pub struct Experiment {
     pub building_name: Option<String>,
     /// The community, when it is of one.
     pub lec_id: Option<i64>,
+    pub lec_name: Option<String>,
     pub status: Status,
     pub horizon_hours: usize,
     pub pv_factor: Option<f64>,
@@ -783,6 +794,15 @@ mod tests {
         assert_eq!(say(r#"{"detail":"Not yours"}"#), "Not yours");
         assert_eq!(say(r#"{"detail":[{"msg":"Too long"},{"msg":"No"}]}"#), "Too long. No");
         assert_eq!(say("<html>"), "The server answered with an error (422).");
+    }
+
+    #[test]
+    fn only_a_change_that_was_refused_is_said_not_to_be_made() {
+        let say = |why: ApiError| why.title("It isn't saved");
+        assert_eq!(say(ApiError::Refused("No.".into())), "It isn't saved");
+        for why in [ApiError::Unreachable, ApiError::NoAnswer] {
+            assert_eq!(say(why), "The change was not confirmed");
+        }
     }
 
     #[test]

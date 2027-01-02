@@ -201,10 +201,7 @@ impl App {
                     }
                     Err(ApiError::SignedOut) => return s.session_ended(a),
                     Err(why) => {
-                        let title = match why {
-                            ApiError::Refused(_) => "The schedule isn't changed",
-                            _ => "The change was not confirmed",
-                        };
+                        let title = why.title("The schedule isn't changed");
                         let said = Toast::new(Tone::Danger, why.to_string());
                         s.toasts.push(said.title(title));
                         // It may be changed after all, or gone.

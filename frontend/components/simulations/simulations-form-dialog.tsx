@@ -27,7 +27,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui'
-import { createBuildingSimulation, getBuildings, type Building } from '@/lib/api'
+import { createEnvironmentSimulation, getBuildings, type Building } from '@/lib/api'
 import { useFocusTrap } from '@/hooks/use-focus-trap'
 
 export interface SimulationsFormDialogProps {
@@ -107,7 +107,7 @@ export function SimulationsFormDialog({ envId, token, onClose, onCreated }: Simu
     setError('')
     setLoading(true)
     try {
-      await createBuildingSimulation(token, envId, {
+      await createEnvironmentSimulation(token, envId, {
         name: name.trim(),
         building_id: Number(buildingId),
         pv_factor: Number(pvFactor),

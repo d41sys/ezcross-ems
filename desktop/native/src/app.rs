@@ -764,7 +764,7 @@ impl App {
                     self.session_ended(a);
                 } else {
                     let said = Toast::new(Tone::Danger, why.to_string());
-                    self.toasts.push(said.title("The place isn't saved"));
+                    self.toasts.push(said.title(why.title("The place isn't saved")));
                 }
             }
         }

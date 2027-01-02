@@ -548,7 +548,7 @@ impl App {
                     Err(why) => {
                         e.stay();
                         let said = Toast::new(Tone::Danger, why.to_string());
-                        s.toasts.push(said.title("The status isn't saved"));
+                        s.toasts.push(said.title(why.title("The status isn't saved")));
                     }
                 }
             },

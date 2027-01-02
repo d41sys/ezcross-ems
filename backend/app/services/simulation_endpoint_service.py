@@ -25,11 +25,12 @@ from app.models.simulation import Simulation
 from app.models.strategy import Strategy
 from app.repositories import building as building_repo
 from app.repositories import environment as environment_repo
+from app.repositories import lec as lec_repo
 from app.repositories import scenario as scenario_repo
 from app.repositories import simulation as simulation_repo
 from app.repositories import strategy as strategy_repo
 from app.schemas.simulation import (
-    BuildingSimulationCreate,
+    EnvironmentSimulationCreate,
     EnvironmentSimulationResponse,
     SimulationCreate,
     SimulationResponse,
@@ -124,24 +125,29 @@ class SimulationEndpointService:
                 detail="Environment not found",
             )
 
-    async def create_building_simulation(
+    async def create_environment_simulation(
         self,
         environment_id: int,
         user_id: int,
-        payload: BuildingSimulationCreate,
+        payload: EnvironmentSimulationCreate,
     ) -> Simulation:
-        """Create and enqueue a simulation of one building; a refusal leaves nothing behind."""
+        """Create and enqueue a simulation of a building or a community; a refusal leaves nothing behind."""
         await self._check_environment_owner(environment_id, user_id)
-        building = await building_repo.get_building(
-            self._db, payload.building_id, environment_id=environment_id
-        )
-        if building is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Building not found",
+        if payload.lec_id is not None:
+            payload = await self._within_transformer(
+                environment_id, payload.lec_id, payload
             )
+        elif payload.building_id is not None:
+            building = await building_repo.get_building(
+                self._db, payload.building_id, environment_id=environment_id
+            )
+            if building is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Building not found",
+                )
 
-        scenario, sim = await simulation_repo.create_building_simulation(
+        scenario, sim = await simulation_repo.create_environment_simulation(
             self._db, environment_id, payload
         )
         task = simulation_task_module.run_simulation_task
@@ -158,6 +164,26 @@ class SimulationEndpointService:
             ) from exc
         await invalidate("environment_summary")
         return sim
+
+    async def _within_transformer(
+        self, environment_id: int, lec_id: int, payload: EnvironmentSimulationCreate
+    ) -> EnvironmentSimulationCreate:
+        """Limit a community to what its transformer carries."""
+        lec = await lec_repo.get_lec(self._db, lec_id, environment_id=environment_id)
+        if lec is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Community not found",
+            )
+        if not await lec_repo.get_lec_building_ids(self._db, lec.id):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="The community has no buildings",
+            )
+        most = lec.transformer_capacity_kw
+        asked = payload.power_contract_kw
+        limit = most if asked is None else min(asked, most)
+        return payload.model_copy(update={"power_contract_kw": limit})
 
     async def list_environment_simulations(
         self,
@@ -176,8 +202,9 @@ class SimulationEndpointService:
                 building_id=strategy.building_id,
                 building_name=building_name,
                 lec_id=strategy.lec_id,
+                lec_name=lec_name,
             )
-            for sim, strategy, name, building_name in rows
+            for sim, strategy, name, building_name, lec_name in rows
         ]
 
     async def create_simulation(

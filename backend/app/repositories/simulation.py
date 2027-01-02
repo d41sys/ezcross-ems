@@ -19,10 +19,11 @@ from app.models.enums import (
     SimulationStatus,
 )
 from app.models.environment import Environment
+from app.models.lec import LEC
 from app.models.scenario import Scenario
 from app.models.simulation import Simulation
 from app.models.strategy import Strategy
-from app.schemas.simulation import BuildingSimulationCreate, SimulationCreate
+from app.schemas.simulation import EnvironmentSimulationCreate, SimulationCreate
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 1000
@@ -50,8 +51,8 @@ async def create_simulation(
     return sim
 
 
-async def create_building_simulation(
-    db: AsyncSession, environment_id: int, data: BuildingSimulationCreate
+async def create_environment_simulation(
+    db: AsyncSession, environment_id: int, data: EnvironmentSimulationCreate
 ) -> tuple[Scenario, Simulation]:
     """Create a rule-based simulation with its scenario and strategy in one transaction."""
     name = data.name.strip()
@@ -65,14 +66,18 @@ async def create_building_simulation(
     strategy = Strategy(
         scenario_id=scenario.id,
         name=name,
-        scope=SimulationScope.BUILDING,
+        scope=(
+            SimulationScope.BUILDING if data.lec_id is None else SimulationScope.LEC
+        ),
         building_id=data.building_id,
+        lec_id=data.lec_id,
         algorithm=AlgorithmType.RULE_BASED,
     )
     db.add(strategy)
     await db.flush()
     sim = Simulation(
-        strategy_id=strategy.id, **data.model_dump(exclude={"name", "building_id"})
+        strategy_id=strategy.id,
+        **data.model_dump(exclude={"name", "building_id", "lec_id"}),
     )
     db.add(sim)
     await db.commit()
@@ -83,13 +88,14 @@ async def create_building_simulation(
 
 async def list_environment_simulations(
     db: AsyncSession, environment_id: int
-) -> list[tuple[Simulation, Strategy, str, str | None]]:
-    """The newest ``MAX_LIMIT`` simulations with strategy, scenario name and building name, without hourly series."""
+) -> list[tuple[Simulation, Strategy, str, str | None, str | None]]:
+    """The newest ``MAX_LIMIT`` simulations with strategy and the names of scenario, building and community, without hourly series."""
     result = await db.execute(
-        select(Simulation, Strategy, Scenario.name, Building.name)
+        select(Simulation, Strategy, Scenario.name, Building.name, LEC.name)
         .join(Strategy, Simulation.strategy_id == Strategy.id)
         .join(Scenario, Strategy.scenario_id == Scenario.id)
         .outerjoin(Building, Strategy.building_id == Building.id)
+        .outerjoin(LEC, Strategy.lec_id == LEC.id)
         .where(Scenario.environment_id == environment_id)
         .options(defer(Simulation.dispatch), defer(Simulation.forecast_data))
         .order_by(Simulation.created_at.desc(), Simulation.id.desc())

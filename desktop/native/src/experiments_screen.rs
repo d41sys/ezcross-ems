@@ -15,7 +15,9 @@ use weft_kit::{
 use crate::api::{Experiment, Results, Status};
 use crate::app::{App, Editor, Loaded};
 use crate::compare::{self, CONSUMPTION, MEASURES, Measure, SUFFICIENCY};
-use crate::experiments::{DAY, Experiments, Form, Look, MOST_COMPARED, Span, WEEK, period};
+use crate::experiments::{
+    DAY, Experiments, Form, Look, MOST_COMPARED, Span, Subject, WEEK, period,
+};
 use crate::icons::art;
 use crate::screens::{MONTHS, day};
 use crate::ui::{self, Figure, GAP, Mark, NEAR, PART, Tint};
@@ -38,7 +40,7 @@ const ONE_ROW: f32 = 860.0;
 pub const NOTHING: f64 = 0.5;
 pub const MONTH_DAYS: [usize; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
-/// How many times what the building has.
+/// How many times what is there.
 pub fn times(f: Option<f64>, cx: &Cx) -> String {
     format!("× {}", cx.number(f.unwrap_or(1.0), 2))
 }
@@ -61,8 +63,10 @@ fn badge(status: Status, cx: &Cx) -> El<App> {
     ui::badge(words, tint, Mark::Dot, cx)
 }
 
-pub fn building_of(one: &Experiment) -> &str {
-    one.building_name.as_deref().unwrap_or("Community")
+/// The name of what it is of.
+pub fn subject_of(one: &Experiment) -> &str {
+    let name = one.building_name.as_ref().or(one.lec_name.as_ref());
+    name.map_or("Community", String::as_str)
 }
 
 /// The experiments over a canvas of this size, the first `left` px of which are taken.
@@ -151,7 +155,7 @@ fn list(e: &Editor, room: Size, cx: &Cx) -> Vec<El<App>> {
     let head = ui::head(
         ui::title("Experiments", cx),
         ui::prose(
-            "See what a building would do with its energy, with other panels or batteries.",
+            "See what a building or a community would do with its energy, with other panels or batteries.",
             cx,
         ),
         Some(new_button("add-experiment", cx)),
@@ -174,7 +178,7 @@ fn list(e: &Editor, room: Size, cx: &Cx) -> Vec<El<App>> {
         Loaded::Ready(all) if all.is_empty() => instead(
             EmptyState::new("no-experiments", "No experiments yet")
                 .icon(Builtin::FlaskConical)
-                .message("Run one to see what a building would do.")
+                .message("Run one to see what a building or a community would do.")
                 .build(cx),
         ),
         Loaded::Ready(all) => {
@@ -206,7 +210,7 @@ fn columns(room: f32) -> Vec<Column> {
                     .max_lines(1)
                     .tooltip_when_cut(),
             )
-            .child(ui::note(building_of(one), cx).max_lines(1))
+            .child(ui::note(subject_of(one), cx).max_lines(1))
     };
     let mut all: Vec<(f32, Column)> = vec![
         (0.0, ("Experiment", Track::Fr(1.0), named)),
@@ -278,7 +282,7 @@ fn rows(x: &Experiments, all: &[Experiment], room: Size, cx: &Cx) -> Vec<El<App>
     );
     let query = query.to_lowercase();
     let has = |one: &&Experiment| {
-        [&one.name, building_of(one)].iter().any(|words| words.to_lowercase().contains(&query))
+        [&one.name, subject_of(one)].iter().any(|words| words.to_lowercase().contains(&query))
     };
     let found: Vec<El<App>> = all
         .iter()
@@ -303,7 +307,7 @@ fn rows(x: &Experiments, all: &[Experiment], room: Size, cx: &Cx) -> Vec<El<App>
         instead(
             EmptyState::new("none-found", "No experiment matches")
                 .icon(Builtin::Search)
-                .message("Look for another name or building.")
+                .message("Look for another name, building or community.")
                 .build(cx),
         )
     } else {
@@ -351,7 +355,7 @@ fn chosen(e: &Editor, one: &Experiment, room: Size, cx: &Cx) -> Vec<El<App>> {
     let wide = room.w >= ONE_ROW;
     let looks = (all > DAY).then(|| looks(e.experiments.look, all, cx));
     let mut about = vec![
-        building_of(one).to_string(),
+        subject_of(one).to_string(),
         period(one.horizon_hours),
         format!("solar {}", times(one.pv_factor, cx)),
         format!("battery {}", times(one.bess_factor, cx)),
@@ -629,9 +633,9 @@ pub fn dialog(e: &Editor, cx: &Cx) -> Option<[El<App>; 2]> {
         });
         ui::labelled(label, input, cx)
     };
-    let all = &e.site.buildings;
-    let at = f.building.and_then(|id| all.iter().position(|b| b.id == id));
-    let said = at.map_or("None yet", |at| all[at].name.as_str());
+    let all = Subject::all(&e.site);
+    let at = all.iter().position(|(of, _)| Some(*of) == f.of);
+    let said = at.map_or("None yet", |at| all[at].1);
     let name = ui::field("experiment-name", typed, cx, |cx| {
         TextInput::new("experiment-name", "Name", &f.name)
             .size(InputSize::Small)
@@ -641,18 +645,34 @@ pub fn dialog(e: &Editor, cx: &Cx) -> Option<[El<App>; 2]> {
             .on_submit(App::run_experiment)
             .build(cx)
     });
-    let ids: Vec<i64> = all.iter().map(|b| b.id).collect();
-    let buildings = ui::select(typed, f.choosing, cx, |cx| {
-        let mut buildings = Select::new("experiment-building", said)
+    let subjects: Vec<Subject> = all.iter().map(|(of, _)| *of).collect();
+    let (buildings, communities): (Vec<_>, Vec<_>) =
+        all.iter().partition(|(of, _)| matches!(of, Subject::Building(_)));
+    let label = if communities.is_empty() { "Building" } else { "Building or community" };
+    let of = ui::select(typed, f.choosing, cx, |cx| {
+        let mut of = Select::new("experiment-of", said)
             .selected(at)
             .open(f.choosing)
             .on_open(|s: &mut App, open| form(s).choosing = open)
-            .on_choose(move |s: &mut App, at| form(s).building = Some(ids[at]));
-        for b in all {
-            buildings = buildings.option(b.name.clone());
+            .on_choose(move |s: &mut App, at| s.experiment_on(subjects[at]));
+        for (heading, some) in [("Buildings", buildings), ("Communities", communities)] {
+            if !some.is_empty() {
+                of = of.group(heading, some.iter().map(|(_, name)| *name));
+            }
         }
-        buildings.build(cx)
+        of.build(cx)
     });
+    let transformer = f.of.and_then(|of| of.transformer(&e.site));
+    let most = transformer.unwrap_or(1e6);
+    let estimated = "Counted from 1 January. Demand and solar are estimated from each building's \
+                     type, floor area and panels; uploaded profiles are not used.";
+    let about = match transformer {
+        Some(_) => format!(
+            "The buildings use each other's solar power and batteries, and share one grid \
+             connection: the community's transformer. {estimated}"
+        ),
+        None => estimated.into(),
+    };
     let times = (0.1, 10.0);
     let numbers = el()
         .w_full()
@@ -667,7 +687,7 @@ pub fn dialog(e: &Editor, cx: &Cx) -> Option<[El<App>; 2]> {
             "kW",
             &f.limit,
             |s| &mut form(s).limit,
-            (1.0, 1e6),
+            (most.min(1.0), most),
             10.0,
         ));
     let refused = f
@@ -676,27 +696,24 @@ pub fn dialog(e: &Editor, cx: &Cx) -> Option<[El<App>; 2]> {
         .map(|why| Banner::new("experiment-refused", Tone::Danger, why).build(cx).w_full());
     let body = col()
         .gap(PART + 4.0)
+        // In a low window the end of the form is out of sight.
+        .children(refused)
         .child(ui::labelled("Name", name, cx))
-        .child(ui::labelled("Building", buildings, cx))
+        .child(ui::labelled(label, of, cx))
         .child(numbers)
-        .child(ui::note(
-            "Counted from 1 January. Demand and solar are estimated from the building's type, \
-             floor area and panels; uploaded profiles are not used.",
-            cx,
-        ))
-        .children(refused);
+        .child(ui::note(about, cx));
     let cancel = Button::new("cancel-experiment", "Cancel")
         .disabled(f.sending)
         .on_press(|s: &mut App, _| close(s));
     let run = Button::new("run-experiment", "Run experiment")
         .icon(art("play"))
         .loading(f.sending || !e.edits.is_empty())
-        .disabled(f.building.is_none())
+        .disabled(at.is_none())
         .on_press(App::run_experiment);
     let dialog = ui::Dialog {
         key: "new-experiment-form",
         name: "New experiment",
-        about: "See what a building would do with its energy.",
+        about: "See what a building or a community would do with its energy.",
         glyph: "flask-conical",
         danger: false,
         first: "experiment-name:input",

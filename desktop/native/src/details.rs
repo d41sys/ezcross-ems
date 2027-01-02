@@ -473,7 +473,7 @@ impl App {
                 }
                 e.admit();
                 let said = Toast::new(Tone::Danger, why.to_string());
-                self.toasts.push(said.title("The change isn't saved"));
+                self.toasts.push(said.title(why.title("The change isn't saved")));
             }
         }
     }

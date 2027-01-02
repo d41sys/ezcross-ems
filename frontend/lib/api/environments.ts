@@ -1,6 +1,6 @@
 import { apiFetch } from '@/lib/api/core'
 import type {
-  BuildingSimulationCreate,
+  EnvironmentSimulationCreate,
   EnvironmentCopy,
   EnvironmentSimulationResponse,
   SimulationResponse,
@@ -321,11 +321,11 @@ export function listEnvironmentSimulations(
   return apiFetch<EnvironmentSimulationResponse[]>(`/environments/${envId}/simulations`, { token, cache: 'no-store' })
 }
 
-/** Creates a simulation of one building and queues it. */
-export function createBuildingSimulation(
+/** Creates a simulation of a building or a community and queues it. */
+export function createEnvironmentSimulation(
   token: string,
   envId: number,
-  data: BuildingSimulationCreate,
+  data: EnvironmentSimulationCreate,
 ): Promise<SimulationResponse> {
   return apiFetch<SimulationResponse>(`/environments/${envId}/simulations`, {
     method: 'POST',
