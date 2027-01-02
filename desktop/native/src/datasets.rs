@@ -1,13 +1,16 @@
 //! The files that runs are made with: demand, PV, weather and tariffs.
 
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use weft::prelude::*;
 use weft::{FileChoice, OpenOptions, PanelKind, SaveOptions};
 use weft_kit::{Toast, Tone};
 
-use crate::api::{ApiError, Dataset, Preview};
-use crate::app::{App, Leave, Loaded};
+use crate::api::{ApiError, Dataset, Preview, unheard_of};
+use crate::app::{App, Leave, Loaded, Screen};
 use crate::manage::{LONGEST_NAME, Question, Task, cut};
 
 /// The kinds of datasets: what the backend calls them, and their name here.
@@ -39,6 +42,8 @@ pub enum Chooser {
 
 /// A file that is to be uploaded, and what is said of it.
 pub struct Upload {
+    /// When the person was asked for it. No two are asked for at once.
+    pub asked: Instant,
     /// With its size in bytes.
     pub file: Option<(PathBuf, u64)>,
     pub name: String,
@@ -54,6 +59,7 @@ pub struct Upload {
 impl Upload {
     pub fn new() -> Upload {
         Upload {
+            asked: Instant::now(),
             file: None,
             name: String::new(),
             kind: OTHER,
@@ -92,6 +98,18 @@ fn kind_of(name: &str) -> usize {
         &["tariff", "price", "epex"],
     ];
     words.iter().position(|words| has(words)).unwrap_or(OTHER)
+}
+
+/// Writes the file `to`, which is there as a whole or stays what it was.
+fn write_whole(to: &Path, what: &[u8]) -> io::Result<()> {
+    let part = to.with_file_name(format!(".{}", unheard_of()));
+    let mut file = File::create_new(&part)?;
+    let written = file.write_all(what).and_then(|()| fs::rename(&part, to));
+    if written.is_err() {
+        // The first error is the one to tell.
+        let _ = fs::remove_file(&part);
+    }
+    written
 }
 
 #[derive(Default)]
@@ -262,8 +280,12 @@ impl App {
     fn save_dataset(&mut self, id: i64, to: PathBuf) {
         self.datasets.saving = Some(id);
         let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        self.work_anywhere(
-            move |api| api.download(id, &to),
+        self.carry(
+            move |api| {
+                let file = api.download(id)?;
+                write_whole(&to, &file)
+                    .map_err(|why| ApiError::Refused(format!("The file can't be written: {why}.")))
+            },
             move |s, a, answer| {
                 s.datasets.saving.take_if(|saving| *saving == id);
                 s.toasts.push(match answer {
@@ -277,17 +299,34 @@ impl App {
         );
     }
 
-    /// Shows a dataset that was just made.
-    pub fn take_dataset(&mut self, made: Dataset) {
-        let id = made.id;
-        if let Loaded::Ready(all) = &mut self.datasets.all {
+    /// Puts a dataset that was just made in the list, when that is shown.
+    pub fn list_dataset(&mut self, made: Dataset) {
+        if self.screen != Screen::Datasets {
+            return;
+        }
+        let x = &mut self.datasets;
+        if let Loaded::Ready(all) = &mut x.all
+            && all.iter().all(|d| d.id != made.id)
+        {
             all.insert(0, made);
         }
         // The list that is on its way can be without it.
-        if self.datasets.reading || !matches!(self.datasets.all, Loaded::Ready(_)) {
+        if x.reading || !matches!(x.all, Loaded::Ready(_)) {
             self.read_datasets();
         }
-        self.look_at_dataset(id);
+    }
+
+    /// Says what came of an upload that the person did not wait for.
+    pub fn uploaded(&mut self, a: &mut Act, name: &str, answer: Result<Dataset, ApiError>) {
+        let said = match answer {
+            Ok(made) => {
+                self.list_dataset(made);
+                Toast::new(Tone::Success, format!("{name} is in the list.")).title("File uploaded")
+            }
+            Err(ApiError::SignedOut) => return self.session_ended(a),
+            Err(why) => Toast::new(Tone::Danger, why.to_string()).title(name),
+        };
+        self.toasts.push(said);
     }
 
     /// Takes one that the backend has no more out of the list.
@@ -319,6 +358,24 @@ mod tests {
             "category": kind, "file_size_bytes": 10, "row_count": rows, "metadata_": null,
             "created_at": "2026-12-05T10:00:00" }))
         .unwrap()
+    }
+
+    #[test]
+    fn two_files_that_are_saved_in_one_place_at_once_do_not_mix() {
+        let folder = std::env::temp_dir().join(unheard_of());
+        fs::create_dir(&folder).unwrap();
+        let to = folder.join("mine.csv");
+        let files = [vec![b'a'; 1 << 20], vec![b'b'; 1 << 20]];
+        for _ in 0..20 {
+            std::thread::scope(|scope| {
+                for file in &files {
+                    scope.spawn(|| write_whole(&to, file).unwrap());
+                }
+            });
+            assert!(files.contains(&fs::read(&to).unwrap()));
+        }
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

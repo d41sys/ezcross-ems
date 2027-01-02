@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use weft::prelude::*;
@@ -15,7 +16,7 @@ use crate::datasets::Datasets;
 use crate::details::{Address, Edit, Panel};
 use crate::diagram::{Diagram, Refusal, building_of};
 use crate::experiments::Experiments;
-use crate::manage::{Question, Target};
+use crate::manage::{Question, Target, Task};
 use crate::map::{Hit, Site, SiteMap, Stage};
 use crate::places::{Geocoder, NOMINATIM, Place};
 use crate::schedules::Schedules;
@@ -274,6 +275,8 @@ pub struct App {
     visit: u64,
     /// Grows when a session ends.
     session: u64,
+    /// Each thread that sends or saves a file has a copy, for as long as it does.
+    files: Arc<()>,
 }
 
 /// A building of the site as a place to go to.
@@ -315,6 +318,7 @@ impl App {
             owner: String::new(),
             visit: 0,
             session: 0,
+            files: Arc::default(),
         }
     }
 
@@ -370,6 +374,37 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Like `work_anywhere`, to send or save a file: the app asks before it ends without it.
+    pub fn carry<T: Send + 'static>(
+        &self,
+        ask: impl FnOnce(&Api) -> T + Send + 'static,
+        then: impl FnOnce(&mut App, &mut Act, T) + Send + 'static,
+    ) {
+        let file = self.files.clone();
+        self.work_anywhere(
+            move |api| {
+                let _file = file;
+                ask(api)
+            },
+            |s, a, answer| {
+                if !s.has_files() {
+                    s.question.take_if(|q| matches!(q.task, Task::Stop { .. }));
+                }
+                then(s, a, answer);
+            },
+        );
+    }
+
+    /// A file is being sent or saved.
+    fn has_files(&self) -> bool {
+        Arc::strong_count(&self.files) > 1
+    }
+
+    /// The app may end without the files that are sent or saved now.
+    pub fn forget_files(&mut self) {
+        self.files = Arc::default();
     }
 
     fn go(&mut self, to: Screen) {
@@ -897,6 +932,10 @@ impl App {
         let form = self.editor.as_mut().and_then(|e| e.experiments.form.as_mut());
         if let Some(form) = form.filter(|form| form.sending) {
             form.leaving = Some(to);
+            return false;
+        }
+        if matches!(to, Leave::Close | Leave::Quit) && self.has_files() {
+            self.ask_to_stop(to);
             return false;
         }
         // After a session ended the diagram waits for the next one, and can not be saved now.
