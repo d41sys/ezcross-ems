@@ -19,8 +19,15 @@ from app.core.database import get_db
 from app.main import app
 from app.models.experiment import Experiment, ExperimentStatus
 from app.models.experiment_schedule import ExperimentSchedule
-from app.repositories.experiment_repository import update_experiment_status
+from app.repositories.experiment_repository import (
+    RunTakenError,
+    set_experiment_task,
+    take_experiment,
+    update_experiment_results,
+    update_experiment_status,
+)
 from app.schemas.job import JobKind, JobResponse, JobStatus, JobTrigger
+from app.services.experiment_runner import run_experiment
 from app.services.job_service import (
     JobService,
     create_in_memory_job_service,
@@ -595,6 +602,93 @@ async def test_run_now_makes_one_run_and_leaves_the_next_usual_time(
 
 
 @pytest.mark.asyncio
+async def test_a_retry_gives_the_run_to_one_worker(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    client, service, dispatched, _ = job_env
+    _, headers = await _register_user(client, "retry")
+    made = await client.post(
+        "/api/v1/schedules",
+        headers=headers,
+        json={
+            "name": "Morning",
+            "cron_expression": "0 6 * * *",
+            "template_config": {"service": "forecasting"},
+        },
+    )
+    url = f"/api/v1/schedules/{made.json()['id']}"
+    first = (await client.post(f"{url}/trigger", headers=headers)).json()
+    run_id = first["target_id"]
+    async with TestSession() as db:
+        # What the worker of the first job has in hand.
+        in_hand = await db.get(Experiment, run_id)
+        assert in_hand is not None
+        take_experiment(in_hand, first["job_id"])
+        await update_experiment_status(db, in_hand, ExperimentStatus.RUNNING)
+        await client.post(f"/api/v1/jobs/{first['job_id']}/cancel", headers=headers)
+
+        retry = f"/api/v1/jobs/{first['job_id']}/retry"
+        answers = await asyncio.gather(
+            *(client.post(retry, headers=headers) for _ in range(3))
+        )
+        assert sorted(answer.status_code for answer in answers) == [201, 409, 409]
+        assert len(dispatched) == 2
+
+        # It comes back from a long calculation, and writes nothing over the other one.
+        with pytest.raises(RunTakenError):
+            await update_experiment_results(db, in_hand, {"metrics": {}})
+    second = next(a.json()["job"] for a in answers if a.status_code == 201)
+    async with TestSession() as db:
+        run = await db.get(Experiment, run_id)
+        assert run is not None
+        assert (run.status, run.task_id) == (ExperimentStatus.QUEUED, second["job_id"])
+        assert (run.results, run.progress_pct) == (None, 0)
+        with pytest.raises(RunTakenError):
+            await run_experiment(run_id, db, task_id=first["job_id"])
+
+    # Another run of the schedule is under way: a retry waits for it, as "Run now" does.
+    await client.post(f"/api/v1/jobs/{second['job_id']}/cancel", headers=headers)
+    other = await client.post(f"{url}/trigger", headers=headers)
+    assert other.status_code == 201
+    retry = f"/api/v1/jobs/{second['job_id']}/retry"
+    assert (await client.post(retry, headers=headers)).status_code == 409
+    await client.post(f"/api/v1/jobs/{other.json()['job_id']}/cancel", headers=headers)
+
+    # No worker can be reached: that is said, and it can be tried again.
+    service._dispatcher = lambda _job: None
+    lost = (await client.post(retry, headers=headers)).json()["job"]
+    assert lost["status"] == "failed" and "worker" in lost["error"]
+    runs = (await client.get(url, headers=headers)).json()["recent_runs"]
+    assert {run["id"]: run["status"] for run in runs}[run_id] == "failed"
+    service._dispatcher = lambda job: job.job_id
+    again = await client.post(f"/api/v1/jobs/{lost['job_id']}/retry", headers=headers)
+    assert again.json()["job"]["status"] == "queued"
+
+
+@pytest.mark.asyncio
+async def test_a_worker_that_is_faster_than_the_answer_keeps_its_status(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    client, _, _, _ = job_env
+    _, headers = await _register_user(client, "fast")
+    made = await client.post(
+        "/api/v1/schedules",
+        headers=headers,
+        json={"name": "Fast", "interval_seconds": 3600, "template_config": {}},
+    )
+    url = f"/api/v1/schedules/{made.json()['id']}/trigger"
+    run_id = (await client.post(url, headers=headers)).json()["target_id"]
+    async with TestSession() as db, TestSession() as worker:
+        run = await db.get(Experiment, run_id)
+        fast = await worker.get(Experiment, run_id)
+        assert run is not None and fast is not None
+        await update_experiment_status(worker, fast, ExperimentStatus.RUNNING)
+        await update_experiment_status(worker, fast, ExperimentStatus.COMPLETED)
+        run = await set_experiment_task(db, run, "celery-1")
+        assert (run.status, run.task_id) == (ExperimentStatus.COMPLETED, "celery-1")
+
+
+@pytest.mark.asyncio
 async def test_resuming_a_schedule_does_not_make_up_for_the_pause(
     job_env: tuple[AsyncClient, JobService, list[str], list[str]],
 ) -> None:
@@ -829,11 +923,17 @@ async def test_start_job_enforces_target_id_and_schedule_id_ownership(
         {"kind": "simulation", "target_id": sim_id},
         {"kind": "optimization", "target_id": sim_id},
         {"kind": "environment_run", "target_id": run_id},
-        {"kind": "experiment", "target_id": exp_id},
+        {"kind": "scheduled", "schedule_id": schedule_a_id},
         {"kind": "scheduled", "target_id": exp_id, "schedule_id": schedule_a_id},
     ):
         resp = await client.post("/api/v1/jobs", headers=headers_a, json=body)
         assert resp.status_code == 201, f"Expected 201 for {body}, got {resp.text}"
+    again = await client.post(
+        "/api/v1/jobs",
+        headers=headers_a,
+        json={"kind": "forecast", "target_id": exp_id},
+    )
+    assert again.status_code == 409, "it has a worker already"
 
     assert len(dispatched) == 5
 

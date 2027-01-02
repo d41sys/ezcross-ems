@@ -15,6 +15,7 @@ from app.models.enums import ExperimentStatus
 from app.repositories.environment import get_environment
 from app.repositories.experiment_repository import (
     create_experiment,
+    set_experiment_task,
     update_experiment_status,
 )
 from app.services.engine_registry import list_engines
@@ -114,9 +115,7 @@ async def create_and_enqueue(
         await db.commit()
         raise RuntimeError(f"Failed to enqueue experiment: {exc}") from exc
 
-    exp = await update_experiment_status(
-        db, exp, ExperimentStatus.QUEUED, task_id=task_id
-    )
+    exp = await set_experiment_task(db, exp, task_id)
     await db.commit()
 
     return {

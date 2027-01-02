@@ -42,13 +42,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.dataset import Dataset
-from app.models.enums import DatasetCategory, ExperimentStatus, FileType
+from app.models.enums import DatasetCategory, FileType
 from app.models.experiment import Experiment
 from app.models.experiment_schedule import ExperimentSchedule
 from app.models.forecast_task import ForecastTask
 from app.repositories.experiment_repository import (
     create_experiment,
-    update_experiment_status,
+    set_experiment_task,
 )
 from app.schemas.forecast_task import (
     DEFAULT_FEATURE_PACKS,
@@ -931,10 +931,12 @@ def _innova_m1_settings(
     }
 
 
-async def run_forecast_task(
+async def create_forecast_run(
     db: AsyncSession,
     task_id: int,
     user_id: int,
+    *,
+    source_schedule_id: int | None = None,
 ) -> Experiment:
     """Validate task configuration and create an executable forecasting Experiment.
 
@@ -1212,19 +1214,19 @@ async def run_forecast_task(
         forecast_task_id=task.id,
         forecast_type=task.forecast_type,
         forecast_run_config=forecast_run_config,
-    )
-
-    celery_result = run_experiment_task.delay(exp.id)
-    exp = await update_experiment_status(
-        db,
-        exp,
-        ExperimentStatus.QUEUED,
-        task_id=str(celery_result.id),
+        source_schedule_id=source_schedule_id,
     )
     task.latest_experiment_id = exp.id
     await db.commit()
     await db.refresh(exp)
     return exp
+
+
+async def run_forecast_task(db: AsyncSession, task_id: int, user_id: int) -> Experiment:
+    """Run a forecast task as it is set now."""
+    exp = await create_forecast_run(db, task_id, user_id)
+    celery_result = run_experiment_task.delay(exp.id)
+    return await set_experiment_task(db, exp, str(celery_result.id))
 
 
 def get_model_catalog(forecast_type: str) -> dict[str, Any]:

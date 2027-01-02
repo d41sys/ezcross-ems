@@ -272,22 +272,54 @@ async def cancel_experiment_under_way(db: AsyncSession, experiment_id: int) -> N
     await db.commit()
 
 
-async def requeue_experiment(db: AsyncSession, experiment_id: int) -> None:
-    """Let a run that failed or was cancelled wait for a worker again."""
-    await db.execute(
-        update(Experiment)
-        .where(
-            Experiment.id == experiment_id,
-            Experiment.status.in_(
-                [ExperimentStatus.FAILED, ExperimentStatus.CANCELLED]
-            ),
+async def hand_over_experiment(
+    db: AsyncSession, experiment_id: int, task_id: str, *, again: bool
+) -> bool:
+    """Name the task of a run before a worker can have it. Of two callers one gets it.
+
+    With ``again`` it has to be over without results, else waiting without a task.
+    """
+    free = (
+        (Experiment.status.in_([ExperimentStatus.FAILED, ExperimentStatus.CANCELLED]),)
+        if again
+        else (
+            Experiment.status == ExperimentStatus.QUEUED,
+            Experiment.task_id.is_(None),
         )
+    )
+    result = await db.execute(
+        update(Experiment)
+        .where(Experiment.id == experiment_id, *free)
         .values(
             status=ExperimentStatus.QUEUED,
+            task_id=task_id,
+            started_at=None,
             completed_at=None,
             duration_sec=None,
             error_message=None,
             progress_pct=0,
+        )
+        .returning(Experiment.id)
+    )
+    handed = result.scalar_one_or_none() is not None
+    await db.commit()
+    return handed
+
+
+async def fail_waiting_experiment(
+    db: AsyncSession, experiment_id: int, error_message: str
+) -> None:
+    """Fail a run that no worker knows of: it would wait for ever."""
+    await db.execute(
+        update(Experiment)
+        .where(
+            Experiment.id == experiment_id,
+            Experiment.status == ExperimentStatus.QUEUED,
+        )
+        .values(
+            status=ExperimentStatus.FAILED,
+            completed_at=datetime.now(UTC),
+            error_message=error_message,
         )
     )
     await db.commit()
@@ -313,12 +345,46 @@ async def count_experiments(db: AsyncSession, created_by: int) -> int:
     return int(result.scalar_one() or 0)
 
 
+class RunTakenError(RuntimeError):
+    """The run was given to another worker."""
+
+
+def take_experiment(experiment: Experiment, task_id: str) -> None:
+    """Let the worker of ``task_id`` write to the run for as long as it is its own."""
+    if experiment.task_id not in (None, task_id):
+        raise RunTakenError
+    inspect(experiment).info["task_id"] = task_id
+
+
+async def _lock_run(db: AsyncSession, experiment: Experiment) -> None:
+    """Lock the run and read its status anew. A worker that it was taken from stops."""
+    state = inspect(experiment)
+    if not state.persistent:
+        return
+    await db.refresh(
+        experiment, attribute_names=["status", "task_id"], with_for_update=True
+    )
+    own = state.info.get("task_id")
+    if own is not None and experiment.task_id not in (None, own):
+        await db.rollback()
+        raise RunTakenError
+
+
+async def set_experiment_task(
+    db: AsyncSession, experiment: Experiment, task_id: str
+) -> Experiment:
+    """Keep the task of a run. The worker can be further already: its status stays."""
+    experiment.task_id = task_id
+    await db.commit()
+    await db.refresh(experiment)
+    return experiment
+
+
 async def update_experiment_status(
     db: AsyncSession,
     experiment: Experiment,
     status: ExperimentStatus,
     *,
-    task_id: str | None = None,
     started_at: datetime | None = None,
     completed_at: datetime | None = None,
     duration_sec: float | None = None,
@@ -327,23 +393,21 @@ async def update_experiment_status(
     # A cancel request may have landed since this row was loaded (the runner holds
     # one Experiment object for the whole run). Re-read the status under a row lock
     # so a late COMPLETED/FAILED write never overwrites CANCELLED.
-    if inspect(experiment).persistent:
-        await db.refresh(experiment, attribute_names=["status"], with_for_update=True)
-        if (
-            experiment.status == ExperimentStatus.CANCELLED
-            and status != ExperimentStatus.CANCELLED
-        ):
-            if experiment.completed_at is None:
-                experiment.completed_at = completed_at or datetime.now(UTC)
-            await db.commit()
-            await db.refresh(experiment)
-            return experiment
+    await _lock_run(db, experiment)
+    if (
+        inspect(experiment).persistent
+        and experiment.status == ExperimentStatus.CANCELLED
+        and status != ExperimentStatus.CANCELLED
+    ):
+        if experiment.completed_at is None:
+            experiment.completed_at = completed_at or datetime.now(UTC)
+        await db.commit()
+        await db.refresh(experiment)
+        return experiment
 
     validate_status_transition(experiment.status, status)
 
     experiment.status = status
-    if task_id is not None:
-        experiment.task_id = task_id
     if started_at is not None:
         experiment.started_at = started_at
     if completed_at is not None:
@@ -363,6 +427,7 @@ async def update_experiment_progress(
     progress_pct: int,
     log_entry: str | None = None,
 ) -> Experiment:
+    await _lock_run(db, experiment)
     experiment.progress_pct = _clamp_progress(progress_pct)
     if log_entry is not None:
         existing_logs = list(experiment.logs or [])
@@ -379,6 +444,7 @@ async def update_experiment_results(
     results: dict[str, Any],
     progress_pct: int = 100,
 ) -> Experiment:
+    await _lock_run(db, experiment)
     experiment.results = results
     experiment.progress_pct = _clamp_progress(progress_pct)
     await db.commit()

@@ -38,7 +38,9 @@ from app.repositories.building_timeseries import get_newest_building_profiles
 from app.repositories.dataset_repository import get_by_id as get_dataset_by_id
 from app.repositories.environment import get_environment
 from app.repositories.experiment_repository import (
+    RunTakenError,
     get_experiment,
+    take_experiment,
     update_experiment_progress,
     update_experiment_results,
     update_experiment_status,
@@ -1048,11 +1050,14 @@ async def _run_innova_m1(
     )
 
 
-async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
+async def run_experiment(
+    experiment_id: int, db: AsyncSession, *, task_id: str | None = None
+) -> None:
     """Run an experiment end-to-end and persist results.
 
     Raises:
         RuntimeError: If ezcross-engine is not installed.
+        RunTakenError: If the run was given to a worker with another ``task_id``.
         ValueError:   For any missing entity reference.
         Exception:    Re-raised after FAILED status is written to the DB.
     """
@@ -1066,6 +1071,8 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
         exp = await get_experiment(db, experiment_id)
         if exp is None:
             raise ValueError(f"Experiment {experiment_id} not found")
+        if task_id is not None:
+            take_experiment(exp, task_id)
 
         if (
             exp.status == ExperimentStatus.CANCELLED
@@ -1760,6 +1767,8 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
             duration_sec,
         )
 
+    except RunTakenError:
+        raise
     except Exception as exc:
         completed_at = datetime.now(UTC)
         duration_sec = (completed_at - started_at).total_seconds()

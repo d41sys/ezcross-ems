@@ -38,7 +38,7 @@ from app.repositories.experiment_repository import (
     get_experiment,
     list_experiments,
     rename_experiment,
-    update_experiment_status,
+    set_experiment_task,
 )
 from app.schemas._validators import STRICT_REQUEST_CONFIG, FiniteJsonDict
 from app.services.engine_registry import list_engines
@@ -593,12 +593,7 @@ async def create_experiment_endpoint(
     )
 
     result = run_experiment_task.delay(exp.id)
-    exp = await update_experiment_status(
-        db,
-        exp,
-        ExperimentStatus.QUEUED,
-        task_id=str(result.id),
-    )
+    exp = await set_experiment_task(db, exp, str(result.id))
 
     logger.info("Experiment %d created and enqueued (user %d)", exp.id, current_user.id)
     return ExperimentOut.from_orm_model(exp)
@@ -854,9 +849,7 @@ async def clone_experiment_endpoint(
     )
 
     result = run_experiment_task.delay(clone.id)
-    clone = await update_experiment_status(
-        db, clone, ExperimentStatus.QUEUED, task_id=str(result.id)
-    )
+    clone = await set_experiment_task(db, clone, str(result.id))
     logger.info(
         "Experiment %d cloned to %d (user %d)",
         experiment_id,

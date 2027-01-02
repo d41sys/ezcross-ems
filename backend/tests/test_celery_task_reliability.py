@@ -82,6 +82,7 @@ class _FakeRecord:
     started_at: datetime | None = None
     completed_at: datetime | None = None
     duration_sec: float | None = None
+    task_id: str | None = None
 
 
 class _StubEngine:
@@ -445,7 +446,7 @@ def test_experiment_task_happy_path(
 ) -> None:
     called_ids: list[int] = []
 
-    async def fake_run_experiment(experiment_id: int, db: Any) -> None:
+    async def fake_run_experiment(experiment_id: int, db: Any, **_: Any) -> None:
         called_ids.append(experiment_id)
 
     monkeypatch.setattr(experiment_runner, "run_experiment", fake_run_experiment)
@@ -474,7 +475,7 @@ def test_experiment_task_fallback_marks_failed_on_crash(
         started_at=datetime.now(UTC) - timedelta(seconds=12),
     )
 
-    async def crashing_runner(experiment_id: int, db: Any) -> None:
+    async def crashing_runner(experiment_id: int, db: Any, **_: Any) -> None:
         raise exc_factory()
 
     async def fake_get(db: Any, experiment_id: int) -> _FakeRecord:
@@ -529,7 +530,7 @@ def test_experiment_task_fallback_is_idempotent_on_terminal_row(
     record = _FakeRecord(id=17, status=terminal_status, error_message="kept")
     update_called = False
 
-    async def crashing_runner(experiment_id: int, db: Any) -> None:
+    async def crashing_runner(experiment_id: int, db: Any, **_: Any) -> None:
         raise RuntimeError("post-run crash")
 
     async def fake_get(db: Any, experiment_id: int) -> _FakeRecord:
@@ -563,7 +564,7 @@ def test_experiment_task_double_fault_and_truncation(
     long_error = "E" * 3500
     record = _FakeRecord(id=17, status=ExperimentStatus.QUEUED)
 
-    async def crashing_runner(experiment_id: int, db: Any) -> None:
+    async def crashing_runner(experiment_id: int, db: Any, **_: Any) -> None:
         raise RuntimeError(long_error)
 
     async def fake_get(db: Any, experiment_id: int) -> _FakeRecord:
