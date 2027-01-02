@@ -23,6 +23,8 @@ mod map;
 mod map_screen;
 mod panel;
 mod places;
+mod schedules;
+mod schedules_screen;
 mod screens;
 mod shapes;
 mod shell;

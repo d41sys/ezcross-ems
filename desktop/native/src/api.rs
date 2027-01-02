@@ -208,6 +208,43 @@ pub struct Preview {
     pub rows: Vec<Vec<String>>,
 }
 
+/// Runs that are made again and again.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Schedule {
+    pub id: i64,
+    pub name: String,
+    /// What is run.
+    #[serde(rename = "template_config")]
+    pub template: Value,
+    /// In UTC.
+    #[serde(rename = "cron_expression")]
+    pub cron: Option<String>,
+    pub interval_seconds: Option<u64>,
+    pub enabled: bool,
+    /// In seconds since 1970. One that is paused keeps the time it had.
+    #[serde(default, deserialize_with = "maybe_moment")]
+    pub next_run_at: Option<i64>,
+    /// The newest first, no more than eight.
+    #[serde(rename = "recent_runs", default)]
+    pub runs: Vec<Run>,
+}
+
+/// A run that a schedule made.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Run {
+    pub id: i64,
+    pub status: String,
+    #[serde(default, deserialize_with = "maybe_moment")]
+    pub created_at: Option<i64>,
+    pub duration_sec: Option<f64>,
+    pub metrics: Option<Value>,
+    pub error_message: Option<String>,
+}
+
+fn maybe_moment<'de, D: Deserializer<'de>>(stamp: D) -> Result<Option<i64>, D::Error> {
+    Ok(Option::<String>::deserialize(stamp)?.and_then(|stamp| activity::moment(&stamp)))
+}
+
 /// `words` as they are written in an address.
 pub fn quoted(words: &str) -> String {
     let mut out = String::with_capacity(words.len());
@@ -683,6 +720,20 @@ impl Api {
     /// Refused while something uses it.
     pub fn remove_dataset(&self, id: i64) -> Result<(), ApiError> {
         self.remove("Dataset", &format!("/datasets/{id}"))
+    }
+
+    pub fn schedules(&self) -> Result<Vec<Schedule>, ApiError> {
+        self.call(Method::GET, "/schedules", None)
+    }
+
+    /// Pauses a schedule, or lets it run again. The answer is without its runs.
+    pub fn enable_schedule(&self, id: i64, on: bool) -> Result<Schedule, ApiError> {
+        self.call(Method::PATCH, &format!("/schedules/{id}"), Some(&json!({ "enabled": on })))
+    }
+
+    /// Deletes a schedule. Its runs stay.
+    pub fn remove_schedule(&self, id: i64) -> Result<(), ApiError> {
+        self.remove("Schedule", &format!("/schedules/{id}"))
     }
 
     pub fn results(&self, experiment: i64) -> Result<Results, ApiError> {

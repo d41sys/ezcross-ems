@@ -3,7 +3,7 @@
 use weft::Size;
 use weft::motion::Motion;
 use weft::prelude::*;
-use weft_kit::{Button, EmptyState, Fade, FadeEdge, InputSize, Select, Spinner, TextInput};
+use weft_kit::{Button, EmptyState, Fade, FadeEdge, Spinner};
 
 use crate::api::{Dataset, Preview};
 use crate::app::{App, Loaded};
@@ -12,7 +12,7 @@ use crate::experiments_screen::instead;
 use crate::icons::art;
 use crate::screens::day;
 use crate::shell;
-use crate::ui::{self, Figure, GAP, Mark, NEAR, PART, Tint};
+use crate::ui::{self, Figure, Mark, NEAR, PART, Tint};
 
 /// A column of the first rows, and how many of them are shown.
 const COLUMN: f32 = 148.0;
@@ -78,70 +78,30 @@ fn list(x: &Datasets, cx: &Cx) -> Vec<El<App>> {
     vec![head, card.child(choosers(x, found.len(), cx)).child(ui::across(cx)).child(body)]
 }
 
-fn chooser(
-    which: Chooser,
-    x: &Datasets,
-    names: impl Iterator<Item = &'static str>,
-    at: usize,
-    cx: &Cx,
-    choose: impl Fn(&mut Datasets, usize) + 'static,
-) -> El<App> {
-    let open = x.open == Some(which);
-    let (key, said) = match which {
-        Chooser::Kind => ("dataset-kind", "Type"),
-        Chooser::Order => ("dataset-order", "Order"),
-    };
-    ui::select(cx.theme().text.xs.size, open, cx, |cx| {
-        let mut select = Select::new(key, said)
-            .selected(Some(at))
-            .open(open)
-            .on_open(move |s: &mut App, open| s.datasets.open = open.then_some(which))
-            .on_choose(move |s: &mut App, at| choose(&mut s.datasets, at));
-        for name in names {
-            select = select.option(name);
-        }
-        select.build(cx)
-    })
-    .w(128.0)
-    .shrink(1.0)
-}
-
 fn choosers(x: &Datasets, found: usize, cx: &Cx) -> El<App> {
-    let kinds = chooser(
-        Chooser::Kind,
-        x,
-        ["All types"].into_iter().chain(KINDS.iter().map(|(_, name)| *name)),
-        x.kind.map_or(0, |at| at + 1),
-        cx,
-        |x, at| x.kind = at.checked_sub(1),
-    );
-    let orders = chooser(Chooser::Order, x, ORDERS.into_iter(), x.order, cx, |x, at| x.order = at);
-    let search = ui::search("find-dataset", cx, |cx| {
-        TextInput::new("find-dataset", "Search datasets", x.words.as_str())
-            .placeholder("Search")
-            .size(InputSize::Small)
-            .leading_icon(Builtin::Search)
-            .clearable(true)
-            .on_change(|s: &mut App, _, words| s.datasets.words = words)
-            .build(cx)
-            .pad_end(1.0)
-    });
-    let count = match &x.all {
-        Loaded::Ready(_) => Some(ui::count(found, cx)),
-        _ => None,
+    let open = |which| move |s: &mut App, open: bool| s.datasets.open = open.then_some(which);
+    let kinds = ui::Picker {
+        key: "dataset-kind",
+        name: "Type",
+        names: ["All types"].into_iter().chain(KINDS.iter().map(|(_, name)| *name)).collect(),
+        at: x.kind.map_or(0, |at| at + 1),
+        open: x.open == Some(Chooser::Kind),
     };
-    row()
-        .w_full()
-        .pad(PART)
-        .pad_start(PART + 4.0)
-        .gap(GAP)
-        .align(Align::Center)
-        .child(ui::name("Files", cx))
-        .children(count)
-        .child(el().grow(1.0))
-        .child(kinds)
-        .child(orders)
-        .child(search.w(200.0).shrink(1.0))
+    let orders = ui::Picker {
+        key: "dataset-order",
+        name: "Order",
+        names: ORDERS.into(),
+        at: x.order,
+        open: x.open == Some(Chooser::Order),
+    };
+    let chosen_with = [
+        kinds.build(cx, open(Chooser::Kind), |s, at| s.datasets.kind = at.checked_sub(1)),
+        orders.build(cx, open(Chooser::Order), |s, at| s.datasets.order = at),
+        ui::find("find-dataset", "Search datasets", &x.words, cx, |s, _, words| {
+            s.datasets.words = words;
+        }),
+    ];
+    ui::list_head("Files", matches!(x.all, Loaded::Ready(_)).then_some(found), chosen_with, cx)
 }
 
 fn kind(d: &Dataset, cx: &Cx) -> El<App> {
@@ -180,64 +140,40 @@ fn rows(d: &Dataset, cx: &Cx) -> String {
 
 fn lines(found: &[&Dataset], cx: &Cx) -> El<App> {
     let t = cx.theme();
-    let line = || {
-        el().w_full()
-            .grid(vec![
-                Track::Fr(1.0),
-                Track::Px(116.0),
-                Track::Px(72.0),
-                Track::Px(72.0),
-                Track::Px(88.0),
-                Track::Px(14.0),
-            ])
-            .gap(PART)
-            .pad_xy(PART + 4.0, 0.0)
+    let wide = |px: f32| Track::Px(px);
+    let columns = ui::Columns {
+        tracks: vec![Track::Fr(1.0), wide(116.0), wide(72.0), wide(72.0), wide(88.0), wide(14.0)],
+        ends: 2,
     };
-    let cell = |what: El<App>| row().min_w(0.0).h(56.0).align(Align::Center).child(what);
-    let end = |what: El<App>| cell(what).justify(Justify::End);
-    let names =
-        ["Name", "Type", "Rows", "Size", "Added"].into_iter().enumerate().map(|(i, name)| {
-            let cell = row().h(36.0).align(Align::Center).child(ui::label(name, cx).max_lines(1));
-            if i > 1 { cell.justify(Justify::End) } else { cell }
-        });
-    let names = line().fill(t.colors.sunken).children(names).child(el());
     let lines = found.iter().flat_map(|d| {
         let id = d.id;
         let about = match (d.dates(), &d.description) {
             (Some((from, to)), _) => Some(format!("{} to {}", day(from), day(to))),
             (None, about) => about.clone(),
         };
-        let name = ui::name(d.name.clone(), cx)
-            .weight(t.text.weight.medium)
-            .w_full()
-            .max_lines(1)
-            .tooltip_when_cut();
-        let words = col().w_full().min_w(0.0).gap(3.0).child(name).children(
-            about.map(|about| ui::note(about, cx).w_full().max_lines(1).tooltip_when_cut()),
-        );
-        let arrow = icon(Builtin::ChevronRight).size(14.0).color(t.colors.text_muted).el();
-        let line = line()
-            .key(format!("dataset-{id}"))
-            .child(cell(words))
-            .child(cell(kind(d, cx)))
-            .child(end(ui::prose(rows(d, cx), cx).max_lines(1)))
-            .child(end(ui::prose(size(d.file_size_bytes, cx), cx).max_lines(1)))
-            .child(end(ui::note(day(&d.created_at), cx).max_lines(1)))
-            .child(cell(arrow));
+        let line = columns.line([
+            ui::named(&d.name, about, cx),
+            kind(d, cx),
+            ui::prose(rows(d, cx), cx).max_lines(1),
+            ui::prose(size(d.file_size_bytes, cx), cx).max_lines(1),
+            ui::note(day(&d.created_at), cx).max_lines(1),
+            icon(Builtin::ChevronRight).size(14.0).color(t.colors.text_muted).el(),
+        ]);
+        let line = line.key(format!("dataset-{id}"));
         let line = line.hover_fill(ui::wash(t)).animate(Motion::ease(0.12));
         let line =
             ui::pressable(line, &d.name, cx).on_press(move |s: &mut App| s.look_at_dataset(id));
         [ui::across(cx), line]
     });
     // The line above the names is the one below the choosers.
+    let names = columns.names(&["Name", "Type", "Rows", "Size", "Added"], cx);
     col().w_full().hover_group().child(names).children(lines)
 }
 
 fn chosen(x: &Datasets, room: f32, cx: &Cx) -> Vec<El<App>> {
     let back = ui::tool("all-datasets", "All datasets", Builtin::ArrowLeft, cx, |b| {
         b.on_press(|s: &mut App, _| s.datasets.chosen = None)
-    })
-    .border(1.0, cx.theme().colors.line);
+    });
     let Some(d) = x.chosen() else {
         let gone = EmptyState::new("dataset-gone", "This dataset is not there any more")
             .icon(Builtin::File)
@@ -253,12 +189,6 @@ fn chosen(x: &Datasets, room: f32, cx: &Cx) -> Vec<El<App>> {
         .child(kind(d, cx));
     let about = d.description.as_deref().filter(|words| !words.trim().is_empty());
     let about = about.map_or_else(|| format!("Added {}", day(&d.created_at)), str::to_string);
-    let words = col()
-        .grow(1.0)
-        .w(0.0)
-        .gap(3.0)
-        .child(named)
-        .child(ui::prose(about, cx).max_lines(1).tooltip_when_cut());
     let delete = Button::new("delete-dataset", "Delete")
         .icon(art("trash"))
         .on_press(|s: &mut App, _| s.ask_to_delete_dataset());
@@ -270,21 +200,8 @@ fn chosen(x: &Datasets, room: f32, cx: &Cx) -> Vec<El<App>> {
         figure("From", from),
         figure("To", to),
     ];
-    let head = ui::card(cx)
-        .w_full()
-        .shrink(0.0)
-        .pad_xy(16.0, 14.0)
-        .gap(PART)
-        .child(
-            row()
-                .w_full()
-                .align(Align::Center)
-                .gap(PART)
-                .child(back)
-                .child(words)
-                .child(ui::second_button(delete, cx)),
-        )
-        .child(ui::figures(figures, if room < 640.0 { 2 } else { 4 }, cx));
+    let figures = ui::figures(figures, if room < 640.0 { 2 } else { 4 }, cx);
+    let head = ui::head_of_one(back, named, about, [ui::second_button(delete, cx)], figures, cx);
 
     let id = d.id;
     let (said, body) = match &x.preview {

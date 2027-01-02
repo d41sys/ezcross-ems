@@ -95,15 +95,16 @@ pub enum Way {
     /// An environment, and the experiment in it.
     Environment(i64, Option<i64>),
     Dataset(i64),
+    Schedule(i64),
 }
 
-/// Where the thing that changed is shown. Forecasts, optimisations and schedules have no screen
-/// here.
+/// Where the thing that changed is shown. Forecasts and optimisations have no screen here.
 pub fn leads_to(change: &Change) -> Option<Way> {
     match change.object_type.as_str() {
         "environment" => Some(Way::Environment(change.environment_id?, None)),
         "simulation" => Some(Way::Environment(change.environment_id?, Some(change.object_id))),
         "dataset" => Some(Way::Dataset(change.object_id)),
+        "schedule" => Some(Way::Schedule(change.object_id)),
         _ => None,
     }
 }
@@ -177,6 +178,7 @@ impl App {
         }
         match to {
             Way::Dataset(dataset) => self.open_dataset(a, dataset),
+            Way::Schedule(schedule) => self.open_schedule(a, schedule),
             Way::Environment(environment, experiment) => {
                 self.activity.opening = Some(id.into());
                 self.open_at(environment, experiment);
@@ -189,9 +191,8 @@ impl App {
 fn by_day(changes: Vec<Change>, zone: impl Fn(i64) -> i64) -> Vec<Day> {
     let mut days: Vec<Day> = Vec::new();
     for change in changes {
-        let at = change.occurred_at + zone(change.occurred_at);
-        let (date, minute) = (at.div_euclid(DAY), at.rem_euclid(DAY) / 60);
-        let line = (format!("{:02}:{:02}", minute / 60, minute % 60), change);
+        let (date, clock) = on_clock(change.occurred_at, zone(change.occurred_at));
+        let line = (clock, change);
         match days.last_mut().filter(|day| day.date == date) {
             Some(day) => day.changes.push(line),
             None => days.push(Day { date, changes: vec![line] }),
@@ -208,9 +209,21 @@ pub fn zone(at: i64) -> i64 {
         .secondsFromGMTForDate(&NSDate::dateWithTimeIntervalSince1970(at as f64)) as i64
 }
 
+/// This second, since 1970.
+pub fn now() -> i64 {
+    NSDate::now().timeIntervalSince1970() as i64
+}
+
+/// The day and the time of `at` on a clock that is `ahead` seconds ahead of UTC.
+pub fn on_clock(at: i64, ahead: i64) -> (i64, String) {
+    let at = at + ahead;
+    let minute = at.rem_euclid(DAY) / 60;
+    (at.div_euclid(DAY), format!("{:02}:{:02}", minute / 60, minute % 60))
+}
+
 /// The day it is on this computer's clock.
 pub fn today() -> i64 {
-    let now = NSDate::now().timeIntervalSince1970() as i64;
+    let now = now();
     (now + zone(now)).div_euclid(DAY)
 }
 

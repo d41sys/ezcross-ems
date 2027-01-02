@@ -141,6 +141,10 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
             let words = "It is only deleted when no forecast, experiment or schedule uses it.";
             deleting("Delete dataset?", "Dataset", name, words.into(), cx)
         }
+        Task::DeleteSchedule { name, .. } => {
+            let words = "It makes no more runs. The runs it made are kept.";
+            deleting("Delete schedule?", "Schedule", name, words.into(), cx)
+        }
     };
     // A copy is made without the person: closing the dialog does not stop it.
     let close = if q.sending && !q.holds() { "Close" } else { "Cancel" };

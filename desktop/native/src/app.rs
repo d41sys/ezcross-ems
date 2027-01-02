@@ -18,6 +18,7 @@ use crate::experiments::Experiments;
 use crate::manage::{Question, Target};
 use crate::map::{Hit, Site, SiteMap, Stage};
 use crate::places::{Geocoder, NOMINATIM, Place};
+use crate::schedules::Schedules;
 use crate::shapes::{LonLat, point};
 
 const SERVICE: &str = "ezcross-ems";
@@ -33,6 +34,7 @@ pub enum Screen {
     Environments,
     Activity,
     Datasets,
+    Schedules,
     Diagram,
 }
 
@@ -71,6 +73,7 @@ pub enum Leave {
     Environments,
     Activity,
     Datasets,
+    Schedules,
     SignIn,
     Close,
     Quit,
@@ -253,6 +256,7 @@ pub struct App {
     pub kinds: Kinds,
     pub activity: Activity,
     pub datasets: Datasets,
+    pub schedules: Schedules,
     /// The menu of the person who is signed in is open.
     pub account: bool,
     /// The environment that is being opened.
@@ -301,6 +305,7 @@ impl App {
             kinds: Kinds::All,
             activity: Activity::default(),
             datasets: Datasets::default(),
+            schedules: Schedules::default(),
             account: false,
             opening: None,
             editor: None,
@@ -962,6 +967,10 @@ impl App {
             Leave::Datasets => {
                 self.go(Screen::Datasets);
                 self.show_datasets();
+            }
+            Leave::Schedules => {
+                self.go(Screen::Schedules);
+                self.show_schedules();
             }
             Leave::SignIn => {
                 a.credential_delete("session", SERVICE, &self.backend);

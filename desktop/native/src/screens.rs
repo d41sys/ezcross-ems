@@ -15,6 +15,7 @@ use crate::datasets_screen::datasets;
 use crate::editor_screen::editor;
 use crate::icons::art;
 use crate::manage_screen;
+use crate::schedules_screen::schedules;
 use crate::shell;
 use crate::ui::{self, Figure, GAP, Mark, PART, Tint};
 
@@ -25,6 +26,7 @@ pub fn view(s: &App, cx: &Cx) -> El<App> {
         Screen::Environments => shell::window(s, environments(s, cx), cx),
         Screen::Activity => shell::window(s, activity(s, cx), cx),
         Screen::Datasets => shell::window(s, datasets(s, cx), cx),
+        Screen::Schedules => shell::window(s, schedules(s, cx), cx),
         Screen::Diagram => match &s.editor {
             Some(e) => shell::window(s, editor(e, cx), cx),
             None => el(),

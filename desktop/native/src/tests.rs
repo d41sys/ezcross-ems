@@ -48,6 +48,7 @@ struct Backend {
     datasets: Vec<Value>,
     /// What uses every dataset.
     uses: Vec<Value>,
+    schedules: Vec<Value>,
 }
 
 type Shared = Arc<Mutex<Backend>>;
@@ -78,6 +79,9 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
     }
     if let Some(rest) = path.strip_prefix("/api/v1/datasets") {
         return dataset(b, method, rest);
+    }
+    if let Some(rest) = path.strip_prefix("/api/v1/schedules") {
+        return schedule(b, method, rest, body);
     }
     // The copy has the site of the original.
     let path = &path.replace("/environments/8", "/environments/7");
@@ -247,6 +251,24 @@ fn dataset(b: &mut Backend, method: &str, rest: &str) -> (u16, Value) {
     }
 }
 
+/// What is asked of the schedules: all of them, or `/3`.
+fn schedule(b: &mut Backend, method: &str, rest: &str, body: &Value) -> (u16, Value) {
+    let Some(id) = rest.strip_prefix('/').and_then(|id| id.parse::<i64>().ok()) else {
+        return (200, b.schedules.clone().into());
+    };
+    let Some(at) = b.schedules.iter().position(|d| d["id"] == id) else {
+        return (404, json!({ "detail": "Schedule not found" }));
+    };
+    if method == "DELETE" {
+        b.schedules.remove(at);
+        return (204, Value::Null);
+    }
+    b.schedules[at]["enabled"] = body["enabled"].clone();
+    let mut now = b.schedules[at].clone();
+    now["recent_runs"] = json!([]);
+    (200, now)
+}
+
 /// What is asked of one community: `3`, `3/buildings` or `3/buildings/1`.
 fn community(b: &mut Backend, method: &str, rest: &str, body: &Value) -> (u16, Value) {
     let mut ids = rest.split('/').filter_map(|part| part.parse::<i64>().ok());
@@ -357,6 +379,7 @@ fn start() -> (Shared, Runtime<App>) {
         asked: Vec::new(),
         datasets: Vec::new(),
         uses: Vec::new(),
+        schedules: Vec::new(),
     }));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
@@ -1967,4 +1990,120 @@ fn the_log_opens_a_dataset_and_says_when_it_is_gone() {
     };
     assert_eq!(open("change-dataset-1"), (Some(1), false));
     assert_eq!(open("change-dataset-9"), (None, true));
+}
+
+fn plan(id: i64, name: &str) -> Value {
+    json!({ "id": id, "owner_id": 1, "name": name, "template_config": { "service": "forecast" },
+        "cron_expression": "0 6 * * *", "interval_seconds": null, "enabled": true,
+        "next_run_at": "2026-12-06T06:00:00Z", "created_at": "2026-12-01T10:00:00Z",
+        "recent_runs": [{ "id": 40 + id, "status": "completed", "created_at": "",
+            "duration_sec": 3.5, "metrics": { "rmse": 0.5, "r2": null }, "error_message": null }] })
+}
+
+fn schedules_read(rt: &mut Runtime<App>) {
+    until(rt, |s| matches!(s.schedules.all, Loaded::Ready(_)) && !s.schedules.reading);
+}
+
+/// The name of each schedule, whether it is active, and how many runs are known of it.
+fn plans(s: &App) -> Vec<(&str, bool, usize)> {
+    s.schedules.found().iter().map(|d| (d.name.as_str(), d.enabled, d.runs.len())).collect()
+}
+
+#[test]
+fn a_schedule_is_paused_and_resumed_and_keeps_its_runs() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().schedules = vec![plan(2, "New"), plan(1, "Old")];
+    press(&mut rt, "schedules");
+    schedules_read(&mut rt);
+    press(&mut rt, "schedule-1");
+    for active in [false, true] {
+        press(&mut rt, "pause-schedule");
+        until(&mut rt, |s| s.schedules.changing.is_none());
+        assert_eq!(plans(rt.state()), [("New", true, 1), ("Old", active, 1)]);
+        assert_eq!(backend.lock().unwrap().schedules[1]["enabled"], active);
+    }
+}
+
+#[test]
+fn a_schedule_is_shown_as_the_backend_has_it_when_its_change_was_not_answered() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().schedules = vec![plan(1, "Old")];
+    rt.update(|s, a| s.open_schedule(a, 1));
+    schedules_read(&mut rt);
+    backend.lock().unwrap().silent = true;
+    rt.update(|s, _| s.pause_or_resume());
+    until(&mut rt, |s| s.schedules.changing.is_none());
+    schedules_read(&mut rt);
+    assert_eq!(plans(rt.state()), [("Old", false, 1)]);
+}
+
+#[test]
+fn a_paused_schedule_is_not_active_again_with_a_list_read_before() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().schedules = vec![plan(1, "Old")];
+    rt.update(|s, a| s.open_schedule(a, 1));
+    schedules_read(&mut rt);
+    backend.lock().unwrap().holds = Some("GET /api/v1/schedules");
+    rt.update(|s, _| s.read_schedules());
+    until(&mut rt, |_| backend.lock().unwrap().held == 1);
+    rt.update(|s, _| s.pause_or_resume());
+    until(&mut rt, |s| s.schedules.changing.is_none());
+    backend.lock().unwrap().holds = None;
+    schedules_read(&mut rt);
+    assert_eq!(plans(rt.state()), [("Old", false, 1)]);
+}
+
+#[test]
+fn a_schedule_is_deleted_also_when_it_is_gone_already() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().schedules = vec![plan(2, "New"), plan(1, "Old")];
+    rt.update(|s, a| s.open_schedule(a, 1));
+    schedules_read(&mut rt);
+    press(&mut rt, "delete-schedule");
+    answered(&mut rt);
+    assert!(rt.state().question.is_none());
+    assert_eq!(rt.state().schedules.chosen, None, "the list is shown again");
+    assert_eq!(plans(rt.state()), [("New", true, 1)]);
+
+    backend.lock().unwrap().schedules.clear();
+    press(&mut rt, "schedule-2");
+    press(&mut rt, "delete-schedule");
+    answered(&mut rt);
+    assert!(rt.state().question.is_none());
+    assert!(plans(rt.state()).is_empty());
+}
+
+#[test]
+fn schedules_that_could_not_be_read_are_read_again_and_end_with_the_session() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(500);
+    rt.update(|s, a| s.leave_when_saved(a, Leave::Schedules));
+    until(&mut rt, |s| matches!(s.schedules.all, Loaded::Failed(_)));
+    backend.lock().unwrap().refuses = None;
+    rt.update(|s, _| s.read_schedules());
+    schedules_read(&mut rt);
+    backend.lock().unwrap().refuses = Some(401);
+    rt.update(|s, _| s.read_schedules());
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+}
+
+#[test]
+fn the_log_opens_a_schedule_and_says_when_it_is_gone() {
+    let (backend, mut rt) = opened();
+    {
+        let mut b = backend.lock().unwrap();
+        b.changes = vec![change("schedule", 1), change("schedule", 9)];
+        b.schedules = vec![plan(1, "Old")];
+    }
+    let mut open = |key: &str| {
+        rt.update(|s, a| s.leave_when_saved(a, Leave::Activity));
+        log_read(&mut rt);
+        press(&mut rt, key);
+        schedules_read(&mut rt);
+        rt.frame();
+        let gone = rt.rect_of("schedule-gone").is_some();
+        (rt.state().schedules.chosen().map(|d| d.id), gone)
+    };
+    assert_eq!(open("change-schedule-1"), (Some(1), false));
+    assert_eq!(open("change-schedule-9"), (None, true));
 }
