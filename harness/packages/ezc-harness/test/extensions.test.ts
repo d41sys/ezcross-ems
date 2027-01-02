@@ -117,6 +117,24 @@ describe("budget extension", () => {
 		expect(scripted.remaining()).toBe(1);
 	});
 
+	it("each prompt has the whole budget, however long the chat is", async () => {
+		const scripted = scriptedModel([
+			{ calls: [{ name: "peek", arguments: {} }], tokens: { input: 300, output: 100 } },
+			{ text: "one", tokens: { input: 300, output: 100 } },
+			{ calls: [{ name: "peek", arguments: {} }], tokens: { input: 300, output: 100 } },
+			{ text: "two", tokens: { input: 300, output: 100 } },
+		]);
+		const session = await AgentSession.create({
+			model: scripted.model,
+			streamFn: scripted.streamFn,
+			sessionFile: tempSessionFile(),
+			tools: [echo("peek", "read")],
+			extensions: [budgetExtension({ maxTurns: 3, maxTokens: 1000 })],
+		});
+		expect(await session.prompt("first")).toBe("completed");
+		expect(await session.prompt("second")).toBe("completed");
+	});
+
 	it("a run that finishes inside the budget completes", async () => {
 		const scripted = scriptedModel([{ text: "hi" }]);
 		const session = await AgentSession.create({

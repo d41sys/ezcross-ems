@@ -54,5 +54,11 @@ export function budgetExtension(limits: BudgetLimits, usage?: BudgetUsage): Exte
 			pi.appendEntry("budget_exceeded", { reason, limits: { ...normalizedLimits }, usage: { ...state } });
 			ctx.stop(reason);
 		});
+		// The limits are of one run, and a chat is many.
+		pi.on("agent_end", () => {
+			state.turns = 0;
+			state.inputTokens = 0;
+			state.outputTokens = 0;
+		});
 	};
 }

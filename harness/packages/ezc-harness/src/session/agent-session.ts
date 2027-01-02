@@ -202,7 +202,10 @@ export class AgentSession {
 
 	/** Reopen a session file: transcript restored, new entries appended to the same file. */
 	static async resume(sessionFile: string, options: ResumeOptions): Promise<AgentSession> {
-		const log = SessionLog.open(sessionFile);
+		const log = SessionLog.open(sessionFile, {
+			recoverCorruptLines: true,
+			onCorruptLine: ({ line, reason }) => process.stderr.write(`[session-log] ${sessionFile}:${line} is left out: ${reason}\n`),
+		});
 		const restored = restoreSession(log);
 		if (restored.modelId !== options.model.id || restored.provider !== options.model.provider) {
 			log.appendModelChange(options.model.provider, options.model.id);
