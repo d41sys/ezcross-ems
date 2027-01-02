@@ -7,6 +7,7 @@ use weft_kit::{Banner, Board, BoardModel, BoardTool, Button, Dropdown, MenuOptio
 
 use crate::app::{App, Editor, Save, Tab};
 use crate::experiments_screen;
+use crate::export;
 use crate::icons::art;
 use crate::manage::Target;
 use crate::map::SiteMap;
@@ -79,6 +80,7 @@ pub fn editor(e: &Editor, filling: Filling, cx: &Cx) -> El<App> {
         .child(shell::rail(e, canvas.h, cx))
         .children(trouble(e, canvas, cx))
         .children(experiments_screen::dialog(e, cx).into_iter().flatten())
+        .children(export::dialog(e, cx).into_iter().flatten())
 }
 
 /// What floats on the diagram and on the map alike.

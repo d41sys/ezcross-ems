@@ -11,6 +11,7 @@ use weft_kit::{Toast, Tone};
 
 use crate::api::{ApiError, Dataset, Preview, unheard_of};
 use crate::app::{App, Leave, Loaded, Screen};
+use crate::export;
 use crate::manage::{LONGEST_NAME, Question, Task, cut};
 use crate::profiles;
 
@@ -108,7 +109,7 @@ fn kind_of(name: &str) -> usize {
 }
 
 /// Writes the file `to`, which is there as a whole or stays what it was.
-fn write_whole(to: &Path, what: &[u8]) -> io::Result<()> {
+pub fn write_whole(to: &Path, what: &[u8]) -> io::Result<()> {
     let part = to.with_file_name(format!(".{}", unheard_of()));
     let mut file = File::create_new(&part)?;
     let written = file.write_all(what).and_then(|()| fs::rename(&part, to));
@@ -276,6 +277,7 @@ impl App {
                 self.take_profile(file.clone());
             }
             (PanelKind::Open, files) => self.take_files(a, files),
+            (PanelKind::Save, [to, ..]) if choice.tag == export::PANEL => self.export(to.clone()),
             (PanelKind::Save, [to, ..]) => {
                 let id = choice.tag.parse().expect("a save panel is tagged with a dataset");
                 self.save_dataset(id, to.clone());

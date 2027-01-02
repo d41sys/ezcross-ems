@@ -353,7 +353,7 @@ pub fn quoted(words: &str) -> String {
 
 /// What a building took and gave, hour by hour in kW or day by day in kWh. All of them are as
 /// long.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Series {
     pub demand: Vec<f64>,
     pub solar: Vec<f64>,
@@ -365,7 +365,7 @@ pub struct Series {
 }
 
 /// What came of an experiment. It has no hours when only the totals were kept.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Results {
     pub hours: Series,
     pub days: Series,
@@ -918,6 +918,10 @@ impl Api {
     /// Deletes a schedule. Its runs stay.
     pub fn remove_schedule(&self, id: i64) -> Result<(), ApiError> {
         self.remove("Schedule", &format!("/schedules/{id}"))
+    }
+
+    pub fn remove_experiment(&self, id: i64) -> Result<(), ApiError> {
+        self.remove("Simulation", &format!("/simulations/{id}"))
     }
 
     pub fn results(&self, experiment: i64) -> Result<Results, ApiError> {

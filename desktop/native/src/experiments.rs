@@ -10,6 +10,8 @@ use weft_kit::NumberModel;
 
 use crate::api::{ApiError, Experiment, Results, Status};
 use crate::app::{App, Leave, Loaded, Screen, Tab};
+use crate::export::Export;
+use crate::manage::Task;
 use crate::map::Site;
 
 /// How long an experiment that is under way is left alone before it is asked about again, as in
@@ -126,6 +128,8 @@ const GRID_LIMIT: f64 = 100.0;
 
 /// A new experiment, as it is filled in.
 pub struct Form {
+    /// The one that is run again.
+    pub again: Option<Experiment>,
     /// Without one it is called what it is of.
     pub name: String,
     pub of: Option<Subject>,
@@ -145,13 +149,34 @@ pub struct Form {
 }
 
 impl Form {
+    pub fn hours(&self) -> usize {
+        let days = self.days.value() as usize;
+        match &self.again {
+            // It may have been of a part of a day.
+            Some(one) if one.horizon_hours.div_ceil(DAY) == days => one.horizon_hours,
+            _ => days * DAY,
+        }
+    }
+
     /// What an experiment of something of this name is called.
     pub fn called(&self, of: &str) -> String {
         match self.name.trim() {
-            "" => format!("{of}, {}", period(self.days.value() as usize * DAY)),
+            "" => format!("{of}, {}", period(self.hours())),
             name => name.into(),
         }
     }
+}
+
+/// What an experiment is called that is one of this name again: `Roof 2`, and after that `Roof 3`.
+fn another(name: &str, all: &[Experiment]) -> String {
+    let taken = |name: &str| all.iter().any(|one| one.name == name);
+    // `House 2` is a name of its own when there is no `House`.
+    let first = match name.rsplit_once(' ') {
+        Some((first, n)) if n.parse::<u32>().is_ok() && taken(first) => first,
+        _ => name,
+    };
+    let mut names = (2..).map(|n| format!("{first} {n}"));
+    names.find(|name| !taken(name)).unwrap_or_default()
 }
 
 /// `1 year`, `7 days`, `30 h`.
@@ -171,7 +196,7 @@ pub struct Experiments {
     pub lost: Option<String>,
     /// The one that is looked at, in place of the list.
     pub chosen: Option<i64>,
-    /// Those to be compared, in the order in which the person chose them.
+    /// Those to be compared or deleted, in the order in which the person chose them.
     pub picked: Vec<i64>,
     /// They are looked at side by side, in place of the list.
     pub comparing: bool,
@@ -182,6 +207,10 @@ pub struct Experiments {
     /// Of each finished one that was looked at.
     pub results: HashMap<i64, Loaded<Results>>,
     pub form: Option<Form>,
+    /// Of each that was run again here, the one before.
+    before: HashMap<i64, i64>,
+    /// The file that is being asked for.
+    pub export: Option<Export>,
     pub look: Look,
     /// What is under the pointer, counted from the first that is shown.
     pub hover: Option<usize>,
@@ -216,11 +245,32 @@ impl Experiments {
         self.picked.iter().position(|id| Some(*id) == self.base).unwrap_or(0)
     }
 
-    /// Takes one to be compared, or leaves it out.
+    /// The one before this, when both can be read.
+    pub fn before(&self, one: &Experiment) -> Option<&Experiment> {
+        let before = self.with_id(*self.before.get(&one.id)?)?;
+        let done = [one, before].iter().all(|one| one.status == Status::Completed);
+        done.then_some(before)
+    }
+
+    /// Takes one to be compared or deleted, or leaves it out.
     pub fn pick(&mut self, id: i64, on: bool) {
         self.picked.retain(|one| *one != id);
-        if on && self.picked.len() < MOST_COMPARED {
+        if on {
             self.picked.push(id);
+        }
+    }
+
+    /// Why those that are picked can't be compared, if they can't.
+    pub fn uncompared(&self) -> Option<&'static str> {
+        let picked = self.compared();
+        if picked.iter().any(|one| one.status != Status::Completed) {
+            return Some("Only completed ones can be compared");
+        }
+        match picked.len() {
+            0 => Some("Choose some to compare or delete"),
+            1 => Some("Choose one more to compare"),
+            2..=MOST_COMPARED => None,
+            _ => Some("Three at most can be compared"),
         }
     }
 
@@ -313,10 +363,21 @@ impl App {
     /// Puts those that are picked side by side.
     pub fn compare(&mut self) {
         self.experiments(|x| {
-            x.comparing = x.picked.len() > 1;
+            x.comparing = x.uncompared().is_none();
             x.hover = None;
         });
         self.read_results();
+    }
+
+    /// Puts the one that is looked at beside the one before.
+    pub fn compare_with_before(&mut self) {
+        self.experiments(|x| {
+            let Some(one) = x.chosen() else { return };
+            let Some(before) = x.before(one) else { return };
+            (x.picked, x.base) = (vec![before.id, one.id], None);
+            x.chosen = None;
+        });
+        self.compare();
     }
 
     /// Reads what came of the experiments that are looked at, where that is not known.
@@ -359,6 +420,7 @@ impl App {
         let of = e.chosen_building().map(Subject::Building);
         let of = of.or(Subject::all(&e.site).first().map(|(of, _)| *of));
         e.experiments.form = Some(Form {
+            again: None,
             name: String::new(),
             of,
             choosing: false,
@@ -370,6 +432,59 @@ impl App {
             error: None,
             leaving: None,
         });
+    }
+
+    /// Begins a new experiment that is like the one that is looked at.
+    pub fn run_again(&mut self) {
+        let Some(e) = &mut self.editor else { return };
+        let Some(one) = e.experiments.chosen().cloned() else { return };
+        let of = one.building_id.map(Subject::Building).or(one.lec_id.map(Subject::Community));
+        let of = of.filter(|of| Subject::all(&e.site).iter().any(|(one, _)| one == of));
+        let most = of.and_then(|of| of.transformer(&e.site));
+        let limit = one.power_contract_kw.or(most).unwrap_or(GRID_LIMIT);
+        e.experiments.form = Some(Form {
+            name: another(&one.name, e.experiments.all()),
+            of,
+            choosing: false,
+            solar: NumberModel::new(one.pv_factor.unwrap_or(1.0)),
+            battery: NumberModel::new(one.bess_factor.unwrap_or(1.0)),
+            days: NumberModel::new(one.horizon_hours.div_ceil(DAY) as f64),
+            limit: NumberModel::new(most.map_or(limit, |most| limit.min(most))),
+            sending: false,
+            error: None,
+            leaving: None,
+            again: Some(one),
+        });
+    }
+
+    /// Asks before the experiment that is looked at is deleted, or those that are picked.
+    pub fn ask_to_delete_experiments(&mut self) {
+        let asked = self.experiments(|x| {
+            let all = x.chosen().map_or_else(|| x.compared(), |one| vec![one]);
+            let (left, of): (Vec<&Experiment>, Vec<_>) =
+                all.into_iter().partition(|one| one.status.under_way());
+            Task::DeleteExperiments {
+                of: of.into_iter().map(|one| (one.id, one.name.clone())).collect(),
+                left: left.into_iter().map(|one| one.name.clone()).collect(),
+            }
+        });
+        if let Some(task) = asked {
+            self.ask_person(task);
+        }
+    }
+
+    /// Takes those that the backend has no more off the list.
+    pub fn forget_experiments(&mut self, gone: &[i64]) {
+        self.experiments(|x| {
+            if let Loaded::Ready(mut list) = std::mem::take(&mut x.list) {
+                list.retain(|one| !gone.contains(&one.id));
+                x.take(list);
+            }
+            x.results.retain(|id, _| !gone.contains(id));
+            x.chosen.take_if(|id| gone.contains(id));
+        });
+        // The list that is on its way can still have them.
+        self.load_experiments();
     }
 
     /// Makes the new experiment one of this. Its grid limit is that of the connection it has.
@@ -403,14 +518,17 @@ impl App {
         };
         let body = json!({ "name": name, key: subject,
             "pv_factor": form.solar.value(), "bess_factor": form.battery.value(),
-            "horizon_hours": form.days.value() as usize * DAY, "power_contract_kw": form.limit.value() });
+            "horizon_hours": form.hours(), "power_contract_kw": form.limit.value() });
         self.work(
             move |api| api.run_experiment(id, &body),
             |s, a, answer| {
                 let Some(x) = s.editor.as_mut().map(|e| &mut e.experiments) else { return };
                 match answer {
                     Ok(id) => {
-                        let leaving = x.form.take().and_then(|form| form.leaving);
+                        let form = x.form.take();
+                        let again = form.as_ref().and_then(|form| form.again.as_ref());
+                        x.before.extend(again.map(|one| (id, one.id)));
+                        let leaving = form.and_then(|form| form.leaving);
                         (x.chosen, x.comparing) = (Some(id), false);
                         x.show(Look::default());
                         s.show_experiments();
@@ -434,6 +552,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_is_counted_on_and_a_number_of_its_own_is_kept() {
+        let all = ["Roof", "Roof 2", "House 2"].map(|name| {
+            serde_json::from_value::<Experiment>(json!({ "id": 1, "name": name,
+                "status": "COMPLETED", "horizon_hours": 24, "created_at": "" }))
+            .unwrap()
+        });
+        for (name, next) in [("Roof", "Roof 3"), ("Roof 2", "Roof 3"), ("House 2", "House 2 2")] {
+            assert_eq!(another(name, &all), next);
+        }
+    }
 
     #[test]
     fn a_period_reads_as_people_say_it() {

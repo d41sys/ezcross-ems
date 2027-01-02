@@ -9,6 +9,7 @@ use crate::api::{Experiment, Results, Series};
 use crate::app::{App, Editor, Loaded};
 use crate::experiments::{Experiments, Look, YEAR, period};
 use crate::experiments_screen::{self as screen, BEGINS, MONTH_DAYS, NOTHING};
+use crate::export;
 use crate::screens::MONTHS;
 use crate::ui::{self, Mark, NEAR, PART, Tint};
 
@@ -140,7 +141,7 @@ fn months(days: &[f64]) -> Vec<f64> {
 }
 
 /// `A`, `A and B`, `A, B and C`.
-fn listed(names: &[&str]) -> String {
+pub fn listed(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => (*one).into(),
@@ -214,14 +215,20 @@ pub fn cards(e: &Editor, room: Size, cx: &Cx) -> Vec<El<App>> {
     .border(1.0, cx.theme().colors.line);
     let about = format!("Each figure is held against that of {}.", all[base].name);
     let head = ui::card(cx).w_full().shrink(0.0).pad_xy(16.0, 14.0).child(
-        row().w_full().align(Align::Center).gap(PART).child(back).child(
-            col()
-                .grow(1.0)
-                .w(0.0)
-                .gap(3.0)
-                .child(ui::title("Compare experiments", cx))
-                .child(ui::prose(about, cx).max_lines(1).tooltip_when_cut()),
-        ),
+        row()
+            .w_full()
+            .align(Align::Center)
+            .gap(PART)
+            .child(back)
+            .child(
+                col()
+                    .grow(1.0)
+                    .w(0.0)
+                    .gap(3.0)
+                    .child(ui::title("Compare experiments", cx))
+                    .child(ui::prose(about, cx).max_lines(1).tooltip_when_cut()),
+            )
+            .children(export::button(x, cx)),
     );
 
     let warnings = warnings(&all, read.as_deref());

@@ -243,6 +243,17 @@ pub enum Entry {
     Password,
 }
 
+impl Entry {
+    /// What has the focus while it is typed in.
+    pub fn key(self) -> &'static str {
+        match self {
+            Entry::Name => "name:input",
+            Entry::Email => "email:input",
+            Entry::Password => "password:input",
+        }
+    }
+}
+
 pub const NOT_SURE: &str =
     "The server gave no answer. The account may have been made: try to sign in with it.";
 pub const TAKEN: &str = "There is an account with this email.";
@@ -308,10 +319,14 @@ fn fault(name: &str, email: &str, password: &str) -> Option<(Entry, &'static str
     });
     if name.trim().is_empty() {
         Some((Entry::Name, "Enter your name."))
+    } else if name.trim().chars().count() > 255 {
+        Some((Entry::Name, "Use at most 255 characters."))
     } else if !an_address {
         Some((Entry::Email, "Enter an email address, like you@example.com."))
     } else if password.trim().is_empty() || password.chars().count() < 8 {
         Some((Entry::Password, "Use at least 8 characters."))
+    } else if password.chars().count() > 128 {
+        Some((Entry::Password, "Use at most 128 characters."))
     } else {
         None
     }
@@ -478,16 +493,18 @@ impl App {
         self.filling = None;
         self.joining = false;
         self.go(Screen::SignIn);
-        a.focus("email:input");
+        a.focus(Entry::Email.key());
     }
 
-    pub fn sign_in(&mut self, _: &mut Act) {
+    pub fn sign_in(&mut self, a: &mut Act) {
         if self.signing_in {
             return;
         }
         let email = self.email.trim();
-        if email.is_empty() || self.password.is_empty() {
+        let email_is_empty = email.is_empty();
+        if email_is_empty || self.password.is_empty() {
             self.fail_sign_in("Enter your email and password.", true);
+            a.focus(if email_is_empty { Entry::Email.key() } else { Entry::Password.key() });
             return;
         }
         // Only the one who made the changes can save them.
@@ -507,20 +524,31 @@ impl App {
             move |api| (api.sign_in(&email, &password), email),
             |s, a, (answer, email)| match answer {
                 Ok(token) => s.begin(a, email, token),
-                Err(ApiError::SignedOut) => s.fail_sign_in(
-                    "That email and password don't match an account. Check both and try again.",
-                    true,
-                ),
+                Err(ApiError::SignedOut) => {
+                    s.fail_sign_in(
+                        "That email and password don't match an account. Check both and try again.",
+                        true,
+                    );
+                    a.focus(Entry::Password.key());
+                }
                 Err(why) => s.fail_sign_in(&why.to_string(), false),
             },
         );
     }
 
-    /// Goes from signing in to making an account, or back. What was typed stays.
+    /// Goes from signing in to making an account, or back. What was typed stays, but everybody
+    /// knows the password of the demo account: it is not for an account of one's own.
     pub fn join(&mut self, a: &mut Act, joining: bool) {
         self.joining = joining;
+        if joining {
+            for (field, demo) in [(&mut self.email, DEMO.0), (&mut self.password, DEMO.1)] {
+                if field == demo {
+                    field.clear();
+                }
+            }
+        }
         (self.sign_in_error, self.fault) = (None, None);
-        a.focus(if joining { "name:input" } else { "email:input" });
+        a.focus(if joining { Entry::Name.key() } else { Entry::Email.key() });
     }
 
     pub fn use_demo(&mut self, a: &mut Act) {
@@ -530,14 +558,14 @@ impl App {
     }
 
     /// Makes an account of what was typed, and begins its first session.
-    pub fn register(&mut self, _: &mut Act) {
+    pub fn register(&mut self, a: &mut Act) {
         if self.signing_in {
             return;
         }
         self.sign_in_error = None;
-        self.fault = fault(&self.name, &self.email, &self.password);
-        if self.fault.is_some() {
-            self.failures += 1;
+        self.fault = None;
+        if let Some((field, why)) = fault(&self.name, &self.email, &self.password) {
+            self.refuse(a, field, why);
             return;
         }
         self.signing_in = true;
@@ -552,13 +580,19 @@ impl App {
                 Ok((email, token)) => s.begin(a, email, token),
                 Err(ApiError::Refused(why)) if why == KNOWN_EMAIL => {
                     s.signing_in = false;
-                    s.failures += 1;
-                    s.fault = Some((Entry::Email, TAKEN));
+                    s.refuse(a, Entry::Email, TAKEN);
                 }
                 Err(ApiError::NoAnswer) => s.fail_sign_in(NOT_SURE, false),
                 Err(why) => s.fail_sign_in(&why.to_string(), false),
             },
         );
+    }
+
+    /// Says what is wrong with a field of a new account, and goes to it.
+    fn refuse(&mut self, a: &mut Act, field: Entry, why: &'static str) {
+        self.failures += 1;
+        self.fault = Some((field, why));
+        a.focus(field.key());
     }
 
     /// Keeps the session for the next start, and begins it.

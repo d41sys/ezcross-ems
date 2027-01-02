@@ -454,6 +454,17 @@ fn chosen_line(scheme: Scheme) -> Color {
     Color::hex(if scheme.is_dark() { 0x1aa35b } else { 0x129450 })
 }
 
+/// What something is about, in a field of its own in a dialog.
+pub fn told(label: &str, words: &str, cx: &Cx) -> El<App> {
+    col()
+        .w_full()
+        .pad_xy(PART, NEAR)
+        .radius(8.0)
+        .fill(cx.theme().colors.sunken)
+        .child(note(label, cx))
+        .child(name(words, cx).max_lines(6).tooltip_when_cut())
+}
+
 /// A field under its name.
 pub fn labelled(words: &str, control: El<App>, cx: &Cx) -> El<App> {
     col().gap(6.0).child(label(words, cx)).child(control)

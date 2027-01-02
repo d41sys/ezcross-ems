@@ -87,8 +87,9 @@ fn typed(
         let line = row().h(t.text.xs.line).gap(NEAR).align(Align::Center);
         line.child(why).children(way).shake(s.failures)
     });
-    let hint = (s.joining && field == Entry::Password && fault.is_none())
-        .then(|| ui::note("At least 8 characters.", cx));
+    let hint =
+        (s.joining && field == Entry::Password && fault.is_none() && s.sign_in_error.is_none())
+            .then(|| ui::note("At least 8 characters.", cx));
     ui::labelled(label, input, cx).w_full().children(under).children(hint)
 }
 
@@ -114,6 +115,8 @@ fn sign_in(s: &App, cx: &Cx) -> El<App> {
     } else {
         ("Welcome back", "Sign in to continue to your workspace", "Sign in")
     };
+    // All of the form has to be in the lowest window.
+    let why = (!s.joining || said.is_none()).then(|| ui::prose(why, cx));
     let welcome = text(title)
         .role(Role::Heading)
         .font_size(t.text.xl.size)
@@ -151,7 +154,7 @@ fn sign_in(s: &App, cx: &Cx) -> El<App> {
         .gap(PART + 4.0)
         .align(Align::Center)
         .child(shell::lockup(cx))
-        .child(col().align(Align::Center).gap(3.0).child(welcome).child(ui::prose(why, cx)))
+        .child(col().align(Align::Center).gap(3.0).child(welcome).children(why))
         .children(said.map(|said| said.w_full()))
         .children(name)
         .child(typed(s, Entry::Email, cx, TextInput::build))

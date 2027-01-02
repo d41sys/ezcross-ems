@@ -248,6 +248,16 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
             b.experiments.push(one.clone());
             (201, one)
         }
+        ("DELETE", p) if p.starts_with("/api/v1/simulations/") => {
+            let at = b.experiments.iter().position(|one| p.ends_with(&format!("/{}", one["id"])));
+            match at {
+                Some(at) if b.experiments[at]["name"] == "Kept" => {
+                    (409, json!({ "detail": "It is used." }))
+                }
+                Some(at) => (204, b.experiments.remove(at)),
+                None => (404, json!({ "detail": "Simulation not found" })),
+            }
+        }
         ("GET", p) if p.starts_with("/api/v1/simulations/") => {
             let one =
                 b.experiments.iter().find(|one| p.ends_with(&format!("/{}/detail", one["id"])));
@@ -522,7 +532,16 @@ fn type_account(rt: &mut Runtime<App>, name: &str, email: &str, password: &str) 
 fn an_account_is_made_once_and_opens_an_empty_list() {
     let (backend, mut rt) = start();
     press(&mut rt, "create-account");
-    assert!(rt.state().joining && rt.state().email == "demo@digires.eu", "the email stays");
+    let typed = |s: &App| (s.joining, s.email.clone(), s.password.clone());
+    assert_eq!(
+        typed(rt.state()),
+        (true, "".into(), "".into()),
+        "the demo account is not taken over"
+    );
+    type_account(&mut rt, "", "an@example.com", "longenough");
+    press(&mut rt, "have-account");
+    press(&mut rt, "create-account");
+    assert_eq!(typed(rt.state()), (true, "an@example.com".into(), "longenough".into()));
     type_account(&mut rt, " An ", " An@Example.com ", "longenough");
     backend.lock().unwrap().holds = Some("POST /api/v1/auth/register");
     for _ in 0..2 {
@@ -543,8 +562,11 @@ fn an_account_is_made_once_and_opens_an_empty_list() {
 fn what_is_wrong_with_a_new_account_is_said_at_its_field_and_nothing_is_sent() {
     let (backend, mut rt) = start();
     rt.update(|s, a| s.join(a, true));
+    let (long_name, long_password) = ("é".repeat(256), "é".repeat(129));
     for (name, email, password, wrong) in [
         (" ", "an@example.com", "longenough", Some(Entry::Name)),
+        (&long_name, "an@example.com", "longenough", Some(Entry::Name)),
+        ("An", "an@example.com", &long_password, Some(Entry::Password)),
         ("An", "", "longenough", Some(Entry::Email)),
         ("An", "an@example", "longenough", Some(Entry::Email)),
         ("An", "@example.com", "longenough", Some(Entry::Email)),
@@ -555,6 +577,8 @@ fn what_is_wrong_with_a_new_account_is_said_at_its_field_and_nothing_is_sent() {
         type_account(&mut rt, name, email, password);
         rt.update(|s, a| s.register(a));
         assert_eq!(rt.state().fault.map(|(field, _)| field), wrong, "{name} {email} {password}");
+        rt.frame();
+        assert_eq!(rt.focused(), wrong.map(|field| field.key().into()));
     }
     assert_eq!(backend.lock().unwrap().accounts.len(), 1);
 }
@@ -585,6 +609,10 @@ fn an_account_that_was_made_without_an_answer_is_not_said_to_be_refused() {
     rt.update(|s, a| s.register(a));
     until(&mut rt, |s| !s.signing_in);
     assert_eq!(rt.state().sign_in_error, Some(NOT_SURE.into()));
+    rt.resize((760.0, 520.0), 1.0);
+    rt.frame();
+    let form = rt.rect_of("register").unwrap();
+    assert!(form.y >= 12.0 && form.y + form.h <= 508.0, "{form:?}");
     rt.update(|s, a| s.register(a));
     until(&mut rt, |s| !s.signing_in);
     assert_eq!(rt.state().fault, Some((Entry::Email, TAKEN)));
@@ -1254,10 +1282,12 @@ fn up_to_three_experiments_are_put_side_by_side() {
     assert_eq!(editor(rt.state()).experiments.chosen, None, "the line under it is not pressed");
     press(&mut rt, "compare");
     assert!(!editor(rt.state()).experiments.comparing, "one is compared with nothing");
-    for key in ["pick-1", "pick-4", "pick-2"] {
+    for key in ["pick-1", "pick-4", "pick-2", "compare"] {
         press(&mut rt, key);
     }
-    assert_eq!(editor(rt.state()).experiments.picked, [3, 1, 4], "there is room for three");
+    assert!(!editor(rt.state()).experiments.comparing, "there is room for three");
+    press(&mut rt, "pick-2");
+    assert_eq!(editor(rt.state()).experiments.picked, [3, 1, 4]);
 
     press(&mut rt, "compare");
     until(&mut rt, |s| {
@@ -1273,6 +1303,104 @@ fn up_to_three_experiments_are_put_side_by_side() {
     rt.update(|s, _| s.load_experiments());
     until(&mut rt, |s| !editor(s).experiments.comparing);
     assert_eq!(editor(rt.state()).experiments.picked, [1]);
+}
+
+#[test]
+fn an_experiment_is_run_again_as_it_was_and_compared_with_the_one_before() {
+    let (backend, mut rt) = opened();
+    let asked = json!({ "building_id": 1, "pv_factor": 1.25, "bess_factor": 2.0,
+        "horizon_hours": 30, "power_contract_kw": 40.0 });
+    let mut first = done(1, "Roof");
+    first.as_object_mut().unwrap().extend(asked.as_object().unwrap().clone());
+    let mut gone = first.clone();
+    (gone["id"], gone["name"], gone["building_id"]) = (2.into(), "Old".into(), 99.into());
+    backend.lock().unwrap().experiments = vec![first, gone];
+    experiments(&mut rt);
+
+    rt.update(|s, _| s.choose_experiment(2));
+    press(&mut rt, "run-again");
+    rt.frame();
+    assert!(rt.tree().to_string().contains("is not there any more"));
+    rt.update(App::run_experiment);
+    assert_eq!(backend.lock().unwrap().experiments.len(), 2, "it is not known of what");
+
+    rt.update(|s, _| {
+        s.experiments(|x| x.form = None);
+        s.choose_experiment(1);
+    });
+    press(&mut rt, "run-again");
+    press(&mut rt, "run-experiment");
+    until(&mut rt, |s| editor(s).experiments.chosen == Some(3));
+    {
+        let mut b = backend.lock().unwrap();
+        for (key, value) in asked.as_object().unwrap() {
+            assert_eq!(b.experiments[2][key], *value, "{key}");
+        }
+        assert_eq!(b.experiments[2]["name"], "Roof 2");
+        b.experiments[2]["status"] = "COMPLETED".into();
+    }
+    rt.update(|s, _| s.load_experiments());
+    until(&mut rt, |s| editor(s).experiments.chosen().is_some_and(|one| !one.status.under_way()));
+    press(&mut rt, "compare-before");
+    let x = &editor(rt.state()).experiments;
+    assert!(x.comparing && x.picked == [1, 3] && x.chosen.is_none());
+
+    // The next one that is new has nothing of it.
+    rt.update(|s, _| s.new_experiment());
+    let form = editor(rt.state()).experiments.form.as_ref().unwrap();
+    assert!(form.again.is_none() && form.battery.value() == 1.0 && form.name.is_empty());
+}
+
+#[test]
+fn those_that_can_be_deleted_are_and_the_others_are_named() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().experiments =
+        vec![done(1, "One"), done(2, "Kept"), done(3, "Three"), done(4, "Four")];
+    experiments(&mut rt);
+    for key in ["pick-1", "pick-2", "pick-3", "delete-picked", "do-it"] {
+        press(&mut rt, key);
+    }
+    until(&mut rt, |s| s.question.is_none());
+    rt.frame();
+    assert!(rt.tree().to_string().contains("Kept: Kept. It is used."));
+    let left = |s: &App| -> Vec<i64> { editor(s).experiments.all().iter().map(|x| x.id).collect() };
+    assert_eq!(left(rt.state()), [4, 2]);
+    assert_eq!(editor(rt.state()).experiments.picked, [2]);
+
+    // On its page the reason is in the question, which stays.
+    rt.update(|s, _| s.choose_experiment(2));
+    press(&mut rt, "delete-experiment");
+    press(&mut rt, "do-it");
+    until(&mut rt, |s| s.question.as_ref().is_some_and(|q| q.error.is_some()));
+    rt.update(|s, _| s.close_question());
+
+    // Another app deleted it already: then it is gone too.
+    rt.update(|s, _| s.choose_experiment(4));
+    press(&mut rt, "delete-experiment");
+    backend.lock().unwrap().experiments.retain(|one| one["id"] != 4);
+    press(&mut rt, "do-it");
+    until(&mut rt, |s| s.question.is_none());
+    assert_eq!(editor(rt.state()).experiments.chosen, None, "its page is closed");
+    assert_eq!(left(rt.state()), [2]);
+}
+
+#[test]
+fn an_experiment_that_is_under_way_is_not_deleted() {
+    let (backend, mut rt) = opened();
+    run(&mut rt, "One");
+    until(&mut rt, |s| editor(s).experiments.chosen().is_some());
+    rt.update(|s, a| {
+        s.experiments(|x| {
+            let Loaded::Ready(all) = &mut x.list else { return };
+            all[0].status = crate::api::Status::Running;
+        });
+        s.ask_to_delete_experiments();
+        assert!(!s.can_do());
+        s.do_it(a);
+    });
+    rt.frame();
+    assert!(rt.tree().to_string().contains("Only what is done can be deleted"));
+    assert_eq!(backend.lock().unwrap().experiments.len(), 1);
 }
 
 #[test]
@@ -1298,15 +1426,70 @@ fn a_session_that_ends_while_an_experiment_is_asked_for_lets_the_person_leave() 
     assert_eq!(form.name, "One", "it can be asked for again after the next sign-in");
 }
 
+/// One that is done, of which the hours of a day were kept.
+fn with_hours(id: i64, name: &str) -> Value {
+    let hour = json!({ "pv_kw": 1.0, "battery_charge_kw": 0.0, "battery_discharge_kw": 0.0,
+        "grid_import_kw": 1.0, "grid_export_kw": 0.0, "battery_soc": 0.0 });
+    let mut one = done(id, name);
+    one["dispatch"] = vec![hour; 24].into();
+    one["forecast_data"] = json!({ "demand": vec![2.0; 24], "pv_p50_kwh_total": 24.0 });
+    one
+}
+
+#[test]
+fn what_came_of_an_experiment_is_saved_whole_or_not_at_all() {
+    let folder = folder("export");
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().experiments = vec![done(1, "One"), with_hours(3, "Three")];
+    experiments(&mut rt);
+    let read = |rt: &mut Runtime<App>, id: i64| {
+        rt.update(|s, _| s.choose_experiment(id));
+        until(rt, |s| matches!(editor(s).experiments.results.get(&id), Some(Loaded::Ready(_))));
+        press(rt, "export");
+        for _ in 0..30 {
+            rt.advance(0.016);
+            rt.frame();
+        }
+    };
+    let save = |rt: &mut Runtime<App>, to: std::path::PathBuf| {
+        rt.update(|s, _| s.toasts.clear());
+        let tag = crate::export::PANEL.into();
+        let choice = FileChoice { tag, kind: PanelKind::Save, paths: vec![to] };
+        rt.update(|s, a| s.file_chosen(a, &choice));
+        assert!(editor(rt.state()).experiments.export.is_none(), "the dialog is closed");
+        until(rt, |s| !s.toasts.is_empty());
+    };
+
+    read(&mut rt, 3);
+    let nothing =
+        FileChoice { tag: crate::export::PANEL.into(), kind: PanelKind::Save, paths: Vec::new() };
+    rt.update(|s, a| s.file_chosen(a, &nothing));
+    assert!(editor(rt.state()).experiments.export.is_some(), "another place can be chosen");
+    save(&mut rt, folder.join("hours.csv"));
+    let file = fs::read_to_string(folder.join("hours.csv")).unwrap();
+    assert_eq!(file.lines().count(), 25);
+    assert_eq!(file.lines().last(), Some("24,1 Jan,23:00,2,1,1,0,0"));
+
+    // Only the totals are known of this one.
+    read(&mut rt, 1);
+    assert!(rt.rect_of("export-what").is_none());
+    save(&mut rt, folder.join("totals.csv"));
+    let file = fs::read_to_string(folder.join("totals.csv")).unwrap();
+    assert!(file.starts_with("Experiment,One\r\n"), "{file}");
+
+    read(&mut rt, 1);
+    save(&mut rt, folder.join("not there").join("totals.csv"));
+    rt.frame();
+    assert!(rt.tree().to_string().contains("The file can't be written"));
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 2, "nothing else is left there");
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn experiments_without_their_hours_are_not_drawn_as_zeros() {
     let (backend, mut rt) = opened();
-    let mut known = done(3, "Three");
-    let hour = json!({ "pv_kw": 1.0, "battery_charge_kw": 0.0, "battery_discharge_kw": 0.0,
-        "grid_import_kw": 1.0, "grid_export_kw": 0.0, "battery_soc": 0.0 });
-    known["dispatch"] = vec![hour; 24].into();
-    known["forecast_data"] = json!({ "demand": vec![2.0; 24], "pv_p50_kwh_total": 24.0 });
-    backend.lock().unwrap().experiments = vec![done(1, "One"), done(2, "Two"), known];
+    backend.lock().unwrap().experiments =
+        vec![done(1, "One"), done(2, "Two"), with_hours(3, "Three")];
     experiments(&mut rt);
     let mut compare = |keys: [&str; 2]| {
         for key in keys.into_iter().chain(["compare"]) {
