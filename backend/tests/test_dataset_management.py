@@ -11,18 +11,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import HTTPException, UploadFile
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.endpoints import datasets as datasets_endpoint
 from app.core.database import get_db
 from app.main import app
 from app.models.dataset import Dataset
 from app.models.enums import DatasetCategory, FileType, WorkspaceRole
 from app.models.experiment import Experiment
 from app.models.experiment_schedule import ExperimentSchedule
+from app.models.user import User
 from app.repositories import workspace_repository
 from app.services import forecast_task_service, library_service
 from app.services.library_service import LibraryService
+from app.tasks.experiment_task import run_experiment_task
 from tests.conftest import TestSession
 
 
@@ -81,14 +85,40 @@ def stub_celery_delay(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         queued.append(experiment_id)
         return _DummyResult()
 
-    monkeypatch.setattr(forecast_task_service.run_experiment_task, "delay", _delay)
-    from app.api.v1.endpoints import experiments as experiments_endpoint
-
-    monkeypatch.setattr(experiments_endpoint.run_experiment_task, "delay", _delay)
+    monkeypatch.setattr(run_experiment_task, "delay", _delay)
     return queued
 
 
 # ── Pure unit tests ───────────────────────────────────────────────────────────
+
+
+async def test_dataset_upload_stops_reading_at_the_size_limit() -> None:
+    class _LongStream(BytesIO):
+        read_bytes = 0
+
+        def read(self, size: int | None = -1) -> bytes:
+            total = 2 * library_service.MAX_FILE_SIZE
+            chunk = bytes(total if size is None or size < 0 else size)
+            self.read_bytes += len(chunk)
+            return chunk
+
+    stream = _LongStream()
+    with pytest.raises(HTTPException) as exc_info:
+        await datasets_endpoint.upload_dataset(
+            file=UploadFile(stream, filename="load.csv"),
+            name="Load",
+            description=None,
+            category=DatasetCategory.OTHER,
+            tags="[]",
+            db=AsyncSession(),
+            current_user=User(id=1),
+        )
+
+    assert exc_info.value.status_code == 413
+    assert (
+        stream.read_bytes
+        <= library_service.MAX_FILE_SIZE + library_service.UPLOAD_CHUNK_SIZE
+    )
 
 
 def test_content_addressed_blob_deduplicates_on_disk(upload_dir: Path) -> None:

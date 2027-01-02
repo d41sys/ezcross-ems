@@ -112,6 +112,7 @@ async def _create_test_user() -> int:
 @pytest.fixture(autouse=True)
 def _private_storage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(environment_file_storage, "_STORAGE_ROOT", tmp_path)
+    monkeypatch.setattr(environment_file_storage, "_OLD_STORAGE_ROOT", tmp_path)
 
 
 async def _upload_site_files(

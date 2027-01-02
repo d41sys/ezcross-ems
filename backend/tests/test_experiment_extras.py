@@ -277,7 +277,7 @@ async def test_clone_experiment_sets_parent_and_queues(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda _id: _DummyResult(),
     )
     source_id = await _create_optimisation_experiment(auth_client, environment_id)
@@ -297,7 +297,7 @@ async def test_create_experiment_persists_and_clones_building_ids(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda _id: _DummyResult(),
     )
     bld = await auth_client.post(
@@ -334,7 +334,7 @@ async def test_export_results_json_and_csv(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda _id: _DummyResult(),
     )
     exp_id = await _create_optimisation_experiment(auth_client, environment_id)
@@ -359,7 +359,7 @@ async def test_create_and_export_day_ahead_aggregator_experiment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda _id: _DummyResult(),
     )
     resp = await auth_client.post(
@@ -396,7 +396,7 @@ async def test_list_experiments_summary_schema_excludes_large_result_blobs(
     from app.models.experiment import Experiment
 
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda _id: _DummyResult(),
     )
     resp = await auth_client.post(

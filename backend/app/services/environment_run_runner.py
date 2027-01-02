@@ -43,6 +43,7 @@ from app.repositories import building_timeseries as timeseries_repo
 from app.repositories import environment as environment_repo
 from app.repositories import environment_run as run_repo
 from app.repositories import user as user_repo
+from app.repositories.run_handover import RunTakenError, take_run
 from app.services.calculations.troef_building_kpis import KpiResult, compute_kpis
 from app.services.calculations.troef_building_solver import SolverParams, solve_year
 from app.services.energy_prices import energy_prices
@@ -204,12 +205,16 @@ def _is_ai_dispatch_algorithm(algorithm: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def run_environment_run(run_id: int, db: AsyncSession) -> None:
+async def run_environment_run(
+    run_id: int, db: AsyncSession, *, task_id: str | None = None
+) -> None:
     """Execute a TROEF environment run end-to-end and persist results.
 
     Args:
         run_id: Primary key of the EnvironmentRun to execute.
         db: Async SQLAlchemy session.
+        task_id: The task of the worker. One that the run was taken from stops with
+            ``RunTakenError``.
 
     The run's status field transitions:  PENDING → RUNNING → COMPLETED / FAILED.
     Results are written to result_summary as a JSON-serialisable dict keyed by
@@ -218,6 +223,8 @@ async def run_environment_run(run_id: int, db: AsyncSession) -> None:
     run = await run_repo.get_environment_run(db, run_id)
     if run is None:
         raise ValueError(f"EnvironmentRun {run_id} not found")
+    if task_id is not None:
+        take_run(run, task_id)
     if run.status == SimulationStatus.RUNNING:
         raise RunStoppedError
     if run.status != SimulationStatus.PENDING:
@@ -236,6 +243,8 @@ async def run_environment_run(run_id: int, db: AsyncSession) -> None:
             result_summary=result_summary,
             status=SimulationStatus.COMPLETED,
         )
+    except RunTakenError:
+        raise
     except Exception as exc:
         error_message = _format_error_message(exc)
         logger.exception(

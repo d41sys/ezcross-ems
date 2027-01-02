@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import CounterfactualProposalState
-from app.models.explanation_artifact import CounterfactualProposal, CounterfactualRun
+from app.models.explanation_artifact import CounterfactualProposal
 from app.repositories.explanation_artifact_repository import (
     create_counterfactual_proposal,
     list_artifacts_for_experiment,
@@ -99,20 +98,15 @@ def _validate_constraints(proposal: CounterfactualProposal) -> None:
                 raise ValueError(f"{param} must be <= {rule['max']}, got {value}")
 
 
-async def approve_and_run_counterfactual(
+async def check_counterfactual_approval(
     db: AsyncSession,
     *,
     proposal_id: int,
     proposal_version: int,
     proposal_hash: str,
-    idempotency_key: str,
     owner_id: int | None = None,
-) -> CounterfactualRun:
-    """Approve a proposal and create a counterfactual run atomically.
-
-    Validates ownership (when ``owner_id`` is provided), version, and hash
-    before recording approval.
-    """
+) -> None:
+    """Raise unless the owner approves the proposal as it is stored, and it can be run."""
     from sqlalchemy import select
 
     result = await db.execute(
@@ -136,22 +130,3 @@ async def approve_and_run_counterfactual(
         CounterfactualProposalState.VALID,
     ):
         raise ValueError(f"Cannot run proposal in state: {proposal.state}")
-
-    # Record approval
-    proposal.state = CounterfactualProposalState.APPROVED
-    if owner_id is not None:
-        proposal.approved_by = owner_id
-    proposal.approved_at = datetime.now(UTC)
-
-    # Create the run
-    run = CounterfactualRun(
-        proposal_id=proposal.id,
-        approved_hash=proposal_hash,
-        status="queued",
-        idempotency_key=idempotency_key,
-    )
-    db.add(run)
-    await db.flush()
-    await db.commit()
-
-    return run

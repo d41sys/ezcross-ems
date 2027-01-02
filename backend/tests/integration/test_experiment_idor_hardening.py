@@ -130,7 +130,7 @@ async def test_create_experiment_rejects_foreign_building_id_with_uniform_404(
     """User B cannot target User A's building_id from User B's own environment."""
     enqueued: list[int] = []
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda exp_id: enqueued.append(exp_id) or _DummyTaskResult(),
     )
 
@@ -220,7 +220,7 @@ async def test_create_experiment_rejects_foreign_lec_id_with_uniform_404(
     """User B cannot target User A's lec_id (with or without environment_id)."""
     enqueued: list[int] = []
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda exp_id: enqueued.append(exp_id) or _DummyTaskResult(),
     )
 
@@ -290,7 +290,7 @@ async def test_create_experiment_rejects_foreign_forecast_source_without_oracle(
 ) -> None:
     """Foreign forecast_source_experiment_id returns the exact same 404 as missing."""
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda _id: _DummyTaskResult(),
     )
 
@@ -362,7 +362,7 @@ async def test_clone_revalidates_deleted_building_and_does_not_enqueue(
     """Cloning fails with 404 (without enqueuing) after target building is deleted."""
     enqueued: list[int] = []
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda exp_id: enqueued.append(exp_id) or _DummyTaskResult(),
     )
 
@@ -407,7 +407,7 @@ async def test_clone_revalidates_deleted_forecast_source_and_does_not_enqueue(
     """Cloning fails with 404 (without enqueuing) after forecast_source_experiment_id is deleted."""
     enqueued: list[int] = []
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda exp_id: enqueued.append(exp_id) or _DummyTaskResult(),
     )
 
@@ -464,7 +464,7 @@ async def test_clone_revalidates_revoked_workspace_dataset_access(
     """Cloning rejects a run whose workspace dataset access has been revoked."""
     enqueued: list[int] = []
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda exp_id: enqueued.append(exp_id) or _DummyTaskResult(),
     )
 
@@ -712,7 +712,7 @@ async def test_export_experiment_csv_neutralizes_formula_injection(
 ) -> None:
     """GET /api/v1/experiments/{id}/export?format=csv neutralizes formula cells."""
     monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay",
+        "app.tasks.experiment_task.run_experiment_task.delay",
         lambda _id: _DummyTaskResult(),
     )
     resp = await auth_client.post(

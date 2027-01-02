@@ -11,10 +11,9 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from functools import partial
 from typing import Any
 
-from celery.exceptions import Retry  # type: ignore[import-untyped]
+from celery.exceptions import Reject, Retry  # type: ignore[import-untyped]
 
 from app.tasks.async_bridge import (
     how_it_ended,
@@ -81,14 +80,9 @@ def _mark_failed(
         )
 
 
-def _on_failure(task: Any, exc: Exception, task_id: str, args: Any, *rest: Any) -> None:
-    mark_failed = partial(_mark_failed, task_id=task_id)
-    on_time_limit(mark_failed)(task, exc, task_id, args, *rest)
-
-
 @celery_app.task(
     bind=True,
-    on_failure=_on_failure,
+    on_failure=on_time_limit(_mark_failed),
     name="experiment.run",
     max_retries=0,
 )  # type: ignore[untyped-decorator]
@@ -108,7 +102,8 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
     already-terminal records (``COMPLETED``, ``FAILED``, or ``CANCELLED``).
     """
     from app.core.database import AsyncSessionLocal
-    from app.repositories.experiment_repository import RunTakenError, get_experiment
+    from app.repositories.experiment_repository import get_experiment
+    from app.repositories.run_handover import RunTakenError
     from app.services.experiment_runner import run_experiment
 
     async def _run() -> dict[str, Any]:
@@ -135,7 +130,7 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
         logger.info("Experiment %d has another worker now", experiment_id)
         return {"status": "CANCELLED", "experiment_id": experiment_id}
 
-    except Retry:
+    except (Retry, Reject):
         raise
 
     except Exception as exc:

@@ -406,6 +406,11 @@ export function ezcWireSource(options: EzcWireSourceOptions): EzcWireSource {
     for (const frame of frames) emit(frame)
   }
   const fail = (message: string) => out(failureFrames(message, `wire_local_err_${Date.now()}_${++localSeq}`))
+  /** Shows the error turn and tells the caller the text was not sent, so it stays with the user. */
+  const refuse = (message: string): never => {
+    fail(message)
+    throw new Error(message)
+  }
   const notify = (message: string) => out([{ t: 'event', event: { type: 'notice', level: 'error', message } }])
   const setPhase = (phase: ConnectionPhase) => options.onPhase?.(phase)
 
@@ -638,13 +643,10 @@ export function ezcWireSource(options: EzcWireSourceOptions): EzcWireSource {
     async prompt(text: string) {
       const content = text.trim()
       if (!content) return
-      if (!(await whenReady())) {
-        fail(protoMismatch ? PROTO_MISMATCH : UNREACHABLE)
-        return
-      }
+      if (!(await whenReady())) refuse(protoMismatch ? PROTO_MISMATCH : UNREACHABLE)
       // The host's own agent_start follows; emitting it now keeps the drawer busy across the round trip.
       out([{ t: 'event', event: { type: 'agent_start' } }])
-      if (!send({ t: 'prompt', text: content })) fail(UNREACHABLE)
+      if (!send({ t: 'prompt', text: content })) refuse(UNREACHABLE)
     },
 
     async steer(text: string) {

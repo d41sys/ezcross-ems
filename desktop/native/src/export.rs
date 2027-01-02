@@ -12,7 +12,7 @@ use crate::app::{App, Editor, Loaded};
 use crate::compare::{MEASURES, Unit};
 use crate::datasets::write_whole;
 use crate::experiments::{DAY, Experiments};
-use crate::experiments_screen::{date, subject_of};
+use crate::experiments_screen::{month_and_day, subject_of};
 use crate::icons::art;
 use crate::ui::{self, PART};
 
@@ -127,7 +127,7 @@ fn hours(all: &[Done], format: Format) -> Vec<u8> {
         "In the battery (kWh)",
     ];
     let mut csv = Csv::new(format);
-    for words in ["Hour", "Date", "Time"] {
+    for words in ["Hour", "Month", "Day", "Time"] {
         csv.words(words);
     }
     for name in names(all) {
@@ -142,7 +142,10 @@ fn hours(all: &[Done], format: Format) -> Vec<u8> {
     let last = all.iter().map(|(_, r)| r.hours.demand.len()).max().unwrap_or(0);
     for at in 0..last {
         csv.number(Some((at + 1) as f64));
-        csv.words(&date(at / DAY));
+        // A date in words is read as one only by a spreadsheet in that language.
+        let (month, day) = month_and_day(at / DAY);
+        csv.number(Some(month as f64));
+        csv.number(Some(day as f64));
         csv.words(&format!("{:02}:00", at % DAY));
         for (_, r) in all {
             let h = &r.hours;
@@ -261,11 +264,16 @@ impl App {
     pub fn export(&mut self, to: PathBuf) {
         let asked = self.experiments(|x| {
             let export = x.export.take()?;
-            let done = x.done(&export.of)?;
             let own = |(one, r): Done| (one.clone(), r.clone());
-            Some((export, done.into_iter().map(own).collect::<Vec<_>>()))
+            let done = x.done(&export.of).map(|all| all.into_iter().map(own).collect::<Vec<_>>());
+            Some((export, done))
         });
         let Some((export, done)) = asked.flatten() else { return };
+        let Some(done) = done else {
+            let words = "What was to be saved was deleted meanwhile.";
+            self.toasts.push(Toast::new(Tone::Danger, words).title("The file isn't saved"));
+            return;
+        };
         let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.carry(
             move |_| {
@@ -398,12 +406,12 @@ mod tests {
         assert_eq!(comma.len(), 27);
         assert_eq!(
             comma[0],
-            "Hour,Date,Time,Demand (kWh),Solar (kWh),From the grid (kWh),To the grid (kWh),\
+            "Hour,Month,Day,Time,Demand (kWh),Solar (kWh),From the grid (kWh),To the grid (kWh),\
              In the battery (kWh)"
         );
-        assert_eq!(comma[26], "26,2 Jan,01:00,2,0.3,1,0,-2.5");
+        assert_eq!(comma[26], "26,1,2,01:00,2,0.3,1,0,-2.5");
         let semicolon = lines(hours(&[(&one, &all)], Format::Semicolon));
-        assert_eq!(semicolon[26], "26;2 Jan;01:00;2;0,3;1;0;-2,5");
+        assert_eq!(semicolon[26], "26;1;2;01:00;2;0,3;1;0;-2,5");
     }
 
     #[test]
@@ -412,7 +420,7 @@ mod tests {
         let (long, short) = (results(&[2.0, 3.0]), results(&[4.0]));
         let file = lines(hours(&[(&roof, &long), (&roof, &short)], Format::Comma));
         assert!(file[0].contains(",Roof: Demand (kWh),") && file[0].contains("Roof (2): Solar"));
-        assert_eq!(file[2], "2,1 Jan,01:00,3,0.3,1,0,-2.5,,,,,");
+        assert_eq!(file[2], "2,1,1,01:00,3,0.3,1,0,-2.5,,,,,");
     }
 
     #[test]

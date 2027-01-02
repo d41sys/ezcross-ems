@@ -235,10 +235,12 @@ async def test_agent_service_workspace_not_found() -> None:
 
     service = agent_svc.AgentEndpointService(db, conversation_service=conv_svc)
     with patch.object(
-        agent_svc.workspace_repository, "list_for_user", AsyncMock(return_value=[])
+        agent_svc.workspace_repository,
+        "get_home_workspace_id",
+        AsyncMock(return_value=None),
     ):
         with pytest.raises(agent_svc.WorkspaceNotFoundError):
-            await service.list_conversations(user_id=1)
+            await service.create_conversation(user_id=1)
 
 
 @pytest.mark.asyncio
@@ -262,16 +264,21 @@ async def test_agent_service_conversation_crud_and_commits() -> None:
     conv_svc.get_history = AsyncMock(side_effect=[history_resp, None])
 
     service = agent_svc.AgentEndpointService(db, conversation_service=conv_svc)
-    with patch.object(
-        agent_svc.workspace_repository,
-        "list_for_user",
-        AsyncMock(return_value=[SimpleNamespace(id=7)]),
+    with (
+        patch.object(
+            agent_svc.workspace_repository,
+            "get_home_workspace_id",
+            AsyncMock(return_value=7),
+        ),
+        patch.object(
+            agent_svc.agent_repository,
+            "get_conversation_workspace_id",
+            AsyncMock(return_value=8),
+        ),
     ):
         listed = await service.list_conversations(1, include_archived=True)
         assert listed == [conv_resp]
-        conv_svc.list_conversations.assert_awaited_once_with(
-            1, 7, include_archived=True
-        )
+        conv_svc.list_conversations.assert_awaited_once_with(1, include_archived=True)
 
         created = await service.create_conversation(
             1, schemas.ConversationCreate(title="Peak shaving")
@@ -279,7 +286,10 @@ async def test_agent_service_conversation_crud_and_commits() -> None:
         assert created == conv_resp
         assert db.commit.await_count == 1
 
+        assert conv_svc.create_conversation.await_args.args[1] == 7
+
         assert await service.get_conversation(10, 1) == conv_resp
+        conv_svc.get_conversation.assert_awaited_once_with(10, 1, 8)
         with pytest.raises(agent_svc.ConversationNotFoundError):
             await service.get_conversation(999, 1)
 
@@ -362,10 +372,17 @@ async def test_agent_service_messages_plans_and_cancel_error_mapping() -> None:
     )
 
     service = agent_svc.AgentEndpointService(db, conversation_service=conv_svc)
-    with patch.object(
-        agent_svc.workspace_repository,
-        "list_for_user",
-        AsyncMock(return_value=[SimpleNamespace(id=7)]),
+    with (
+        patch.object(
+            agent_svc.workspace_repository,
+            "get_home_workspace_id",
+            AsyncMock(return_value=7),
+        ),
+        patch.object(
+            agent_svc.agent_repository,
+            "get_conversation_workspace_id",
+            AsyncMock(return_value=8),
+        ),
     ):
         sent = await service.send_message(10, 1, schemas.MessageCreate(content="Hi"))
         assert len(sent["messages"]) == 1

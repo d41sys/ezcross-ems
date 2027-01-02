@@ -26,7 +26,7 @@ from app.services.csv_parser import (
     _normalise,
     _parse_timestamp,
     _parse_value,
-    _resample_15min_to_hourly,
+    _resample_to_hourly,
     parse_demand_csv,
     parse_pv_generation_csv,
 )
@@ -675,10 +675,10 @@ class TestCsvParserHardening:
         # Column with only non-finite returns None
         assert _find_numeric_column(["c0", "c1"], [["inf", "nan"]]) is None
 
-    def test_resample_15min_to_hourly_excludes_non_finite_and_uses_fsum(self) -> None:
+    def test_resample_to_hourly_excludes_non_finite_and_uses_fsum(self) -> None:
         # Catastrophic cancellation case: bare sum([1e16, 1.0, -1e16, 3.0]) == 3.0 (avg 0.75),
         # whereas math.fsum gives exact 4.0 (avg 1.0).
-        result = _resample_15min_to_hourly(
+        result = _resample_to_hourly(
             [
                 1e16,
                 1.0,
@@ -692,7 +692,8 @@ class TestCsvParserHardening:
                 float("nan"),
                 float("-inf"),
                 float("nan"),
-            ]
+            ],
+            4,
         )
         assert result == [1.0, 8.0, 0.0]
 
@@ -937,3 +938,23 @@ class TestDatasetValidationHardening:
         monkeypatch.setattr(math, "isfinite", lambda _v: False)
         report = validate_dataset_frame(p)
         assert report["nanRatio"] == 0.0
+
+
+@pytest.mark.parametrize("folder", ["new", "old"])
+def test_an_upload_is_read_from_the_folder_it_is_in(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, folder: str
+) -> None:
+    """Files that were uploaded before they moved are still in the old folder."""
+    monkeypatch.setattr(environment_file_storage, "_STORAGE_ROOT", tmp_path / "new")
+    monkeypatch.setattr(environment_file_storage, "_OLD_STORAGE_ROOT", tmp_path / "old")
+    stored = tmp_path / folder / "7" / "7_demand.csv"
+    stored.parent.mkdir(parents=True)
+    stored.write_text("timestamp,load\n2026-01-01 00:00,1\n")
+    environment: Any = SimpleNamespace(
+        id=7, metadata_={"uploaded_files": [{"category": "demand"}]}
+    )
+
+    found = environment_file_storage.read_environment_input_file(environment, "demand")
+
+    assert found is not None
+    assert found.content == stored.read_bytes()

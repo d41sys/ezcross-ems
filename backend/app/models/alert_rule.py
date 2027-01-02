@@ -28,15 +28,16 @@ class AlertRule(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # A rule without a place is one for every place, so it goes with the place it was for.
     workspace_id: Mapped[int | None] = mapped_column(
         Integer,
-        ForeignKey("workspaces.id", ondelete="SET NULL"),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
     )
     environment_id: Mapped[int | None] = mapped_column(
         Integer,
-        ForeignKey("environments.id", ondelete="SET NULL"),
+        ForeignKey("environments.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
     )

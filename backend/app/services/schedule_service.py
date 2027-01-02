@@ -30,6 +30,7 @@ from app.services.job_service import (
     JobWorkspaceAccessError,
     get_default_job_service,
 )
+from app.services.time_of_day import DAY_SECONDS, TIME_OF_DAY, with_time_of_day
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,15 @@ class ScheduleBusyError(ScheduleServiceError):
     status_code = 409
 
 
+def known_timezone(value: str) -> str:
+    """The name of a time zone, or ``ValueError`` when nobody knows it."""
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise ValueError(f"Unknown timezone {value!r}") from exc
+    return value
+
+
 class RelativeTargetRule(BaseModel):
     """Run at a local wall-clock time for a relative target date.
 
@@ -92,11 +102,7 @@ class RelativeTargetRule(BaseModel):
     @field_validator("timezone")
     @classmethod
     def validate_timezone(cls, value: str) -> str:
-        try:
-            ZoneInfo(value)
-        except ZoneInfoNotFoundError as exc:
-            raise ValueError(f"Unknown timezone {value!r}") from exc
-        return value
+        return known_timezone(value)
 
 
 def _next_relative_target_run(
@@ -127,6 +133,42 @@ def _parse_relative_target_rule(
     return RelativeTargetRule.model_validate(value)
 
 
+def _schedule_zone(name: str | None) -> ZoneInfo:
+    """The zone that a schedule is set in. UTC for one without a zone that is known."""
+    try:
+        return ZoneInfo(known_timezone(name or "UTC"))
+    except ValueError:
+        return ZoneInfo("UTC")
+
+
+def _next_interval_run(
+    planned: datetime,
+    now: datetime,
+    interval_seconds: int,
+    zone: ZoneInfo,
+    time_of_day: str | None = None,
+) -> datetime:
+    """The first time after ``now`` in the rhythm of ``planned``.
+
+    An interval of whole days keeps its time of day in ``zone`` when the clock changes.
+    """
+    interval = timedelta(seconds=interval_seconds)
+    whole_days = interval_seconds % DAY_SECONDS == 0
+    start = planned.astimezone(zone if whole_days else UTC)
+    if whole_days and time_of_day:
+        hour, minute, second = (int(part) for part in time_of_day.split(":"))
+        usual = start.replace(hour=hour, minute=minute, second=second)
+        # Only where it names the planned moment: on a day without that time, the
+        # planned run is the same moment, an hour further on the clock. A planned
+        # run at any other time was set to that time.
+        if usual.astimezone(UTC) == planned:
+            start = usual
+    steps = max(1, (now - planned) // interval)
+    while (following := (start + steps * interval).astimezone(UTC)) <= now:
+        steps += 1
+    return following
+
+
 def compute_next_schedule_run(
     *,
     now: datetime,
@@ -134,27 +176,26 @@ def compute_next_schedule_run(
     cron_expression: str | None,
     start_in_seconds: int | None = None,
     relative_target_rule: RelativeTargetRule | dict[str, Any] | None = None,
+    timezone: str | None = None,
 ) -> datetime | None:
-    """Compute a schedule fire time from interval, cron, or relative rule."""
+    """Compute a schedule fire time from interval, cron, or relative rule.
+
+    A cron expression and an interval of whole days are read in ``timezone``.
+    """
     now_utc = now.astimezone(UTC)
     if start_in_seconds is not None:
         return now_utc + timedelta(seconds=start_in_seconds)
     if interval_seconds and interval_seconds > 0:
-        return now_utc + timedelta(seconds=interval_seconds)
+        return _next_interval_run(
+            now_utc, now_utc, interval_seconds, _schedule_zone(timezone)
+        )
     if cron_expression:
         try:
             from croniter import croniter  # type: ignore[import-untyped]
 
-            result = croniter(cron_expression, now_utc).get_next(datetime)
-            return datetime(
-                result.year,
-                result.month,
-                result.day,
-                result.hour,
-                result.minute,
-                result.second,
-                tzinfo=result.tzinfo or UTC,
-            ).astimezone(UTC)
+            local_now = now_utc.astimezone(_schedule_zone(timezone))
+            result: datetime = croniter(cron_expression, local_now).get_next(datetime)
+            return result.astimezone(UTC).replace(microsecond=0)
         except Exception:
             return None
     parsed_rule = _parse_relative_target_rule(relative_target_rule)
@@ -163,9 +204,7 @@ def compute_next_schedule_run(
     return None
 
 
-def next_run_after_pause(
-    schedule: ExperimentSchedule, now: datetime
-) -> datetime | None:
+def next_usual_run(schedule: ExperimentSchedule, now: datetime) -> datetime | None:
     """The next usual time of a schedule whose own next time may be past.
 
     An interval keeps its rhythm: one that ran at 06:00 runs at 06:00 again.
@@ -174,8 +213,13 @@ def next_run_after_pause(
     if planned is not None and planned > now:
         return planned
     if planned is not None and schedule.interval_seconds:
-        interval = timedelta(seconds=schedule.interval_seconds)
-        return planned + ((now - planned) // interval + 1) * interval
+        return _next_interval_run(
+            planned,
+            now,
+            schedule.interval_seconds,
+            _schedule_zone(schedule.timezone),
+            (schedule.template_config or {}).get(TIME_OF_DAY),
+        )
     return compute_next_schedule_run(
         now=now,
         interval_seconds=schedule.interval_seconds,
@@ -183,6 +227,7 @@ def next_run_after_pause(
         relative_target_rule=(schedule.template_config or {}).get(
             "relative_target_rule"
         ),
+        timezone=schedule.timezone,
     )
 
 
@@ -447,23 +492,33 @@ async def run_due_schedules(
 
     for schedule in due:
         try:
-            config = schedule.template_config or {}
-            next_run = compute_next_schedule_run(
-                now=now_utc,
-                interval_seconds=schedule.interval_seconds,
-                cron_expression=schedule.cron_expression,
-                relative_target_rule=config.get("relative_target_rule"),
-            )
+            # One from before the time of day was kept takes that of its planned run.
+            if TIME_OF_DAY not in (schedule.template_config or {}):
+                schedule.template_config = with_time_of_day(
+                    schedule.template_config,
+                    schedule.next_run_at,
+                    schedule.interval_seconds,
+                    _schedule_zone(schedule.timezone),
+                )
+            next_run = next_usual_run(schedule, now_utc)
             if next_run is None and schedule.cron_expression:
                 logger.warning("Invalid cron expression %r", schedule.cron_expression)
 
-            # Advance next_run_at BEFORE enqueueing (idempotency guard).
-            await db.execute(
+            # Advance next_run_at BEFORE enqueueing. Of two that look at the same time,
+            # only the one that still finds the old time makes the run.
+            claimed = await db.scalar(
                 update(ExperimentSchedule)
-                .where(ExperimentSchedule.id == schedule.id)
+                .where(
+                    ExperimentSchedule.id == schedule.id,
+                    ExperimentSchedule.enabled.is_(True),
+                    ExperimentSchedule.next_run_at == schedule.next_run_at,
+                )
                 .values(next_run_at=next_run)
+                .returning(ExperimentSchedule.id)
             )
             await db.commit()
+            if claimed is None:
+                continue
 
             _, job = await trigger_schedule_run(
                 db,
@@ -488,6 +543,7 @@ async def create_user_schedule(
     cron_expression: str | None = None,
     start_in_seconds: int | None = None,
     relative_target_rule: RelativeTargetRule | None = None,
+    timezone: str | None = None,
 ) -> ExperimentSchedule:
     """Validate timing, persist a new recurring schedule, and return it."""
     if not interval_seconds and not cron_expression and relative_target_rule is None:
@@ -500,6 +556,7 @@ async def create_user_schedule(
         cron_expression=cron_expression,
         start_in_seconds=start_in_seconds,
         relative_target_rule=relative_target_rule,
+        timezone=timezone,
     )
     if first_run is None:
         raise ScheduleValidationError("Schedule timing could not be computed.")
@@ -516,9 +573,12 @@ async def create_user_schedule(
     schedule = ExperimentSchedule(
         owner_id=owner_id,
         name=name,
-        template_config=merged_config,
+        template_config=with_time_of_day(
+            merged_config, first_run, interval_seconds, _schedule_zone(timezone)
+        ),
         interval_seconds=interval_seconds,
         cron_expression=cron_expression,
+        timezone=timezone,
         enabled=True,
         next_run_at=first_run,
     )
@@ -607,10 +667,15 @@ async def update_user_schedule(
     if name is not None:
         schedule.name = name
     if interval_seconds is not None:
+        if interval_seconds != schedule.interval_seconds:
+            # The next advance takes it from the planned run again.
+            config = dict(schedule.template_config or {})
+            config.pop(TIME_OF_DAY, None)
+            schedule.template_config = config
         schedule.interval_seconds = interval_seconds
     if enabled is not None:
         if enabled and not schedule.enabled:
-            schedule.next_run_at = next_run_after_pause(schedule, datetime.now(UTC))
+            schedule.next_run_at = next_usual_run(schedule, datetime.now(UTC))
         schedule.enabled = enabled
     await db.commit()
     await db.refresh(schedule)

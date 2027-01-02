@@ -15,6 +15,7 @@ use weft_kit::{
 use crate::api::{Experiment, Results, Status};
 use crate::app::{App, Editor, Loaded};
 use crate::compare::{self, CONSUMPTION, MEASURES, Measure, SUFFICIENCY};
+use crate::details::number_of;
 use crate::experiments::{DAY, Experiments, Form, Look, Span, Subject, WEEK, period};
 use crate::export;
 use crate::icons::art;
@@ -533,16 +534,20 @@ fn figures(one: &Experiment, wide: bool, cx: &Cx) -> Option<El<App>> {
     (!all.is_empty()).then(|| ui::figures(all, columns, cx))
 }
 
+/// The month and the day of the month, from 1, of the day at this place in the year.
+pub fn month_and_day(day: usize) -> (usize, usize) {
+    let (mut month, mut left) = (0, day % 365);
+    while left >= MONTH_DAYS[month] {
+        left -= MONTH_DAYS[month];
+        month += 1;
+    }
+    (month + 1, left + 1)
+}
+
 /// `1 Jul` of the day at this place in the year.
 pub fn date(day: usize) -> String {
-    let mut left = day;
-    for (month, days) in MONTHS.iter().zip(MONTH_DAYS) {
-        if left < days {
-            return format!("{} {month}", left + 1);
-        }
-        left -= days;
-    }
-    format!("day {}", day + 1)
+    let (month, day) = month_and_day(day);
+    format!("{day} {}", MONTHS[month - 1])
 }
 
 /// Writes a date as `1 Jul`: the year of an experiment is none in particular.
@@ -650,18 +655,15 @@ pub fn dialog(e: &Editor, cx: &Cx) -> Option<[El<App>; 2]> {
     let f = e.experiments.form.as_ref()?;
     let t = cx.theme();
     let typed = t.text.xs.size;
-    let number = |key: &str, label: &str, unit: &str, model, get: Number, (least, most), step| {
+    let number = |key: &str, label: &str, unit: &str, model, get: Number, range, step| {
         let key = format!("experiment-{key}");
         let input = ui::field(&key, typed, cx, |cx| {
-            NumberInput::new(key.clone(), label)
+            let input = NumberInput::new(key.clone(), label)
                 .size(InputSize::Small)
-                .range(least, most)
                 .step(step)
-                .decimals(if step < 1.0 { 2 } else { 0 })
                 .unit(unit)
-                .disabled(f.sending)
-                .bind(model, get)
-                .build(cx)
+                .disabled(f.sending);
+            number_of(input, model, range, if step < 1.0 { 2 } else { 0 }, get).build(cx)
         });
         ui::labelled(label, input, cx)
     };
@@ -751,6 +753,9 @@ pub fn dialog(e: &Editor, cx: &Cx) -> Option<[El<App>; 2]> {
         .disabled(at.is_none())
         .on_press(App::run_experiment);
     let (name, about) = match f.again {
+        Some(ref one) if planner(one).is_some() || one.sim_year.is_some() => {
+            ("Run again", "This app can't run it as it was: see what is different.")
+        }
         Some(_) => ("Run again", "With the same settings, until you change them."),
         None => ("New experiment", "See what a building or a community would do with its energy."),
     };
@@ -763,6 +768,11 @@ pub fn dialog(e: &Editor, cx: &Cx) -> Option<[El<App>; 2]> {
         first: "experiment-name:input",
     };
     Some(dialog.build(body, [ui::second_button(cancel, cx), ui::button(run, cx)], cx, close))
+}
+
+/// What planned it, when that is not the rule that this app runs.
+fn planner(one: &Experiment) -> Option<&str> {
+    one.algorithm_used.as_deref().filter(|by| !by.eq_ignore_ascii_case("rule_based"))
 }
 
 /// What is filled in otherwise than `one` was run with. `of` is what it is of now.
@@ -787,6 +797,14 @@ fn other_than(one: &Experiment, f: &Form, of: &str, cx: &Cx) -> String {
         ),
         (period(f.hours()), period(one.horizon_hours)),
         (limit(Some(f.limit.value())), limit(one.power_contract_kw)),
+        (
+            "planned by the rule".into(),
+            format!("planned by {}", planner(one).unwrap_or("the rule").replace('_', " ")),
+        ),
+        (
+            "no year in particular".into(),
+            one.sim_year.map_or("no year in particular".into(), |year| year.to_string()),
+        ),
     ];
     let other = all.into_iter().filter(|(now, then)| now != then);
     let other: Vec<String> = other.map(|(now, then)| format!("{now}, was {then}")).collect();

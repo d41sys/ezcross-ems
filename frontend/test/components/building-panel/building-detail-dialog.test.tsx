@@ -276,6 +276,39 @@ describe('BuildingDetailDialog', () => {
     expect(within(screen.getByRole('list', { name: 'Site energy assets' })).queryByRole('button', { name: /^battery/i })).not.toBeInTheDocument()
   })
 
+  it('says so when an asset could not be removed', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([batteryAsset])
+    vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: {} })
+    vi.spyOn(envApi, 'deleteAsset').mockRejectedValue(new Error('offline'))
+
+    render(<BuildingDetailDialog building={building} token="token" onClose={() => {}} />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /energy assets/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /remove battery/i }))
+
+    expect(await screen.findByText('Could not remove Battery: offline')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /remove battery/i })).toBeInTheDocument()
+  })
+
+  it('keeps what is typed while a save is running, as an unsaved edit', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([batteryAsset])
+    vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: { 'assets.soc_min': 20 } })
+    const answer = deferred<{ parameters: Record<string, unknown> }>()
+    vi.spyOn(envApi, 'setAssetParameters').mockReturnValue(answer.promise)
+
+    render(<BuildingDetailDialog building={building} token="token" onClose={() => {}} />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /energy assets/i }))
+    fireEvent.change(await screen.findByLabelText(/SoC Min/i), { target: { value: '25' } })
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() => expect(envApi.setAssetParameters).toHaveBeenCalled())
+    fireEvent.change(screen.getByLabelText(/SoC Min/i), { target: { value: '30' } })
+    answer.resolve({ parameters: { 'assets.soc_min': 25 } })
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /save changes/i })).toBeEnabled())
+    expect(screen.getByLabelText(/SoC Min/i)).toHaveValue(30)
+  })
+
   it('configures PV like demand: a generation profile source plus its sizing rows', async () => {
     mockProfiles()
     vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([pvAsset, evAsset])

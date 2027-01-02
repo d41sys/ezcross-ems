@@ -168,7 +168,8 @@ async def test_tariff_evaluate_and_compare_across_countries(
 ) -> None:
     baseline_import = [3.0] * 17 + [16.0, 15.0, 12.0] + [3.0] * 4
     controlled_import = [5.0, 5.0] + [3.0] * 15 + [8.0, 8.0, 7.0] + [3.0] * 4
-    export_kw = [0.0] * 11 + [3.0, 3.0, 3.0] + [0.0] * 10
+    # In some hours energy went both ways.
+    export_kw = [0.0] * 11 + [3.0, 2.0, 1.0] + [0.0] * 10
 
     cases = [
         (
@@ -248,6 +249,9 @@ async def test_tariff_evaluate_and_compare_across_countries(
         )
         assert cmp_resp.status_code == 200, cmp_resp.text
         cmp_data = cmp_resp.json()
+        # The same load costs the same on both pages.
+        assert cmp_data["baseline"]["total_bill_eur"] == eval_data["total_bill_eur"]
+        assert cmp_data["baseline"]["total_import_kwh"] == eval_data["total_import_kwh"]
         assert cmp_data["reconciled"] is True
         assert cmp_data["peak_demand_reduction_kw"] == pytest.approx(8.0)
         assert cmp_data["capacity_charge_savings_eur"] > 0.0

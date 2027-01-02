@@ -22,7 +22,7 @@ from app.schemas.datasets import (
     DatasetVersionRead,
 )
 from app.services.dataset_quality_service import DatasetQualityService
-from app.services.library_service import LibraryService
+from app.services.library_service import LibraryService, read_bounded_upload
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
@@ -37,7 +37,7 @@ async def upload_dataset(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> DatasetResponse:
-    content = await file.read()
+    content = await read_bounded_upload(file)
     ds = await LibraryService.upload_dataset(
         db,
         content=content,

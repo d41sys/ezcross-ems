@@ -11,6 +11,7 @@ import {
   EmptyState,
   SkeletonStat,
   SkeletonTable,
+  useToast,
 } from '@/components/ui'
 import { DatasetTable } from './dataset-table'
 import { DatasetUploadDialog } from './dataset-upload-dialog'
@@ -48,6 +49,8 @@ export function DatasetsClient({
   const { data: session } = useSession()
   const token = session?.user?.accessToken ?? ''
 
+  const { toast } = useToast()
+
   const [previewId, setPreviewId] = useState<number | null>(null)
 
   function handleUploaded(_dataset: Dataset) {
@@ -68,7 +71,7 @@ export function DatasetsClient({
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
     } catch {
-      /* download error is non-critical */
+      toast('error', 'Could not download the dataset. Please try again.')
     }
   }
 

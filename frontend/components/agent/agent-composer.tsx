@@ -61,7 +61,8 @@ export function AgentComposer() {
       return
     }
     setDraft('')
-    const sent = await send(text)
+    // A refused send has shown its own error turn; the text comes back.
+    const sent = await send(text).catch(() => false)
     if (!sent) setDraft(text)
   }
 

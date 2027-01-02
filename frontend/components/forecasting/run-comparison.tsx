@@ -30,10 +30,11 @@ import {
   TooltipTrigger,
 } from '@/components/ui'
 import type { ForecastMetric, ForecastTaskRun, ForecastType } from '@/lib/api/forecast-tasks'
-import { formatNumber } from '@/lib/formatters'
+import { browserTimeZone, formatNumber } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { FORECAST_TYPE_LABELS, FORECAST_TYPE_OPTIONS, modelLabel } from './forecast-options'
 import { computeSkillScores } from './results/run-data'
+import { nextScheduledRun } from './workbench-pickers'
 
 const METRIC_ROWS: { id: ForecastMetric; label: string }[] = [
   { id: 'mae', label: 'MAE' },
@@ -80,14 +81,6 @@ export interface ScheduledRun {
   timeZone?: string
 }
 
-/** First run time, rolled forward by the repeat interval until it is in the future. */
-function nextScheduledRun(first: Date, repeatEveryDays: number | null, now: number): Date {
-  if (!repeatEveryDays || first.getTime() > now) return first
-  const step = repeatEveryDays * 86_400_000
-  const periods = Math.ceil((now - first.getTime()) / step)
-  return new Date(first.getTime() + periods * step)
-}
-
 /** "in 2d 4h", "in 3h 12m", "in 4m 05s"; past times read "due now". */
 function formatCountdown(ms: number): string {
   if (ms <= 0) return 'due now'
@@ -107,7 +100,7 @@ function Countdown({ scheduled }: { scheduled: ScheduledRun }) {
     const tick = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(tick)
   }, [])
-  const next = nextScheduledRun(scheduled.firstRunAt, scheduled.repeatEveryDays, now)
+  const next = nextScheduledRun(scheduled.firstRunAt, scheduled.repeatEveryDays, now, scheduled.timeZone ?? browserTimeZone())
   return (
     <Stack gap={0.5} align="end">
       <Text as="span" size="sm" weight="semibold" className="tabular-nums">
@@ -153,7 +146,7 @@ function RunInfo({ run }: { run: ForecastTaskRun }) {
 }
 
 const nextRunLabel = (scheduled: ScheduledRun) =>
-  nextScheduledRun(scheduled.firstRunAt, scheduled.repeatEveryDays, Date.now()).toLocaleString('en-GB', {
+  nextScheduledRun(scheduled.firstRunAt, scheduled.repeatEveryDays, Date.now(), scheduled.timeZone ?? browserTimeZone()).toLocaleString('en-GB', {
     weekday: 'short',
     day: '2-digit',
     month: 'short',
@@ -229,7 +222,7 @@ export function ScheduleStatus({
     const tick = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(tick)
   }, [])
-  const next = nextScheduledRun(scheduled.firstRunAt, scheduled.repeatEveryDays, now)
+  const next = nextScheduledRun(scheduled.firstRunAt, scheduled.repeatEveryDays, now, scheduled.timeZone ?? browserTimeZone())
   return (
     <div role="status" aria-label="Next scheduled run" className={cn('flex items-center justify-between gap-2', className)}>
       <Stack direction="row" align="center" gap={2} className="min-w-0">

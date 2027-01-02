@@ -486,12 +486,12 @@ describe('connection lifecycle', () => {
     expect(sockets[0]!.sentFrames()).toEqual([{ t: 'prompt', text: 'hello' }])
   })
 
-  it('reports an error turn when the host never welcomes and sends nothing', async () => {
+  it('reports an error turn and rejects, so the text is kept, when the host never welcomes', async () => {
     const { source, store, sockets } = rig()
     await vi.advanceTimersByTimeAsync(0)
-    const pending = source.prompt('hello')
+    const refused = expect(source.prompt('hello')).rejects.toThrow(/unreachable/)
     await vi.advanceTimersByTimeAsync(WIRE_READY_TIMEOUT_MS + 1)
-    await pending
+    await refused
     expect(sockets[0]!.sent).toEqual([])
     expect(lastAssistant(store)?.stopReason).toBe('error')
     expect(store.getSnapshot().working).toBe(false)
@@ -508,7 +508,7 @@ describe('connection lifecycle', () => {
     expect(openSocket).toHaveBeenCalledTimes(1)
     const turns = () => store.getSnapshot().entries.filter(e => e.type === 'message' && e.message.role === 'assistant')
     expect(turns()).toHaveLength(1)
-    await source.prompt('anyone there?')
+    await expect(source.prompt('anyone there?')).rejects.toThrow(/protocol version/)
     expect(openSocket).toHaveBeenCalledTimes(1)
     expect(sockets[0]!.sent).toEqual([])
     expect(turns()).toHaveLength(2)

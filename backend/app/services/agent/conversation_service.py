@@ -227,12 +227,13 @@ class ConversationService:
     async def list_conversations(
         self,
         user_id: int,
-        workspace_id: int,
+        workspace_id: int | None = None,
         limit: int = 50,
         include_archived: bool = False,
     ) -> list[ConversationResponse]:
         _require_positive_id(user_id, "user_id")
-        _require_positive_id(workspace_id, "workspace_id")
+        if workspace_id is not None:
+            _require_positive_id(workspace_id, "workspace_id")
         _require_int_in_range(
             limit, "limit", minimum=1, maximum=MAX_CONVERSATION_LIST_LIMIT
         )

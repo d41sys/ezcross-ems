@@ -369,7 +369,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
         <StructuredInputCards
           cards={[...cards]}
           fieldOptions={fieldOptions}
-          onCardUpdate={(field, value) => void updateInput(field, value)}
+          onCardUpdate={(field, value) => void updateInput(field, value).catch(() => {})}
         />
       )}
 

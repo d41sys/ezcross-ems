@@ -36,6 +36,7 @@ from app.services.calculations.ngsi_ld import (
 from app.services.ioe.ngsi_ld_client import (
     NgsiLdConfigError,
     NgsiLdError,
+    broker_auth_token,
     fetch_temporal_timeseries,
     upsert_entities,
     validate_broker_url,
@@ -583,7 +584,7 @@ async def sync_environment_to_broker(
             resolved_broker,
             entities_with_context,
             tenant=resolved_tenant,
-            auth_token=settings.NGSI_LD_AUTH_TOKEN,
+            auth_token=broker_auth_token(resolved_broker),
             transport=transport,
         )
     except NgsiLdConfigError as exc:
@@ -639,7 +640,7 @@ async def query_broker_temporal(
             start_iso=start_date,
             end_iso=end_date,
             tenant=resolved_tenant,
-            auth_token=settings.NGSI_LD_AUTH_TOKEN,
+            auth_token=broker_auth_token(resolved_broker),
             transport=transport,
         )
     except NgsiLdConfigError as exc:

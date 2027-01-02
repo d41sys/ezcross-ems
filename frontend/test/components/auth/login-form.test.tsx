@@ -38,6 +38,18 @@ describe('LoginForm', () => {
     })
   })
 
+  it.each([
+    ['rate_limited', /too many sign-in attempts/i],
+    ['unavailable', /unable to reach the sign-in service/i],
+  ])('does not blame the password when sign-in fails as %s', async (code, message) => {
+    signInMock.mockResolvedValue({ error: 'CredentialsSignin', code })
+    render(<LoginForm />)
+    fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(message)
+    expect(alert).not.toHaveTextContent(/password/i)
+  })
+
   it('navigates to dashboard on successful sign in', async () => {
     signInMock.mockResolvedValue({ ok: true })
     render(<LoginForm />)

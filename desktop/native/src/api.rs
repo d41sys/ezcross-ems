@@ -150,6 +150,10 @@ pub struct Experiment {
     pub lec_id: Option<i64>,
     pub lec_name: Option<String>,
     pub status: Status,
+    /// `rule_based` is what this app runs.
+    pub algorithm_used: Option<String>,
+    /// The year it is of. One that is run here is of none in particular.
+    pub sim_year: Option<i32>,
     pub horizon_hours: usize,
     pub pv_factor: Option<f64>,
     pub bess_factor: Option<f64>,
@@ -302,9 +306,12 @@ pub struct Schedule {
     /// What is run.
     #[serde(rename = "template_config")]
     pub template: Value,
-    /// In UTC.
+    /// In the time zone below.
     #[serde(rename = "cron_expression")]
     pub cron: Option<String>,
+    /// UTC when it is not told.
+    #[serde(default)]
+    pub timezone: Option<String>,
     pub interval_seconds: Option<u64>,
     pub enabled: bool,
     /// In seconds since 1970. One that is paused keeps the time it had.

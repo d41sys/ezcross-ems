@@ -14,6 +14,7 @@ import math
 import os
 import sys
 import types
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -527,6 +528,7 @@ async def test_agent_execute_lead_run_marks_failed_and_redacts_secrets_without_c
 def test_agent_run_lead_agent_marks_failed_on_adapter_init_and_disposes_engine(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("app.repositories.run_lock.hold_run", lambda _: nullcontext())
     engine = _FakeAsyncEngine()
     db = _FakeAsyncSession()
     run = SimpleNamespace(
@@ -558,6 +560,7 @@ def test_agent_run_lead_agent_marks_failed_on_adapter_init_and_disposes_engine(
 def test_agent_run_lead_agent_propagates_keyboard_interrupt_and_disposes_engine(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("app.repositories.run_lock.hold_run", lambda _: nullcontext())
     engine = _FakeAsyncEngine()
     db = _FakeAsyncSession()
 
@@ -1497,6 +1500,7 @@ def test_agent_run_lead_agent_invalid_ids_and_engine_failure(
     invalid = agent_task.run_lead_agent(0, 1, {}, 1, 1)
     assert invalid["status"] == "failed"
 
+    monkeypatch.setattr("app.repositories.run_lock.hold_run", lambda _: nullcontext())
     monkeypatch.setattr(
         agent_task,
         "create_async_engine",

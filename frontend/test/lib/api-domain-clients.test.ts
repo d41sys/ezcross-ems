@@ -227,6 +227,7 @@ describe('schedules API client', () => {
     template_config: { horizon: 24 },
     cron_expression: '0 2 * * *',
     interval_seconds: null,
+    timezone: 'Europe/Amsterdam',
     enabled: true,
     next_run_at: '2026-06-02T02:00:00Z',
     last_run_experiment_id: 42,
@@ -258,6 +259,7 @@ describe('schedules API client', () => {
         templateConfig: { horizon: 24 },
         cronExpression: '0 2 * * *',
         intervalSeconds: null,
+        timezone: 'Europe/Amsterdam',
         enabled: true,
         nextRunAt: '2026-06-02T02:00:00Z',
         lastRunExperimentId: 42,
@@ -282,7 +284,7 @@ describe('schedules API client', () => {
     const harness = stubFetch(makeOkResponse(rowWithoutRuns, 201))
 
     const created = await createSchedule(
-      { name: 'Hourly', templateConfig: { model: 'ridge' }, intervalSeconds: 3600 },
+      { name: 'Hourly', templateConfig: { model: 'ridge' }, intervalSeconds: 3600, timezone: 'Europe/Amsterdam' },
       'tok-c',
     )
 
@@ -294,6 +296,7 @@ describe('schedules API client', () => {
       template_config: { model: 'ridge' },
       interval_seconds: 3600,
       cron_expression: null,
+      timezone: 'Europe/Amsterdam',
       start_in_seconds: 0,
     })
     expect(created.recentRuns).toEqual([])

@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from celery.exceptions import Retry  # type: ignore[import-untyped]
+from celery.exceptions import Reject, Retry  # type: ignore[import-untyped]
 
 from app.tasks.async_bridge import (
     how_it_ended,
@@ -51,7 +51,7 @@ def _mark_failed(comparison_id: int, error_message: str) -> None:
 
 @celery_app.task(
     bind=True,
-    on_failure=on_time_limit(_mark_failed),
+    on_failure=on_time_limit(lambda run_id, why, _task_id: _mark_failed(run_id, why)),
     name="comparison.run",
     max_retries=0,
 )  # type: ignore[untyped-decorator]
@@ -83,7 +83,7 @@ def run_comparison_task(self: Any, comparison_id: int) -> dict[str, Any]:
         answer = run_once(self, f"comparison:{comparison_id}", _run)
         logger.info("Comparison task ended: %s", answer)
         return answer
-    except Retry:
+    except (Retry, Reject):
         raise
     except Exception as exc:
         error_message = str(exc) or type(exc).__name__

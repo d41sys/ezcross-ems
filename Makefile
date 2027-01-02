@@ -18,7 +18,7 @@ help:
 	@echo "  make dep-graph-be      Visualise backend module graph (pydeps)"
 	@echo "  make bundle-analyze    Build frontend with bundle analyser enabled"
 	@echo "  make dead-code         Scan backend for dead code (vulture)"
-	@echo "  make worker            Run Celery worker with auto-reload on code changes"
+	@echo "  make worker            Run Celery worker and scheduler with auto-reload on code changes"
 
 dev-up:
 	kiri compose up -d
@@ -69,9 +69,10 @@ dead-code:
 
 # Run the Celery worker under watchfiles so edits to the backend app or the
 # ezcross-engine package auto-restart the worker (no more stale bytecode).
+# --beat: this worker also starts the saved schedules when they are due.
 # DATABASE_URL is unset so pydantic settings read the concrete value from .env.
 worker:
 	cd backend && unset DATABASE_URL && .venv/bin/python -m watchfiles \
 		--filter python \
-		".venv/bin/celery -A app.tasks.celery_app worker --loglevel=info" \
+		".venv/bin/celery -A app.tasks.celery_app worker --beat --loglevel=info" \
 		app ../packages/ezcross-engine/ezcross_engine

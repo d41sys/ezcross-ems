@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.experiment import Experiment
+from app.models.experiment import Experiment, ExperimentStatus
+from app.models.experiment_schedule import ExperimentSchedule
 from app.services import experiment_runner, forecast_task_service, library_service
-from app.services.job_service import create_in_memory_job_service
+from app.services.job_service import NO_WORKER, create_in_memory_job_service
 from app.services.schedule_service import run_due_schedules
+from app.tasks.experiment_task import run_experiment_task
 
 
 class _DummyResult:
@@ -58,7 +61,7 @@ def queued_runs(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         queued.append(experiment_id)
         return _DummyResult()
 
-    monkeypatch.setattr(forecast_task_service.run_experiment_task, "delay", _delay)
+    monkeypatch.setattr(run_experiment_task, "delay", _delay)
     return queued
 
 
@@ -99,6 +102,29 @@ async def _experiment(db: AsyncSession, experiment_id: int) -> Experiment:
     exp = await db.get(Experiment, experiment_id)
     assert exp is not None
     return exp
+
+
+@pytest.mark.asyncio
+async def test_a_forecast_run_that_can_not_be_queued_has_failed(
+    auth_client: AsyncClient,
+    db: AsyncSession,
+    upload_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task_id = await _create_task(
+        auth_client, model_id="seasonal_naive", advanced_config={}
+    )
+
+    def no_broker(_experiment_id: int) -> None:
+        raise ConnectionError("no broker")
+
+    monkeypatch.setattr(run_experiment_task, "delay", no_broker)
+    response = await auth_client.post(f"/api/v1/forecast-tasks/{task_id}/run")
+
+    assert response.status_code == 503, response.text
+    run = (await db.execute(select(Experiment))).scalar_one()
+    assert run.status == ExperimentStatus.FAILED
+    assert run.error_message == NO_WORKER
 
 
 @pytest.mark.asyncio
@@ -198,6 +224,40 @@ async def test_the_schedule_of_a_task_runs_it_as_run_does(
     assert run.source_schedule_id is not None
     runs = await auth_client.get(f"/api/v1/forecast-tasks/{task_id}/runs")
     assert run.id in [item["experiment_id"] for item in runs.json()]
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_that_is_moved_stays_at_its_new_time(
+    auth_client: AsyncClient, db: AsyncSession, upload_dir: Path, queued_runs: list[int]
+) -> None:
+    task_id = await _create_task(
+        auth_client,
+        model_id="ets",
+        covariates=["temp_c"],
+        advanced_config={"horizon_hours": 48, "validation_days": 3},
+    )
+    service = create_in_memory_job_service(dispatcher=lambda job: job.job_id)
+
+    for first_run_at in ("2026-01-01T06:00:00Z", "2026-01-01T14:00:00Z"):
+        set_up = await auth_client.put(
+            f"/api/v1/forecast-tasks/{task_id}/schedule",
+            json={
+                "first_run_at": first_run_at,
+                "timezone": "UTC",
+                "repeat_every_days": 1,
+            },
+        )
+        assert set_up.status_code == 200, set_up.text
+        db.expire_all()
+        await run_due_schedules(db, job_service=service)
+
+    db.expire_all()
+    next_run = await db.scalar(
+        select(ExperimentSchedule.next_run_at).where(
+            ExperimentSchedule.forecast_task_id == task_id
+        )
+    )
+    assert next_run is not None and next_run.astimezone(UTC).hour == 14
 
 
 @pytest.mark.asyncio

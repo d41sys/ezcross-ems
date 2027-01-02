@@ -17,6 +17,14 @@ import { AuthShell } from '@/components/auth/auth-shell'
 const DEMO_EMAIL = 'demo@digires.eu'
 const DEMO_PASSWORD = 'demo1234'
 
+const UNAVAILABLE = 'Unable to reach the sign-in service. Try again in a moment.'
+
+function signInErrorMessage(code: string | undefined): string {
+  if (code === 'rate_limited') return 'Too many sign-in attempts. Wait a minute and try again.'
+  if (code === 'unavailable') return UNAVAILABLE
+  return "That email and password don't match an account. Check both and try again."
+}
+
 export function LoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -32,13 +40,13 @@ export function LoginForm() {
     try {
       const result = await signIn('credentials', { email, password, redirect: false })
       if (result?.error) {
-        setError("That email and password don't match an account. Check both and try again.")
+        setError(signInErrorMessage(result.code))
         return
       }
       router.push('/dashboard')
     } catch (submitError) {
       console.error('Login failed', submitError)
-      setError('Unable to reach the sign-in service. Try again in a moment.')
+      setError(UNAVAILABLE)
     } finally {
       setIsSubmitting(false)
     }

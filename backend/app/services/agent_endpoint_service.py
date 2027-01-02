@@ -17,7 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import server_secret_matches
-from app.repositories import explanation_artifact_repository, workspace_repository
+from app.repositories import (
+    agent_repository,
+    explanation_artifact_repository,
+    workspace_repository,
+)
 from app.schemas.agent import (
     AgentToolDefinitionResponse,
     AgentToolExecuteRequest,
@@ -109,11 +113,24 @@ class AgentEndpointService:
         )
 
     async def _resolve_workspace_id(self, user_id: int) -> int:
-        """Return the user's first workspace or raise WorkspaceNotFoundError."""
-        workspaces = await workspace_repository.list_for_user(self._db, user_id)
-        if not workspaces:
+        """Return the user's own workspace or raise WorkspaceNotFoundError."""
+        workspace_id = await workspace_repository.get_home_workspace_id(
+            self._db, user_id
+        )
+        if workspace_id is None:
             raise WorkspaceNotFoundError("No workspace found for user")
-        return workspaces[0].id
+        return workspace_id
+
+    async def _conversation_workspace_id(
+        self, conversation_id: int, user_id: int
+    ) -> int:
+        """Return the workspace an owned conversation was started in."""
+        workspace_id = await agent_repository.get_conversation_workspace_id(
+            self._db, conversation_id, user_id
+        )
+        if workspace_id is None:
+            raise ConversationNotFoundError("Conversation not found")
+        return workspace_id
 
     async def list_conversations(
         self,
@@ -121,11 +138,9 @@ class AgentEndpointService:
         *,
         include_archived: bool = False,
     ) -> list[ConversationResponse]:
-        """List conversations for the user's workspace."""
-        workspace_id = await self._resolve_workspace_id(user_id)
+        """List the user's conversations from every workspace they belong to."""
         return await self._conversations.list_conversations(
             user_id,
-            workspace_id,
             include_archived=include_archived,
         )
 
@@ -148,7 +163,7 @@ class AgentEndpointService:
         user_id: int,
     ) -> ConversationResponse:
         """Fetch an owned conversation or raise ConversationNotFoundError."""
-        workspace_id = await self._resolve_workspace_id(user_id)
+        workspace_id = await self._conversation_workspace_id(conversation_id, user_id)
         conv = await self._conversations.get_conversation(
             conversation_id, user_id, workspace_id
         )
@@ -163,7 +178,7 @@ class AgentEndpointService:
         payload: ConversationUpdate,
     ) -> ConversationResponse:
         """Update an owned conversation and commit, or raise ConversationNotFoundError."""
-        workspace_id = await self._resolve_workspace_id(user_id)
+        workspace_id = await self._conversation_workspace_id(conversation_id, user_id)
         updated = await self._conversations.update_conversation(
             conversation_id, user_id, workspace_id, payload
         )
@@ -178,7 +193,7 @@ class AgentEndpointService:
         user_id: int,
     ) -> None:
         """Delete an owned conversation and commit, or raise ConversationNotFoundError."""
-        workspace_id = await self._resolve_workspace_id(user_id)
+        workspace_id = await self._conversation_workspace_id(conversation_id, user_id)
         deleted = await self._conversations.delete_conversation(
             conversation_id, user_id, workspace_id
         )
@@ -192,7 +207,7 @@ class AgentEndpointService:
         user_id: int,
     ) -> ConversationHistoryResponse:
         """Load persisted message history for an owned conversation."""
-        workspace_id = await self._resolve_workspace_id(user_id)
+        workspace_id = await self._conversation_workspace_id(conversation_id, user_id)
         history = await self._conversations.get_history(
             conversation_id, user_id, workspace_id
         )
@@ -207,7 +222,7 @@ class AgentEndpointService:
         payload: MessageCreate,
     ) -> dict[str, Any]:
         """Process a user message turn, commit, and serialize the response payload."""
-        workspace_id = await self._resolve_workspace_id(user_id)
+        workspace_id = await self._conversation_workspace_id(conversation_id, user_id)
         try:
             turn = await self._conversations.send_message(
                 conversation_id,
@@ -232,7 +247,7 @@ class AgentEndpointService:
         user_id: int,
     ) -> PlanResponse:
         """Create a versioned plan for an owned conversation and commit."""
-        workspace_id = await self._resolve_workspace_id(user_id)
+        workspace_id = await self._conversation_workspace_id(conversation_id, user_id)
         try:
             result = await self._conversations.create_plan(
                 conversation_id, user_id, workspace_id
@@ -251,7 +266,7 @@ class AgentEndpointService:
         payload: PlanApproveRequest,
     ) -> PlanApprovalResponse:
         """Approve a reviewed plan version and enqueue its lead run."""
-        workspace_id = await self._resolve_workspace_id(user_id)
+        workspace_id = await self._conversation_workspace_id(conversation_id, user_id)
         try:
             return await self._conversations.approve_plan(
                 conversation_id,
@@ -281,7 +296,7 @@ class AgentEndpointService:
         user_id: int,
     ) -> RunCancelResponse:
         """Request idempotent cancellation of an owned conversation run."""
-        workspace_id = await self._resolve_workspace_id(user_id)
+        workspace_id = await self._conversation_workspace_id(conversation_id, user_id)
         try:
             return await self._conversations.cancel_run(
                 conversation_id, run_id, user_id, workspace_id

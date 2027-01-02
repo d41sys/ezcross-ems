@@ -12,12 +12,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.main import app
 from app.models.enums import (
+    CounterfactualProposalState,
     ExperimentStatus,
     ExplanationArtifactStatus,
     WorkspaceRole,
 )
 from app.models.experiment import Experiment
-from app.models.explanation_artifact import ExplanationArtifact, ExplanationBlock
+from app.models.explanation_artifact import (
+    CounterfactualProposal,
+    ExplanationArtifact,
+    ExplanationBlock,
+)
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 
@@ -407,7 +412,7 @@ async def test_cross_user_idor_rejected_for_explanations_and_counterfactuals(
     finally:
         await foreign.aclose()
 
-    # Owner can still approve and run their own persisted proposal
+    # Nothing can run a proposal yet: the owner is told so, and it stays as it is.
     owner_run = await auth_client.post(
         f"/api/v1/counterfactual-proposals/{proposal['id']}/run",
         json={
@@ -416,5 +421,7 @@ async def test_cross_user_idor_rejected_for_explanations_and_counterfactuals(
             "idempotency_key": f"owner-{uuid.uuid4().hex[:8]}",
         },
     )
-    assert owner_run.status_code == 201
-    assert owner_run.json()["proposal_id"] == proposal["id"]
+    assert owner_run.status_code == 501
+    stored = await db.get(CounterfactualProposal, proposal["id"])
+    assert stored is not None
+    assert stored.state == CounterfactualProposalState.PROPOSED

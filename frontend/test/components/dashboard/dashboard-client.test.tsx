@@ -151,12 +151,11 @@ describe('DashboardClient', () => {
   describe('AI prompt', () => {
     const field = () => screen.findByRole('textbox', { name: 'Ask the AI agent' })
 
-    it('says which run it is next to, and typing or focusing does not open the agent pane', async () => {
+    it('names the run in the field, and typing or focusing does not open the agent pane', async () => {
       render(<DashboardClient />)
       const input = await field()
 
-      expect(input).toHaveAttribute('placeholder', 'Ask the agent about EXP-40')
-      expect(await screen.findByText('Rotterdam LEC · EXP-40 · North Office')).toBeInTheDocument()
+      await waitFor(() => expect(input).toHaveAttribute('placeholder', 'Ask the agent about EXP-40'))
       fireEvent.focus(input)
       fireEvent.change(input, { target: { value: 'hi' } })
       expect(agent.setDraft).toHaveBeenCalledWith('hi')
@@ -272,12 +271,11 @@ describe('DashboardClient', () => {
       const input = await field()
 
       expect(input).toHaveAttribute('placeholder', 'Ask the agent')
-      expect(screen.getByText('No run in view')).toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Example prompts' }))
       expect(await screen.findByRole('menuitem', { name: AGENT_PROMPT_SUGGESTIONS[0] })).toBeInTheDocument()
     })
 
-    it('blurs the workspace on focus and lets the scope dropdown switch to create-environment prompting', async () => {
+    it('blurs the workspace on focus and offers prompts that create an environment', async () => {
       const user = userEvent.setup()
       render(<DashboardClient />)
       const input = await field()
@@ -286,8 +284,7 @@ describe('DashboardClient', () => {
       expect(screen.getByTestId('composer-blur-backdrop')).toHaveClass('opacity-100')
       expect(screen.getByRole('region', { name: 'AI prompt options' })).toBeInTheDocument()
 
-      await user.click(screen.getByRole('button', { name: 'Prompt scope and mode' }))
-      await user.click(await screen.findByRole('menuitem', { name: /Create new environment/i }))
+      await user.click(screen.getByRole('button', { name: 'Create new environment' }))
       await user.click(screen.getByRole('button', { name: /Residential energy community/i }))
 
       expect(agent.setDraft).toHaveBeenLastCalledWith(
@@ -297,13 +294,14 @@ describe('DashboardClient', () => {
       expect(agent.send).not.toHaveBeenCalled()
     })
 
-    it('exposes the model picker, attach, and mic controls inside the composer', async () => {
+    it('offers only controls that change what is sent: no files and no scope', async () => {
       render(<DashboardClient />)
       await field()
 
       expect(screen.getByRole('button', { name: 'Model: Big' })).toBeInTheDocument()
-      expect(screen.getByLabelText('Attach file')).toBeInTheDocument()
       expect(screen.getByLabelText('Voice input')).toBeInTheDocument()
+      expect(screen.queryByLabelText(/attach/i)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /scope/i })).not.toBeInTheDocument()
     })
   })
 

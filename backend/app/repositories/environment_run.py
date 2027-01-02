@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import SimulationStatus
 from app.models.environment_run import EnvironmentRun
+from app.repositories.run_handover import lock_run
 
 MAX_PAGE_LIMIT = 1000
 _MAX_ALGORITHM_LENGTH = 120
@@ -93,6 +94,7 @@ async def update_environment_run_status(
     error_message: str | None = None,
 ) -> EnvironmentRun:
     """Transition an environment run status and safely bound error_message length."""
+    await lock_run(db, environment_run)
     environment_run.status = status
     environment_run.error_message = (
         error_message[:_MAX_ERROR_MESSAGE_LENGTH] if error_message is not None else None
@@ -118,6 +120,7 @@ async def update_environment_run_results(
     status: SimulationStatus = SimulationStatus.COMPLETED,
 ) -> EnvironmentRun:
     """Persist run results, update status, and record completion timestamp."""
+    await lock_run(db, environment_run)
     environment_run.result_summary = dict(result_summary)
     environment_run.status = status
     if status == SimulationStatus.COMPLETED:

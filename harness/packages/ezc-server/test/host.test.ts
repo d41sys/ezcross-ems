@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { Type } from "@sinclair/typebox";
 import { defineTool } from "@ezcross/ezc-harness";
 import type { HostFrame } from "@ezcross/ezc-wire";
@@ -53,6 +55,17 @@ describe("ezc-server host", () => {
 			expect(welcome.sessionId).toBeTruthy();
 			expect(welcome.state?.sessionName).toBe("drawer");
 		}
+		client.close();
+	});
+
+	it("starts a new chat when the last one can not be read at all", async () => {
+		const sessionDir = tempDir();
+		mkdirSync(join(sessionDir, "lost"));
+		writeFileSync(join(sessionDir, "lost", "1-empty.jsonl"), "");
+		const server = await boot({ sessionDir });
+		const client = await TestClient.connect(server.url);
+		const { snapshot } = await client.join("u:lost");
+		expect(snapshot.t).toBe("snapshot");
 		client.close();
 	});
 

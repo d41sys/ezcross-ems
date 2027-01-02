@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import socket
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
+import pytest
 from httpx import AsyncClient
 from sqlalchemy import select, update
 
@@ -404,3 +407,38 @@ async def test_signed_webhook_delivery_records_audit_row_and_valid_hmac(
             .all()
         )
         assert len(db_deliveries) == 1
+
+
+async def test_webhook_to_a_name_that_resolves_to_a_private_address_is_not_sent(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, jwt_token = await _register_user(client, "wh-private@example.com")
+    headers = {"Authorization": f"Bearer {jwt_token}"}
+    create_resp = await client.post(
+        "/api/v1/integrations/webhooks",
+        headers=headers,
+        json={
+            "name": "Receiver",
+            "target_url": "https://hooks.example.com/receive",
+            "events": ["experiment.completed"],
+        },
+    )
+    assert create_resp.status_code == 201, create_resp.text
+
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host: Any, *args: Any, **kwargs: Any) -> Any:
+        if host == "hooks.example.com":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))]
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    test_resp = await client.post(
+        f"/api/v1/integrations/webhooks/{create_resp.json()['id']}/test",
+        headers=headers,
+    )
+
+    assert test_resp.status_code == 200, test_resp.text
+    delivery = test_resp.json()["delivery"]
+    assert delivery["delivered"] is False
+    assert "public" in delivery["error_message"]

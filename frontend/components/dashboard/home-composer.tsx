@@ -1,23 +1,17 @@
 'use client'
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 
 import { AGENT_PROMPT_SUGGESTIONS } from '@/components/agent/agent-composer'
 import { AgentModelPicker } from '@/components/agent/agent-model-picker'
 import { useAgent } from '@/components/agent/agent-provider'
 import {
-  AgentWorkbenchIcon,
   ArrowRightWorkbenchIcon,
   ArrowUpWorkbenchIcon,
-  AskScopeIcon,
-  AttachFileIcon,
   Badge,
   BuildingEnvIcon,
   Button,
-  CheckWorkbenchIcon,
-  ChevronDownIcon,
-  CloseWorkbenchIcon,
   CommunityEnvIcon,
   CompareRunsIcon,
   CustomPromptEnvIcon,
@@ -30,7 +24,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   ExamplesIdeaIcon,
-  FileChipIcon,
   Kbd,
   MaximizeWorkbenchIcon,
   MicOffIcon,
@@ -40,13 +33,10 @@ import {
   PlusWorkbenchIcon,
   Text,
   Textarea,
-  useFilePicker,
   type WorkbenchIcon,
 } from '@/components/ui'
 import type { Experiment } from '@/lib/api'
 import { shouldSubmitOnEnter } from '@/lib/agent/composer'
-
-export type ComposerMode = 'viewing' | 'ask' | 'create'
 
 interface PromptCard {
   id: string
@@ -112,32 +102,24 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
 export interface HomeComposerProps {
   run: Experiment | undefined
   siteName?: string
-  context: string | null
   active: boolean
   onActiveChange: (active: boolean) => void
 }
 
 /**
  * Home AI composer — 3-zone Spotlight architecture:
- *  1. Top Context & Engine strip: unified scope pill ("Viewing …" / "Ask anything" / "Create new environment")
- *     + removable attachment chips on the left, the agent's model picker on the right.
- *  2. Breathable auto-expanding prompt canvas with drag-and-drop file support.
- *  3. Perimeter action rail: Attach, Mic, Examples on the left; Send anchor on the right.
+ *  1. Status strip: what happened to the last message on the left, the agent's model picker on the right.
+ *  2. Breathable auto-expanding prompt canvas.
+ *  3. Perimeter action rail: Mic, Examples on the left; Send anchor on the right.
  *  Submitting shifts layout attention directly into the Full-View AI Agent chat panel with live Model Reasoning.
  *  When docked in Split side-panel mode, collapses into a quiet 1-line strip so attention stays on the right panel.
  */
 const COMPOSER_EASE = [0.16, 1, 0.3, 1] as const
 
-export function HomeComposer({ run, siteName, context, active, onActiveChange }: HomeComposerProps) {
+export function HomeComposer({ run, siteName, active, onActiveChange }: HomeComposerProps) {
   const { draft, setDraft, open, openFullView, isOpen, fullView, send, pending, enqueue, newConversation } = useAgent()
   const reduceMotion = useReducedMotion()
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -147,16 +129,13 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
   // WebKit fires the confirming Enter keydown after `compositionend`; the reset waits a tick.
   const composingRef = useRef(false)
 
-  const [mode, setMode] = useState<ComposerMode>('viewing')
-  const [attachments, setAttachments] = useState<File[]>([])
-  const [draggingFile, setDraggingFile] = useState(false)
+  /** The suggestion panel shows the prompts that create an environment. */
+  const [creating, setCreating] = useState(false)
   const [listening, setListening] = useState(false)
   const [voiceNote, setVoiceNote] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
 
-  const empty = !draft.trim() && attachments.length === 0
-  const effectiveMode: ComposerMode = mode === 'viewing' && !context ? 'viewing' : mode
-  const contextAware = effectiveMode !== 'ask' && Boolean(context)
+  const empty = !draft.trim()
 
   // Run-specific example prompts (kept compatible with existing test & agent contracts).
   const prompts = useMemo(
@@ -255,12 +234,9 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
     })
   }
 
-  const selectMode = (next: ComposerMode) => {
-    setMode(next)
-    if (next === 'create') {
-      onActiveChange(true)
-      requestAnimationFrame(() => inputRef.current?.focus())
-    }
+  const showCreatePrompts = () => {
+    setCreating(true)
+    requestAnimationFrame(() => inputRef.current?.focus())
   }
 
   const toggleMic = () => {
@@ -306,51 +282,9 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
     }
   }
 
-  const handleFilesSelected = (files: FileList | File[] | null) => {
-    if (!files || files.length === 0) return
-    const next = Array.from(files)
-    setAttachments((prev) => {
-      const seen = new Set(prev.map((f) => `${f.name}:${f.size}`))
-      return [...prev, ...next.filter((f) => !seen.has(`${f.name}:${f.size}`))]
-    })
-  }
-
-  const filePicker = useFilePicker({
-    multiple: true,
-    accept: '.csv,.json,.txt,.md,.pdf,.xlsx,.png,.jpg,.jpeg',
-    inputLabel: 'Upload attachment',
-    onFilesSelect: (files) => handleFilesSelected(files),
-  })
-
-  const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
-    if (!event.dataTransfer?.types?.includes('Files')) return
-    event.preventDefault()
-    if (!draggingFile) setDraggingFile(true)
-  }
-
-  const handleDragLeave = (event: DragEvent<HTMLFormElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-      setDraggingFile(false)
-    }
-  }
-
-  const handleDrop = (event: DragEvent<HTMLFormElement>) => {
-    if (!event.dataTransfer?.files?.length) return
-    event.preventDefault()
-    setDraggingFile(false)
-    handleFilesSelected(event.dataTransfer.files)
-    inputRef.current?.focus()
-  }
-
   const submit = async () => {
     if (empty) return
     const rawText = draft
-    const attachedNames = attachments.map((f) => f.name)
-    const payload =
-      attachedNames.length > 0
-        ? `${rawText.trim()}${rawText.trim() ? '\n\n' : ''}[Attached files: ${attachedNames.join(', ')}]`
-        : rawText
-
     setFailed(false)
     setVoiceNote(null)
     onActiveChange(false)
@@ -361,12 +295,11 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
       if (openFullView) openFullView()
       else open()
       setDraft('')
-      setAttachments([])
       if (pending) {
-        enqueue(payload)
+        enqueue(rawText)
         return
       }
-      if (await send(payload)) return
+      if (await send(rawText)) return
     } catch {
       // Falls through: the text goes back and the row says it was not sent.
     }
@@ -374,14 +307,11 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
     setFailed(true)
   }
 
-  const placeholder =
-    effectiveMode === 'create'
-      ? 'Describe the new environment to create (location, buildings, PV, BESS)…'
-      : effectiveMode === 'ask'
-        ? 'Ask anything about energy dispatch, forecasting, or flexibility…'
-        : run
-          ? `Ask the agent about EXP-${run.id}`
-          : 'Ask the agent'
+  const placeholder = creating
+    ? 'Describe the new environment to create (location, buildings, PV, BESS)…'
+    : run
+      ? `Ask the agent about EXP-${run.id}`
+      : 'Ask the agent'
 
   const docked = isOpen && !fullView
 
@@ -412,15 +342,8 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
         <div className="relative w-full">
           <form
             ref={formRef}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
             className={`relative flex w-full flex-col overflow-hidden rounded-2xl border bg-(--surface-bg) shadow-none transition-[border-color,background-color] duration-150 ${
-              draggingFile
-                ? 'border-dashed border-(--accent-background-strong) bg-(--interactive-selected-bg)'
-                : active
-                  ? 'border-(--accent-background-strong)'
-                  : 'border-(--border-default)'
+              active ? 'border-(--accent-background-strong)' : 'border-(--border-default)'
             }`}
             onSubmit={(event) => {
               event.preventDefault()
@@ -428,7 +351,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
             }}
           >
 
-        {/* ── ZONE 1: Top Context & Engine Strip ─────────────────────────────────── */}
+        {/* ── ZONE 1: Status & Engine Strip ─────────────────────────────────── */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-2 pb-1">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5" aria-live="polite">
             {failed ? (
@@ -439,113 +362,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
               <Text as="p" variant="caption" truncate className="px-1">
                 The agent is working. Sent messages queue.
               </Text>
-            ) : (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="bare"
-                    size="bare"
-                    aria-label="Prompt scope and mode"
-                    className={`group inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors duration-150 ${
-                      effectiveMode === 'create'
-                        ? 'border-(--interactive-selected-border) bg-(--interactive-selected-bg) font-medium text-(--accent-text)'
-                        : 'border-(--border-subtle) bg-(--surface-subtle) text-(--text-muted) hover:border-(--border-default) hover:text-(--text-default)'
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`size-1.5 shrink-0 rounded-full ${
-                        effectiveMode === 'create' || (contextAware && context)
-                          ? 'bg-(--interactive-primary-bg)'
-                          : 'bg-(--text-muted)'
-                      }`}
-                    />
-                    <span className="truncate">
-                      {effectiveMode === 'create' ? (
-                        'Create new environment'
-                      ) : effectiveMode === 'ask' ? (
-                        <span className="text-(--text-soft)">Ask anything</span>
-                      ) : context ? (
-                        <>
-                          Viewing <span className="font-medium text-(--text-default)">{context}</span>
-                        </>
-                      ) : (
-                        'No run in view'
-                      )}
-                    </span>
-                    <ChevronDownIcon
-                      aria-hidden="true"
-                      className="size-3 shrink-0 opacity-70 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-data-[state=open]:rotate-180"
-                    />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" sideOffset={6} className="w-72 shadow-none">
-                  <DropdownMenuLabel>Prompt scope</DropdownMenuLabel>
-                  {context ? (
-                    <DropdownMenuItem onSelect={() => selectMode('viewing')} className="justify-between gap-2.5 py-1.5">
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <AgentWorkbenchIcon className="size-3.5 shrink-0 text-(--accent-text)" aria-hidden="true" />
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate text-xs font-medium text-(--text-default)">Viewing {context}</span>
-                          <span className="truncate text-[11px] text-(--text-muted)">Include active site &amp; run telemetry</span>
-                        </span>
-                      </span>
-                      {effectiveMode === 'viewing' ? <CheckWorkbenchIcon className="text-(--accent-text)!" aria-hidden="true" /> : null}
-                    </DropdownMenuItem>
-                  ) : null}
-                  <DropdownMenuItem onSelect={() => selectMode('ask')} className="justify-between gap-2.5 py-1.5">
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      <AskScopeIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                      <span className="flex min-w-0 flex-col">
-                        <span className="text-xs font-medium text-(--text-default)">Ask anything</span>
-                        <span className="truncate text-[11px] text-(--text-muted)">General EMS question, no run context</span>
-                      </span>
-                    </span>
-                    {effectiveMode === 'ask' ? <CheckWorkbenchIcon className="text-(--accent-text)!" aria-hidden="true" /> : null}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => selectMode('create')} className="justify-between gap-2.5 py-1.5">
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      <PlusWorkbenchIcon className="size-3.5 shrink-0 text-(--accent-text)" aria-hidden="true" />
-                      <span className="flex min-w-0 flex-col">
-                        <span className="text-xs font-medium text-(--accent-text)">Create new environment</span>
-                        <span className="truncate text-[11px] text-(--text-muted)">Guided setup for a new site or LEC</span>
-                      </span>
-                    </span>
-                    {effectiveMode === 'create' ? <CheckWorkbenchIcon className="text-(--accent-text)!" aria-hidden="true" /> : null}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-
-            {/* Tangible removable context/file chips right beside the scope pill */}
-            <AnimatePresence initial={false}>
-              {attachments.map((file) => (
-                <motion.span
-                  key={`${file.name}:${file.size}`}
-                  initial={reduceMotion ? false : { opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
-                  transition={{ duration: 0.16, ease: COMPOSER_EASE }}
-                  className="inline-flex h-6 items-center gap-1 rounded-full border border-(--border-default) bg-(--surface-bg) px-2 text-xs text-(--text-default)"
-                >
-                  <FileChipIcon className="size-3 text-(--accent-text)" aria-hidden="true" />
-                  <span className="max-w-28 truncate font-medium">{file.name}</span>
-                  <span className="text-[11px] tabular-nums text-(--text-muted)">{formatBytes(file.size)}</span>
-                  <Button
-                    type="button"
-                    variant="bare"
-                    size="bare"
-                    aria-label={`Remove attachment ${file.name}`}
-                    onClick={() => setAttachments((prev) => prev.filter((f) => !(f.name === file.name && f.size === file.size)))}
-                    className="ml-0.5 inline-flex size-4 items-center justify-center rounded-full text-(--text-muted) transition-colors hover:text-(--text-default) [&_svg]:size-3"
-                  >
-                    <CloseWorkbenchIcon className="size-3" aria-hidden="true" />
-                  </Button>
-                </motion.span>
-              ))}
-            </AnimatePresence>
+            ) : null}
           </div>
 
           <AgentModelPicker align="end" className="h-6 rounded-full border border-(--border-subtle) bg-(--surface-subtle) hover:border-(--border-default)" />
@@ -587,16 +404,14 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
             className="max-h-36 min-h-8 w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-0.5 py-1 text-sm leading-6 shadow-none focus-visible:border-0 focus-visible:ring-0"
           />
 
-          {/* Inline status strip for drag-drop or voice listening */}
-          {listening || voiceNote || draggingFile ? (
+          {/* Inline status strip for voice listening */}
+          {listening || voiceNote ? (
             <div
               role="status"
               aria-live="polite"
               className="mt-1 mb-0.5 flex items-center gap-2 rounded-lg border border-(--interactive-selected-border) bg-(--interactive-selected-bg) px-2.5 py-1.5 text-xs text-(--accent-text)"
             >
-              {draggingFile ? (
-                <span className="font-medium">Drop files to attach to this prompt</span>
-              ) : listening ? (
+              {listening ? (
                 <>
                   <span className="size-2 shrink-0 motion-safe:animate-pulse rounded-full bg-(--interactive-primary-bg)" aria-hidden="true" />
                   <span className="font-medium">Listening… speak your prompt</span>
@@ -608,25 +423,10 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
           ) : null}
         </div>
 
-        {/* Hidden file input for Attach */}
-        {filePicker.input}
-
         {/* ── ZONE 3: Bottom Perimeter Action Rail ───────────────────────────────── */}
         <div className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-2">
           {/* Left: calm input-modifier tools */}
           <div className="flex items-center gap-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Attach file"
-              title="Attach CSV, JSON, PDF, or image"
-              onClick={filePicker.open}
-              className="size-7 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
-            >
-              <AttachFileIcon aria-hidden="true" className="size-4" />
-            </Button>
-
             <Button
               type="button"
               variant="ghost"
@@ -688,7 +488,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                     className="whitespace-normal py-1.5 leading-snug"
                     onSelect={() => {
                       setFailed(false)
-                      setMode('create')
+                      setCreating(true)
                       setDraft(preset.prompt)
                       onActiveChange(false)
                     }}
@@ -732,27 +532,25 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Text as="p" size="xs" weight="semibold">
-                  {effectiveMode === 'create'
+                  {creating
                     ? 'Create new environment with prompt'
-                    : effectiveMode === 'ask'
-                      ? 'Ask anything'
-                      : run
-                        ? `Suggestions for EXP-${run.id}`
-                        : 'Suggested prompts'}
+                    : run
+                      ? `Suggestions for EXP-${run.id}`
+                      : 'Suggested prompts'}
                 </Text>
-                {effectiveMode === 'create' ? (
+                {creating ? (
                   <Badge variant="brand" size="xs">
                     Prompt builder
                   </Badge>
                 ) : null}
               </div>
-              {effectiveMode === 'create' ? (
+              {creating ? (
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => selectMode(context ? 'viewing' : 'ask')}
+                  onClick={() => setCreating(false)}
                   className="h-6 px-2 text-xs text-(--text-muted) hover:text-(--text-default)"
                 >
                   Back to {run ? `EXP-${run.id}` : 'general'}
@@ -763,7 +561,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                   variant="ghost"
                   size="sm"
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => selectMode('create')}
+                  onClick={showCreatePrompts}
                   className="h-6 gap-1 px-2 text-xs font-medium text-(--accent-text) hover:bg-(--interactive-selected-bg)"
                 >
                   <PlusWorkbenchIcon className="size-3" aria-hidden="true" />
@@ -773,7 +571,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
               )}
             </div>
 
-            {effectiveMode === 'create' ? (
+            {creating ? (
               <div className="grid gap-2 sm:grid-cols-2">
                 {CREATE_ENV_PRESETS.map((preset) => {
                   const Icon = preset.icon
@@ -836,9 +634,8 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
               </div>
             )}
 
-            {/* Quiet keyboard & context status footer */}
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-2 text-[11px] text-(--text-muted)">
-              <span>{contextAware ? 'Context aware' : 'No context'}</span>
+            {/* Quiet keyboard footer */}
+            <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-(--border-subtle) pt-2 text-[11px] text-(--text-muted)">
               <span className="hidden items-center gap-2 sm:inline-flex">
                 <span className="inline-flex items-center gap-1">
                   <Kbd>↵</Kbd>

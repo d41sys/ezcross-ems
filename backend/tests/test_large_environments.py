@@ -214,9 +214,7 @@ async def test_a_run_of_too_many_buildings_is_not_made(
         started.append(experiment_id)
         return SimpleNamespace(id="task")
 
-    monkeypatch.setattr(
-        "app.api.v1.endpoints.experiments.run_experiment_task.delay", start
-    )
+    monkeypatch.setattr("app.tasks.experiment_task.run_experiment_task.delay", start)
     most = max_buildings("day_ahead_aggregator")
     source = await _experiment(
         db, environment_id, buildings=most + 1, algorithm="day_ahead_aggregator"

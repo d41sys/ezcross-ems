@@ -494,7 +494,10 @@ async function startServices() {
     const uvicornArgs = ['run', '--no-sync', 'python', '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8010', '--http', 'h11']
     if (DEV) uvicornArgs.push('--reload')
     start('Backend', 'uv', uvicornArgs, backend, secret)
-    start('Worker', 'uv', ['run', '--no-sync', 'python', '-m', 'celery', '-A', 'app.tasks.celery_app', 'worker', '--loglevel=info', '--concurrency=2'], backend, {})
+    const workerArgs = ['run', '--no-sync', 'python', '-m', 'celery', '-A', 'app.tasks.celery_app', 'worker', '--loglevel=info', '--concurrency=2']
+    // This worker also starts the saved schedules when they are due. Celery can not do both in one process on Windows.
+    if (process.platform !== 'win32') workerArgs.push('--beat', `--schedule=${path.join(electron.app.getPath('userData'), 'celerybeat-schedule')}`)
+    start('Worker', 'uv', workerArgs, backend, {})
   }
   if (!(await isUp(AGENT))) {
     start(

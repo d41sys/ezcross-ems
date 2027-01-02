@@ -75,8 +75,14 @@ export function createEnvironment(token: string, data: EnvironmentCreate): Promi
   })
 }
 
-export function updateEnvironment(token: string, id: number, data: EnvironmentUpdate): Promise<Environment> {
+export function updateEnvironment(
+  token: string,
+  id: number,
+  data: EnvironmentUpdate,
+  options: Pick<RequestInit, 'keepalive'> = {},
+): Promise<Environment> {
   return apiFetch<Environment>(`/environments/${id}`, {
+    ...options,
     method: 'PATCH',
     token,
     body: JSON.stringify(data),

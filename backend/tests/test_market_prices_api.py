@@ -35,17 +35,17 @@ def _epoch(hour: int, minute: int = 0) -> int:
     return int(datetime(2026, 5, 1, hour, minute, tzinfo=UTC).timestamp())
 
 
-def _sample_15min_payload() -> dict[str, Any]:
+def _sample_15min_payload(hour: int = 0) -> dict[str, Any]:
     return {
         "unix_seconds": [
-            _epoch(0, 0),
-            _epoch(0, 15),
-            _epoch(0, 30),
-            _epoch(0, 45),
-            _epoch(1, 0),
-            _epoch(1, 15),
-            _epoch(1, 30),
-            _epoch(1, 45),
+            _epoch(hour, 0),
+            _epoch(hour, 15),
+            _epoch(hour, 30),
+            _epoch(hour, 45),
+            _epoch(hour + 1, 0),
+            _epoch(hour + 1, 15),
+            _epoch(hour + 1, 30),
+            _epoch(hour + 1, 45),
         ],
         "price": [90.0, 95.0, 105.0, 110.0, -5.0, 5.0, 15.0, 25.0],
         "unit": "EUR / MWh",
@@ -110,7 +110,8 @@ async def test_get_day_ahead_prices_caches_and_aggregates(
         url: str, params: dict[str, str], timeout: float
     ) -> _FakeProviderResponse:
         calls["n"] += 1
-        return _FakeProviderResponse(_sample_15min_payload())
+        # Only an answer that reaches the end of the day is kept.
+        return _FakeProviderResponse(_sample_15min_payload(hour=20))
 
     monkeypatch.setattr(day_ahead_feed.httpx, "get", fake_get)
 

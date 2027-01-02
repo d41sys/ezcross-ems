@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -23,6 +23,7 @@ from app.models.lec import LEC
 from app.models.scenario import Scenario
 from app.models.simulation import Simulation
 from app.models.strategy import Strategy
+from app.repositories.run_handover import lock_run
 from app.schemas.simulation import EnvironmentSimulationCreate, SimulationCreate
 
 MAX_LIMIT = 1000
@@ -215,6 +216,7 @@ async def update_simulation_status(
     error_message: str | None = None,
 ) -> Simulation:
     """Transition simulation status, recording lifecycle timestamps and bounded error text."""
+    await lock_run(db, sim)
     sim.status = status
     if status == SimulationStatus.RUNNING:
         sim.started_at = datetime.now(UTC)
@@ -240,6 +242,7 @@ async def update_simulation_progress(
     This is a lightweight update that only touches the progress field,
     designed for frequent calls during simulation execution.
     """
+    await lock_run(db, sim)
     sim.progress_pct = max(0, min(100, progress_pct))
     await db.commit()
     await db.refresh(sim)
@@ -266,6 +269,7 @@ async def update_simulation_results(
     if not normalized_algorithm:
         raise ValueError("algorithm_used must not be empty")
 
+    await lock_run(db, sim)
     # Simulation.dispatch is a PostgreSQL JSON column storing a list of dispatch rows.
     setattr(sim, "dispatch", dispatch)
     sim.kpis = kpis
@@ -277,7 +281,48 @@ async def update_simulation_results(
     return sim
 
 
-async def delete_simulation(db: AsyncSession, sim: Simulation) -> None:
-    """Delete a simulation row."""
+async def requeue_simulation(
+    db: AsyncSession, sim: Simulation, task_id: str
+) -> Simulation | None:
+    """Make a simulation that is over wait for the worker of ``task_id``. None when it is not.
+
+    Its results stay until a worker starts on it.
+    """
+    requeued = await db.scalar(
+        update(Simulation)
+        .where(
+            Simulation.id == sim.id,
+            Simulation.status.in_(
+                [SimulationStatus.COMPLETED, SimulationStatus.FAILED]
+            ),
+        )
+        .values(
+            status=SimulationStatus.PENDING,
+            task_id=task_id,
+            progress_pct=0,
+            error_message=None,
+            started_at=None,
+            completed_at=None,
+        )
+        .returning(Simulation.id)
+    )
+    await db.commit()
+    if requeued is None:
+        return None
+    await db.refresh(sim)
+    return sim
+
+
+async def delete_simulation(db: AsyncSession, sim: Simulation) -> bool:
+    """Delete a simulation. False for one that is running: it stays.
+
+    One that waits can go. Its message may be lost, and a worker that still gets it finds
+    nothing to run.
+    """
+    await lock_run(db, sim)
+    if sim.status == SimulationStatus.RUNNING:
+        await db.rollback()
+        return False
     await db.delete(sim)
     await db.commit()
+    return True

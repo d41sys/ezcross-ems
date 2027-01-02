@@ -48,7 +48,6 @@ from app.models.experiment_schedule import ExperimentSchedule
 from app.models.forecast_task import ForecastTask
 from app.repositories.experiment_repository import (
     create_experiment,
-    set_experiment_task,
 )
 from app.schemas.forecast_task import (
     DEFAULT_FEATURE_PACKS,
@@ -70,9 +69,10 @@ from app.services.calculations.forecast_eda import (
     parse_wallclock_timestamp,
     resolve_forecast_columns,
 )
+from app.services.experiment_command_service import enqueue_experiment
 from app.services.innova_m1_service import m1_paths
 from app.services.library_service import UPLOAD_DIR, LibraryService
-from app.tasks.experiment_task import run_experiment_task
+from app.services.time_of_day import with_time_of_day
 
 logger = logging.getLogger(__name__)
 
@@ -370,7 +370,8 @@ async def _load_rows_from_dataset(
         )
 
     def _read_csv_rows(path: Path) -> list[dict[str, Any]]:
-        with open(path, encoding="utf-8", errors="replace") as file:
+        # Excel puts a byte order mark before the first column name.
+        with open(path, encoding="utf-8-sig", errors="replace") as file:
             return [dict(row) for row in csv.DictReader(file)]
 
     try:
@@ -546,6 +547,7 @@ async def crawl_historical_data(
     from app.services.ioe.ngsi_ld_client import (
         NgsiLdConfigError,
         NgsiLdError,
+        broker_auth_token,
         fetch_temporal_timeseries,
         validate_broker_url,
     )
@@ -573,7 +575,7 @@ async def crawl_historical_data(
             start_iso=req.start_date,
             end_iso=req.end_date,
             tenant=tenant,
-            auth_token=settings.NGSI_LD_AUTH_TOKEN,
+            auth_token=broker_auth_token(broker_url),
         )
     except NgsiLdConfigError as exc:
         raise HTTPException(
@@ -776,7 +778,11 @@ async def crawl_forecast_data(
             detail=f"Open-Meteo request failed: {exc}",
         ) from exc
 
-    timestamps = next(iter(series.values())).timestamps
+    # As far as all of them reach.
+    timestamps = min(
+        (item.timestamps for item in series.values()),
+        key=lambda times: times[-1] if times else "",
+    )
     summary = []
     for role, item in series.items():
         values = item.values
@@ -1225,8 +1231,7 @@ async def create_forecast_run(
 async def run_forecast_task(db: AsyncSession, task_id: int, user_id: int) -> Experiment:
     """Run a forecast task as it is set now."""
     exp = await create_forecast_run(db, task_id, user_id)
-    celery_result = run_experiment_task.delay(exp.id)
-    return await set_experiment_task(db, exp, str(celery_result.id))
+    return await enqueue_experiment(db, exp)
 
 
 def get_model_catalog(forecast_type: str) -> dict[str, Any]:
@@ -1414,12 +1419,17 @@ async def schedule_forecast_task(
             owner_id=user_id,
             name=f"Schedule: {task.name}",
             forecast_task_id=task.id,
-            timezone=req.timezone,
-            template_config={
-                "service": "forecasting",
-                "forecast_task_id": task.id,
-                "name": f"{task.name} (Scheduled)",
-            },
+            timezone=zone.key,
+            template_config=with_time_of_day(
+                {
+                    "service": "forecasting",
+                    "forecast_task_id": task.id,
+                    "name": f"{task.name} (Scheduled)",
+                },
+                first_run,
+                interval_sec,
+                zone,
+            ),
             interval_seconds=interval_sec,
             next_run_at=first_run.astimezone(UTC),
             enabled=True,
@@ -1427,15 +1437,18 @@ async def schedule_forecast_task(
         db.add(schedule)
     else:
         schedule.name = f"Schedule: {task.name}"
-        schedule.timezone = req.timezone
+        schedule.timezone = zone.key
         schedule.interval_seconds = interval_sec
         schedule.next_run_at = first_run.astimezone(UTC)
+        schedule.template_config = with_time_of_day(
+            schedule.template_config, first_run, interval_sec, zone
+        )
         schedule.enabled = True
 
     task.schedule_policy = {
         "mode": "schedule",
         "firstRunAt": req.first_run_at,
-        "timezone": req.timezone,
+        "timezone": zone.key,
         "repeatEveryDays": req.repeat_every_days,
     }
     await db.commit()

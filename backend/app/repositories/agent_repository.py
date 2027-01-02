@@ -82,6 +82,24 @@ async def get_conversation(
     return result.scalar_one_or_none()
 
 
+async def get_conversation_workspace_id(
+    db: AsyncSession, conversation_id: int, user_id: int
+) -> int | None:
+    """Return the workspace of a user's own conversation while they are a member."""
+    return await db.scalar(
+        select(AgentConversation.workspace_id)
+        .join(
+            WorkspaceMember,
+            WorkspaceMember.workspace_id == AgentConversation.workspace_id,
+        )
+        .where(
+            AgentConversation.id == conversation_id,
+            AgentConversation.owner_id == user_id,
+            WorkspaceMember.user_id == user_id,
+        )
+    )
+
+
 async def create_conversation(
     db: AsyncSession,
     workspace_id: int,
@@ -102,24 +120,34 @@ async def create_conversation(
 async def list_conversations(
     db: AsyncSession,
     user_id: int,
-    workspace_id: int,
+    workspace_id: int | None,
     limit: int = 50,
     include_archived: bool = False,
     *,
     skip: int = 0,
 ) -> list[AgentConversation]:
-    """Return past conversations for the user in the workspace, newest first."""
+    """Return the user's past conversations, newest first.
+
+    ``workspace_id=None`` covers every workspace the user is a member of.
+    """
     safe_skip, safe_limit = _clamp_pagination(
         skip, limit, maximum=MAX_CONVERSATIONS_LIMIT
     )
     if safe_limit == 0:
         return []
-    if not await _is_workspace_member(db, user_id, workspace_id):
+    conditions = [AgentConversation.owner_id == user_id]
+    if workspace_id is None:
+        conditions.append(
+            AgentConversation.workspace_id.in_(
+                select(WorkspaceMember.workspace_id).where(
+                    WorkspaceMember.user_id == user_id
+                )
+            )
+        )
+    elif await _is_workspace_member(db, user_id, workspace_id):
+        conditions.append(AgentConversation.workspace_id == workspace_id)
+    else:
         return []
-    conditions = [
-        AgentConversation.workspace_id == workspace_id,
-        AgentConversation.owner_id == user_id,
-    ]
     if not include_archived:
         conditions.append(AgentConversation.state != AgentConversationState.ARCHIVED)
     result = await db.execute(

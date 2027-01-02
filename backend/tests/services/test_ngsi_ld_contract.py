@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+import socket
+from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
 
+from app.core.config import settings
+from app.models.user import User
 from app.services.calculations.ngsi_ld import (
     DEFAULT_NGSI_LD_CONTEXT,
     export_environment_to_ngsi_ld,
@@ -24,7 +28,7 @@ from app.services.ioe.ngsi_ld_client import (
     upsert_entities,
     validate_broker_url,
 )
-from app.services.ngsi_ld_service import validate_bundle
+from app.services.ngsi_ld_service import query_broker_temporal, validate_bundle
 
 
 def _sample_environment() -> dict[str, Any]:
@@ -458,3 +462,88 @@ def test_round_trip_export_validate_upsert_and_import() -> None:
     assert restored["grid_export_limit_kw"] == 0.0
     assert len(restored["buildings"]) == 1
     assert len(restored["assets"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("broker_url", "expected"),
+    [
+        (None, "Bearer server-token"),
+        ("http://ORION.lab:80/broker/", "Bearer server-token"),
+        ("http://orion.lab/other", None),
+        ("http://orion.lab:1026/broker", None),
+        ("https://broker.example.org", None),
+    ],
+)
+async def test_only_the_configured_broker_receives_the_server_token(
+    monkeypatch: pytest.MonkeyPatch, broker_url: str | None, expected: str | None
+) -> None:
+    monkeypatch.setattr(settings, "NGSI_LD_BROKER_URL", "http://orion.lab/broker")
+    monkeypatch.setattr(settings, "NGSI_LD_AUTH_TOKEN", "server-token")
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json={"id": "urn:b:1", "type": "Building"})
+
+    await query_broker_temporal(
+        cast(User, SimpleNamespace(id=1)),
+        broker_url=broker_url,
+        entity_id="urn:b:1",
+        attribute="activePower",
+        start_date="2026-04-01T00:00:00Z",
+        end_date="2026-04-02T00:00:00Z",
+        transport=httpx.MockTransport(handler),
+    )
+
+    (request,) = sent
+    assert request.headers.get("authorization") == expected
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_only_the_configured_broker_may_be_on_a_private_network(
+    monkeypatch: pytest.MonkeyPatch, configured: bool
+) -> None:
+    monkeypatch.setattr(
+        settings, "NGSI_LD_BROKER_URL", "http://orion.lab:1026" if configured else None
+    )
+    monkeypatch.setattr(settings, "IOE_BASE_URL", None)
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_a, **_k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 0))
+        ],
+    )
+    sent: list[httpx.Request] = []
+
+    def handle(_self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json=[])
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+
+    if configured:
+        assert query_entities("http://orion.lab:1026") == []
+        assert len(sent) == 1
+    else:
+        with pytest.raises(NgsiLdConfigError, match="public"):
+            query_entities("http://orion.lab:1026")
+        assert sent == []
+
+
+def test_a_broker_redirect_is_an_error_and_is_not_followed() -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(307, headers={"location": "https://other.example.org/"})
+
+    with pytest.raises(NgsiLdError) as exc_info:
+        upsert_entities(
+            "https://broker.example.org",
+            [{"id": "urn:b:1", "type": "Building"}],
+            transport=httpx.MockTransport(handler),
+        )
+
+    assert exc_info.value.status_code == 307
+    assert len(sent) == 1

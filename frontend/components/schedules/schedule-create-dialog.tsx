@@ -19,6 +19,7 @@ import {
   ToggleGroupItem,
 } from '@/components/ui'
 import { createSchedule, type Schedule } from '@/lib/api/schedules'
+import { browserTimeZone } from '@/lib/formatters'
 import { formatCron, formatInterval } from './cron-utils'
 import {
   TEMPLATE_PRESETS,
@@ -96,6 +97,7 @@ export function ScheduleCreateDialog({ open, token, onClose, onCreated }: Schedu
           templateConfig: parsedTemplate,
           intervalSeconds: intervalSec,
           cronExpression: cron,
+          timezone: browserTimeZone(),
         },
         token,
       )

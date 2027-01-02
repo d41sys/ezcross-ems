@@ -10,6 +10,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Model, StreamFn } from "@ezcross/ezc-ai";
+import { SessionLogError } from "@ezcross/ezc-harness";
 import type {
 	AgentSession,
 	ApprovalDecision,
@@ -148,7 +149,12 @@ export class SessionHub {
 			});
 		};
 
-		const session = await open(false);
+		const session = await open(false).catch((error: unknown) => {
+			// Else every later visit would fail on the same file.
+			if (!(error instanceof SessionLogError)) throw error;
+			process.stderr.write(`[session-hub] a new chat is started: ${error.message}\n`);
+			return open(true);
+		});
 		const userDir = dirname(SessionHub.planSession(sessionDir, identity.userId, false).sessionFile);
 		const choice = catalog && new ModelChoice(catalog, join(userDir, "model.json"));
 		userSession = new UserSession(identity, session, () => open(true), signIn, choice);

@@ -18,8 +18,8 @@ from __future__ import annotations
 import math
 from collections import OrderedDict
 from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
 
 import httpx
 
@@ -39,8 +39,7 @@ WEATHER_VARIABLES: dict[str, str] = {
 _MAX_RETRIES = 3
 MAX_CACHE_ENTRIES = 256
 # Bounded LRU in-process response cache; key = (endpoint, lat, lon, vars, range).
-# Cache maps a tuple key to raw hourly arrays (strings for "time", floats for values).
-_CACHE: OrderedDict[tuple[str, ...], dict[str, list[str] | list[float]]] = OrderedDict()
+_CACHE: OrderedDict[tuple[str, ...], dict[str, WeatherSeries]] = OrderedDict()
 
 
 def clear_cache() -> None:
@@ -54,7 +53,7 @@ class OpenMeteoError(RuntimeError):
 
 @dataclass(frozen=True)
 class WeatherSeries:
-    """An hourly weather series for one covariate role."""
+    """An hourly weather series for one covariate role, without the hours that have no value."""
 
     role: str
     variable: str
@@ -157,8 +156,6 @@ def _request(url: str, params: dict[str, str | int | float]) -> dict[str, object
 
 
 def _parse_numeric_value(raw_value: object, *, variable: str, index: int) -> float:
-    if raw_value is None:
-        return 0.0
     if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
         raise OpenMeteoError(
             f"Open-Meteo variable '{variable}' has invalid value at index {index}: {raw_value!r}"
@@ -200,14 +197,30 @@ def _parse_hourly(
                 f"Open-Meteo variable '{variable}' length ({len(raw)}) "
                 f"does not match 'time' length ({len(timestamps)})"
             )
-        values = [
-            _parse_numeric_value(value, variable=variable, index=idx)
-            for idx, value in enumerate(raw)
-        ]
+        known = [idx for idx, value in enumerate(raw) if value is not None]
         series[role] = WeatherSeries(
-            role=role, variable=variable, timestamps=list(timestamps), values=values
+            role=role,
+            variable=variable,
+            timestamps=[timestamps[idx] for idx in known],
+            values=[
+                _parse_numeric_value(raw[idx], variable=variable, index=idx)
+                for idx in known
+            ],
         )
     return series
+
+
+def _hours_in(payload: dict[str, object]) -> int:
+    hourly = payload["hourly"]
+    return len(hourly["time"]) if isinstance(hourly, dict) else 0
+
+
+def _copy_of(series: dict[str, WeatherSeries]) -> dict[str, WeatherSeries]:
+    """A caller may change the lists that it gets."""
+    return {
+        role: replace(item, timestamps=list(item.timestamps), values=list(item.values))
+        for role, item in series.items()
+    }
 
 
 def fetch_weather_covariates(
@@ -275,6 +288,8 @@ def fetch_weather_covariates(
             variables_csv,
             str(validated_forecast_days),
             model or "",
+            # A forecast starts today, and a day later it is another one.
+            datetime.now(UTC).date().isoformat(),
         )
     else:
         url = settings.OPEN_METEO_ARCHIVE_URL
@@ -298,30 +313,17 @@ def fetch_weather_covariates(
     cached = _CACHE.get(cache_key)
     if cached is not None:
         _CACHE.move_to_end(cache_key)
-        timestamps = [str(t) for t in cached["time"]]
-        return {
-            role: WeatherSeries(
-                role=role,
-                variable=variable,
-                timestamps=list(timestamps),
-                values=[float(v) for v in cached[variable]],
-            )
-            for role, variable in variable_by_role.items()
-        }
+        return _copy_of(cached)
 
     payload = _request(url, params)
     series = _parse_hourly(payload, variable_by_role=variable_by_role)
 
-    # Cache defensive copies of the validated hourly arrays with bounded LRU eviction.
-    first_series = next(iter(series.values()))
-    entry: dict[str, list[str] | list[float]] = {
-        "time": list(first_series.timestamps),
-    }
-    for item in series.values():
-        entry[item.variable] = list(item.values)
-    _CACHE[cache_key] = entry
-    _CACHE.move_to_end(cache_key)
-    while len(_CACHE) > max(0, MAX_CACHE_ENTRIES):
-        _CACHE.popitem(last=False)
+    # The archive is some days behind. What is missing now can be there later.
+    hours = {len(item.values) for item in series.values()}
+    if future or hours == {_hours_in(payload)}:
+        _CACHE[cache_key] = _copy_of(series)
+        _CACHE.move_to_end(cache_key)
+        while len(_CACHE) > max(0, MAX_CACHE_ENTRIES):
+            _CACHE.popitem(last=False)
 
     return series

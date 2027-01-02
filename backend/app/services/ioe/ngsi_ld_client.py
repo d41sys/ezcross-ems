@@ -13,6 +13,9 @@ v1.8 Context Broker such as FIWARE Orion-LD, Scorpio, or Stellio:
 Security & reliability invariants:
 * Strict broker URL validation (HTTP/HTTPS only, rejects control characters,
   embedded credentials, and cloud-metadata / link-local SSRF targets).
+* The configured broker may be on a private network. Any other broker must
+  resolve to a public address, and never receives the configured token.
+* Redirects are not followed.
 * Retries only transient transport failures, HTTP 429, and HTTP 5xx responses
   (bounded to ``_MAX_RETRIES`` attempts).
 * Never invents synthetic observations; network, protocol, and payload errors
@@ -30,6 +33,7 @@ from urllib.parse import quote, urlparse
 import httpx
 
 from app.core.config import settings
+from app.core.outbound import BlockedAddressError, CheckedTransport
 
 _MAX_RETRIES = 3
 _LD_JSON_MEDIA_TYPE = "application/ld+json"
@@ -121,9 +125,10 @@ def validate_broker_url(broker_url: str) -> str:
 
     try:
         _ = parsed.port
-    except ValueError as exc:
+        httpx.URL(stripped)
+    except (ValueError, httpx.InvalidURL) as exc:
         raise NgsiLdConfigError(
-            f"NGSI-LD broker_url has an invalid port: {stripped!r}"
+            f"NGSI-LD broker_url has an invalid host or port: {stripped!r}"
         ) from exc
 
     if hostname in _BLOCKED_METADATA_HOSTS or hostname.endswith(".internal"):
@@ -143,6 +148,19 @@ def validate_broker_url(broker_url: str) -> str:
             )
 
     return stripped.rstrip("/")
+
+
+def is_configured_broker(broker_url: str) -> bool:
+    """Return whether ``broker_url`` is the broker the administrator configured."""
+    configured = settings.NGSI_LD_BROKER_URL or settings.IOE_BASE_URL
+    return configured is not None and (
+        httpx.URL(validate_broker_url(broker_url)) == httpx.URL(configured.rstrip("/"))
+    )
+
+
+def broker_auth_token(broker_url: str) -> str | None:
+    """Return the configured token for the configured broker, else ``None``."""
+    return settings.NGSI_LD_AUTH_TOKEN if is_configured_broker(broker_url) else None
 
 
 def _validate_entity_id(entity_id: str) -> str:
@@ -239,7 +257,8 @@ def _build_headers(
 
 def _execute_request(
     method: str,
-    url: str,
+    base_url: str,
+    path: str,
     *,
     headers: dict[str, str],
     params: dict[str, str | int] | None = None,
@@ -257,16 +276,23 @@ def _execute_request(
     last_error: Exception | None = None
     last_status: int | None = None
 
-    with httpx.Client(timeout=effective_timeout, transport=transport) as client:
+    if transport is None and not is_configured_broker(base_url):
+        transport = CheckedTransport()
+
+    with httpx.Client(
+        timeout=effective_timeout, transport=transport, follow_redirects=False
+    ) as client:
         for _attempt in range(_MAX_RETRIES):
             try:
                 response = client.request(
                     method,
-                    url,
+                    f"{base_url}{path}",
                     headers=headers,
                     params=params,
                     json=json_body,
                 )
+            except BlockedAddressError as exc:
+                raise NgsiLdConfigError(f"NGSI-LD broker_url: {exc}") from exc
             except httpx.TransportError as exc:
                 last_error = exc
                 continue
@@ -282,7 +308,7 @@ def _execute_request(
                 )
                 continue
 
-            if response.status_code >= 400:
+            if response.status_code >= 300:
                 detail_snippet = response.text[:250].strip()
                 raise NgsiLdError(
                     f"NGSI-LD broker returned HTTP {response.status_code}"
@@ -410,7 +436,7 @@ def fetch_temporal_timeseries(
     start_text, end_text = _validate_time_window(start_iso, end_iso)
 
     encoded_entity_id = quote(clean_entity_id, safe=":")
-    url = f"{base_url}/ngsi-ld/v1/temporal/entities/{encoded_entity_id}"
+    path = f"/ngsi-ld/v1/temporal/entities/{encoded_entity_id}"
     params: dict[str, str | int] = {
         "timerel": "between",
         "timeAt": start_text,
@@ -421,7 +447,8 @@ def fetch_temporal_timeseries(
 
     response = _execute_request(
         "GET",
-        url,
+        base_url,
+        path,
         headers=headers,
         params=params,
         timeout=timeout,
@@ -470,11 +497,12 @@ def query_entities(
         if clean_q:
             params["q"] = clean_q
 
-    url = f"{base_url}/ngsi-ld/v1/entities"
+    path = "/ngsi-ld/v1/entities"
     headers = _build_headers(tenant=tenant, auth_token=auth_token)
     response = _execute_request(
         "GET",
-        url,
+        base_url,
+        path,
         headers=headers,
         params=params,
         timeout=timeout,
@@ -513,7 +541,7 @@ def upsert_entities(
             "entities must be a non-empty list of NGSI-LD entity dicts"
         )
 
-    url = f"{base_url}/ngsi-ld/v1/entityOperations/upsert"
+    path = "/ngsi-ld/v1/entityOperations/upsert"
     headers = _build_headers(
         tenant=tenant,
         auth_token=auth_token,
@@ -521,7 +549,8 @@ def upsert_entities(
     )
     response = _execute_request(
         "POST",
-        url,
+        base_url,
+        path,
         headers=headers,
         json_body=entities,
         timeout=timeout,

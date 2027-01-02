@@ -14,6 +14,7 @@ vi.mock('@/components/ui', async (importOriginal) => ({
 vi.mock('@/lib/api', () => ({
   getConfigParams: vi.fn(),
   updateConfigParam: vi.fn(),
+  deleteConfigParam: vi.fn(),
 }))
 
 const mockConfigParams = [
@@ -93,6 +94,22 @@ describe('ConfigParamsSection', () => {
     await waitFor(() => {
       expect(toast).toHaveBeenCalledWith('error', 'Update failed')
     })
+  })
+
+  it('removes the override when its value is left blank', async () => {
+    vi.mocked(apiModule.getConfigParams).mockResolvedValue([
+      { ...mockConfigParams[0], key: 'tariffs.flat_import_eur_kwh', value_json: 0.25 },
+    ])
+    vi.mocked(apiModule.deleteConfigParam).mockResolvedValue(null)
+    render(<ConfigParamsSection token="token" workspaceId={1} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit flat_import_eur_kwh' }))
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Edit flat_import_eur_kwh' }), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm edit' }))
+
+    expect(await screen.findByText('No workspace overrides')).toBeInTheDocument()
+    expect(apiModule.deleteConfigParam).toHaveBeenCalledWith('token', 'tariffs.flat_import_eur_kwh', 'workspace', 1)
+    expect(apiModule.updateConfigParam).not.toHaveBeenCalled()
   })
 
   it('handles workspace not selected', async () => {

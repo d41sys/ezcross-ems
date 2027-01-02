@@ -21,6 +21,7 @@ COMPOSE_LAB_PATH = REPO_ROOT / "compose.lab.yml"
 NGINX_CONF_PATH = REPO_ROOT / "deploy" / "lab" / "nginx.conf"
 START_LAB_PATH = REPO_ROOT / "deploy" / "lab" / "start-lab.sh"
 ENV_EXAMPLE_PATH = REPO_ROOT / "deploy" / "lab" / ".env.lab.example"
+DOCKERIGNORE_PATH = REPO_ROOT / ".dockerignore"
 MAKEFILE_PATH = REPO_ROOT / "Makefile"
 RUNBOOK_PATH = REPO_ROOT / "docs" / "deployment" / "lab-server.md"
 
@@ -270,6 +271,44 @@ def test_nginx_enforces_auth_request_on_all_application_routes() -> None:
     assert "location = /gateway-healthz" in health_server
     assert "location = /gateway-healthz" not in https_server
     assert "return 404;" in _extract_nginx_block(health_server, "location /")
+
+
+def test_client_address_comes_only_from_the_lab_gateway() -> None:
+    conf = NGINX_CONF_PATH.read_text(encoding="utf-8")
+    forwarded = re.findall(r"proxy_set_header X-Forwarded-For\s+(\S+);", conf)
+    assert len(forwarded) == conf.count("proxy_pass http://")
+    assert set(forwarded) == {"$remote_addr"}
+
+    compose = _load_compose()
+    (network,) = compose["networks"]["lab_internal"]["ipam"]["config"]
+    command = " ".join(compose["services"]["backend"]["command"])
+    assert f"--forwarded-allow-ips='{network['subnet']}'" in command
+
+
+def test_gateway_starts_again_with_each_service_it_sends_requests_to() -> None:
+    # nginx keeps the addresses it looked up when it started.
+    conf = NGINX_CONF_PATH.read_text(encoding="utf-8")
+    names = set(re.findall(r"proxy_pass http://([a-z0-9-]+):", conf))
+    depends_on = _load_compose()["services"]["gateway"]["depends_on"]
+    assert names
+    assert {name for name, how in depends_on.items() if how.get("restart")} >= names
+
+
+def test_lab_images_leave_out_secrets_and_local_files() -> None:
+    patterns = DOCKERIGNORE_PATH.read_text(encoding="utf-8").splitlines()
+    for pattern in (
+        ".git",
+        "**/.env",
+        "**/.env.*",
+        "**/.venv",
+        "**/node_modules",
+        "**/.next",
+        "backend/uploads",
+        "backend/mlruns",
+        "backend/model-artifacts",
+        "deploy/lab/certs",
+    ):
+        assert pattern in patterns
 
 
 def test_start_lab_script_rejects_missing_and_placeholder_secrets(

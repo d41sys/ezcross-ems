@@ -9,12 +9,17 @@ const { nextAuthMock } = vi.hoisted(() => ({
   })),
 }))
 
-vi.mock('next-auth', () => ({ default: nextAuthMock }))
+vi.mock('next-auth', () => ({
+  default: nextAuthMock,
+  CredentialsSignin: class extends Error {
+    code = 'credentials'
+  },
+}))
 vi.mock('next-auth/providers/credentials', () => ({
   default: vi.fn((config: unknown) => config),
 }))
 vi.mock('@/lib/api-url', () => ({
-  buildApiUrl: vi.fn(),
+  buildApiUrl: vi.fn((path: string) => `http://backend.test${path}`),
   getServerApiBaseUrl: vi.fn(() => 'http://127.0.0.1:8000/api/v1'),
 }))
 
@@ -107,5 +112,55 @@ describe('Auth.js session cookie configuration', () => {
       accessToken,
       role: 'user',
     })
+  })
+})
+
+describe('credentials sign-in', () => {
+  type Authorize = (credentials: Record<string, string>, request: Request) => Promise<unknown>
+  const fetchMock = vi.fn()
+  const request = new Request('http://app.test/api/auth/callback/credentials', {
+    headers: { 'x-forwarded-for': '203.0.113.7' },
+  })
+
+  async function loadAuthorize(): Promise<Authorize> {
+    await import('@/lib/auth')
+    const { providers } = (nextAuthMock.mock.calls[0] as unknown[])[0] as { providers: { authorize: Authorize }[] }
+    return providers[0].authorize
+  }
+
+  beforeEach(() => {
+    vi.resetModules()
+    nextAuthMock.mockClear()
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('passes the address of the client to the backend', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 401 }))
+    const authorize = await loadAuthorize()
+
+    await expect(authorize({ email: 'a@b.eu', password: 'x' }, request)).resolves.toBeNull()
+
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({ 'X-Forwarded-For': '203.0.113.7' })
+  })
+
+  it.each([
+    [429, 'rate_limited'],
+    [500, 'unavailable'],
+    [503, 'unavailable'],
+  ])('reports a %i from the backend as %s, not as wrong credentials', async (status, code) => {
+    fetchMock.mockResolvedValue(new Response(null, { status }))
+    const authorize = await loadAuthorize()
+
+    await expect(authorize({ email: 'a@b.eu', password: 'x' }, request)).rejects.toMatchObject({ code })
+  })
+
+  it('reports an unreachable backend as unavailable', async () => {
+    fetchMock.mockRejectedValue(new TypeError('fetch failed'))
+    const authorize = await loadAuthorize()
+
+    await expect(authorize({ email: 'a@b.eu', password: 'x' }, request)).rejects.toMatchObject({ code: 'unavailable' })
   })
 })

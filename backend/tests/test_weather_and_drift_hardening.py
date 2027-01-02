@@ -703,7 +703,9 @@ class TestOpenMeteoParseHourly:
             )
         assert len(open_meteo._CACHE) == 0
 
-    def test_none_slot_coerced_to_zero(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_an_hour_without_a_value_is_left_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.setattr(
             httpx,
             "get",
@@ -718,7 +720,7 @@ class TestOpenMeteoParseHourly:
             end=date(2026, 1, 1),
             roles=["temperature"],
         )
-        assert series["temperature"].values == [4.0, 0.0, 3.0]
+        assert series["temperature"].values == [4.0, 3.0]
 
 
 # ---------------------------------------------------------------------------

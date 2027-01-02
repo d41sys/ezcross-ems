@@ -180,6 +180,35 @@ def _capital_recovery_factor(discount_rate: float, lifetime_years: int) -> float
     return (discount_rate * factor) / (factor - 1.0)
 
 
+def _repeating_start_kwh(
+    *,
+    net_kw: Sequence[float],
+    p_max_kw: float,
+    e_min: float,
+    e_max: float,
+    e_init: float,
+    eta_charge: float,
+    eta_discharge: float,
+    dt_hours: float,
+) -> float:
+    """The energy to start with so that the battery ends with as much.
+
+    The result is scaled to a year, and so would energy be that was there at the start and
+    is gone at the end. A step adds or takes an amount that does not depend on the energy in
+    the battery, up to a limit. So do all steps together: start + shift, kept in low..high.
+    """
+    shift, low, high = 0.0, e_min, e_max
+    for net in net_kw:
+        power = min(abs(net), p_max_kw) * dt_hours
+        step = -power / eta_discharge if net > 0.0 else power * eta_charge
+        shift += step
+        low = max(e_min, min(e_max, low + step))
+        high = max(e_min, min(e_max, high + step))
+    if abs(shift) <= _EPS:
+        return max(low, min(high, e_init))
+    return high if shift > 0.0 else low
+
+
 def _evaluate_cell(
     *,
     pv_kwp: float,
@@ -211,8 +240,17 @@ def _evaluate_cell(
     n_steps = len(load_kw)
     e_min = bess_kwh * soc_min
     e_max = bess_kwh * soc_max
-    e_soc = bess_kwh * soc_init
     p_max = bess_kwh * bess_c_rate
+    e_soc = _repeating_start_kwh(
+        net_kw=[load - pv_kwp * pv for load, pv in zip(load_kw, pv_unit, strict=True)],
+        p_max_kw=p_max,
+        e_min=e_min,
+        e_max=e_max,
+        e_init=bess_kwh * soc_init,
+        eta_charge=eta_charge,
+        eta_discharge=eta_discharge,
+        dt_hours=dt_hours,
+    )
 
     import_kwh_terms: list[float] = []
     export_kwh_terms: list[float] = []

@@ -24,6 +24,7 @@ function schedule(...statuses: string[]): Schedule {
     templateConfig: { service: 'forecasting' },
     cronExpression: '0 6 * * *',
     intervalSeconds: null,
+    timezone: 'UTC',
     enabled: true,
     nextRunAt: '2026-06-02T06:00:00Z',
     lastRunExperimentId: null,

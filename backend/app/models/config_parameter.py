@@ -11,7 +11,14 @@ from app.core.database import Base
 class ConfigParameter(Base):
     __tablename__ = "config_parameters"
     __table_args__ = (
-        UniqueConstraint("scope", "scope_id", "key", name="uq_config_scope_key"),
+        # The global scope has no id, and still has each key once.
+        UniqueConstraint(
+            "scope",
+            "scope_id",
+            "key",
+            name="uq_config_scope_key",
+            postgresql_nulls_not_distinct=True,
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

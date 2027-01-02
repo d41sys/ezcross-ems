@@ -572,6 +572,9 @@ def build_default_stack_specs(
                 "app.tasks.celery_app",
                 "worker",
                 "--loglevel=info",
+                # This one worker also starts the saved schedules when they are due.
+                "--beat",
+                f"--schedule={data_path / 'celerybeat-schedule'}",
             ],
             host="127.0.0.1",
             port=0,

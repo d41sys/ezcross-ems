@@ -1,0 +1,46 @@
+# The lab images (deploy/lab/Dockerfile.*) are built from the repository root.
+# Anything not needed inside them stays out: secrets, installs, builds, local data.
+.git
+
+# Secrets
+**/.env
+**/.env.*
+!**/.env.example
+deploy/lab/certs
+deploy/lab/htpasswd
+
+# Installed by each image itself
+**/.venv
+**/venv
+**/node_modules
+
+# Build output and caches
+**/.next
+**/out
+**/dist
+**/build
+**/target
+**/*.egg-info
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/coverage
+**/htmlcov
+**/.coverage
+**/playwright-report
+**/test-results
+
+# Local data. packages/metalearn/data stays in: the worker reads its datasets from the image.
+backend/uploads
+backend/mlruns
+backend/model-artifacts
+backend/models
+backend/*.csv
+backend/*.db
+backend/celerybeat-schedule*
+backend/fixtures/real_milp/*.csv
+harness/evals/runs
+**/*.log
+**/dump.rdb
+**/.DS_Store

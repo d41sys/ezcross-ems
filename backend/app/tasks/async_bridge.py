@@ -7,7 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from celery.exceptions import TimeLimitExceeded  # type: ignore[import-untyped]
+from celery.exceptions import Reject, TimeLimitExceeded  # type: ignore[import-untyped]
 
 logger = logging.getLogger(__name__)
 
@@ -28,19 +28,23 @@ def truncate_error_message(
     return f"{message[: max_length - 3]}..."
 
 
-def on_time_limit(mark_failed: Callable[[int, str], None]) -> Callable[..., None]:
+def on_time_limit(mark_failed: Callable[[int, str, str], None]) -> Callable[..., None]:
     """Build a task's ``on_failure``, which marks the run of its first argument FAILED.
+
+    ``mark_failed`` gets the run, why it failed, and the task that was killed.
 
     Celery kills the process at the hard time limit, so the task itself can not do it.
     """
 
     def on_failure(
-        _task: Any, exc: Exception, _task_id: str, args: Any, *_: Any
+        _task: Any, exc: Exception, task_id: str, args: Any, *_: Any
     ) -> None:
         if isinstance(exc, TimeLimitExceeded):
             minutes = round(exc.args[0] / 60)
             mark_failed(
-                args[0], f"The run was stopped: it took more than {minutes} minutes."
+                args[0],
+                f"The run was stopped: it took more than {minutes} minutes.",
+                task_id,
             )
 
     return on_failure
@@ -69,7 +73,14 @@ def run_once[T](task: Any, name: str, run: Callable[[], Awaitable[T]]) -> T:
         return run_async_task(_alone)
     except RunHeldError:
         logger.info("%s is still worked on by another process", name)
-        raise task.retry(countdown=LOOK_AGAIN_SECONDS, max_retries=MOST_LOOKS) from None
+        try:
+            raise task.retry(
+                countdown=LOOK_AGAIN_SECONDS, max_retries=MOST_LOOKS
+            ) from None
+        except Reject as exc:
+            # No broker to ask for another look. The run is still of the other process.
+            logger.warning("%s will not be looked at again: %s", name, exc)
+            raise
 
 
 def how_it_ended(run: Any, **ids: int) -> dict[str, Any]:

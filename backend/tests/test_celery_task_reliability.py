@@ -11,7 +11,12 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from celery.exceptions import Retry, SoftTimeLimitExceeded, TimeLimitExceeded  # type: ignore[import-untyped]
+from celery.exceptions import (  # type: ignore[import-untyped]
+    Reject,
+    Retry,
+    SoftTimeLimitExceeded,
+    TimeLimitExceeded,
+)
 
 from app.core import database as core_database
 from app.models.enums import ComparisonStatus, ExperimentStatus, SimulationStatus
@@ -330,7 +335,7 @@ def test_simulation_task_fallback_marks_failed_on_crash(
     record = _FakeRecord(id=42, status=SimulationStatus.RUNNING)
     updates: list[tuple[SimulationStatus, str | None]] = []
 
-    async def crashing_runner(simulation_id: int, db: Any) -> None:
+    async def crashing_runner(simulation_id: int, db: Any, **_: Any) -> None:
         raise exc_factory()
 
     async def fake_get(db: Any, simulation_id: int) -> _FakeRecord:
@@ -375,7 +380,7 @@ def test_simulation_task_fallback_is_idempotent_on_terminal_row(
     record = _FakeRecord(id=42, status=terminal_status, error_message="original error")
     update_called = False
 
-    async def crashing_runner(simulation_id: int, db: Any) -> None:
+    async def crashing_runner(simulation_id: int, db: Any, **_: Any) -> None:
         raise RuntimeError("late failure")
 
     async def fake_get(db: Any, simulation_id: int) -> _FakeRecord:
@@ -406,7 +411,7 @@ def test_simulation_task_double_fault_returns_structured_failure(
     patch_db_bridge: _StubCeleryTask,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    async def crashing_runner(simulation_id: int, db: Any) -> None:
+    async def crashing_runner(simulation_id: int, db: Any, **_: Any) -> None:
         raise RuntimeError("primary failure")
 
     async def failing_get(db: Any, simulation_id: int) -> None:
@@ -603,7 +608,7 @@ def test_environment_run_task_fallback_marks_failed_on_crash(
 ) -> None:
     record = _FakeRecord(id=7, status=SimulationStatus.RUNNING)
 
-    async def crashing_runner(run_id: int, db: Any) -> None:
+    async def crashing_runner(run_id: int, db: Any, **_: Any) -> None:
         raise exc_factory()
 
     async def fake_get(db: Any, run_id: int) -> _FakeRecord:
@@ -649,7 +654,7 @@ def test_environment_run_task_fallback_is_idempotent_on_terminal_row(
     record = _FakeRecord(id=7, status=terminal_status, error_message="kept")
     update_called = False
 
-    async def crashing_runner(run_id: int, db: Any) -> None:
+    async def crashing_runner(run_id: int, db: Any, **_: Any) -> None:
         raise RuntimeError("after-commit error")
 
     async def fake_get(db: Any, run_id: int) -> _FakeRecord:
@@ -682,7 +687,7 @@ def test_environment_run_task_double_fault_returns_structured_failure(
     patch_db_bridge: _StubCeleryTask,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    async def crashing_runner(run_id: int, db: Any) -> None:
+    async def crashing_runner(run_id: int, db: Any, **_: Any) -> None:
         raise RuntimeError("primary env run error")
 
     async def failing_get(db: Any, run_id: int) -> None:
@@ -1092,6 +1097,7 @@ def test_a_run_has_one_process_at_a_time() -> None:
         first.close()
 
 
+@pytest.mark.parametrize("left_by", [Retry, Reject])
 @pytest.mark.parametrize(
     "task",
     [
@@ -1102,12 +1108,15 @@ def test_a_run_has_one_process_at_a_time() -> None:
     ],
 )
 def test_a_run_that_is_left_to_another_process_is_not_failed(
-    task: Any, patch_db_bridge: _StubCeleryTask, monkeypatch: pytest.MonkeyPatch
+    task: Any,
+    left_by: type[Exception],
+    patch_db_bridge: _StubCeleryTask,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def left(*_: Any) -> None:
-        raise Retry
+        raise left_by
 
     monkeypatch.setitem(task.run.__globals__, "run_once", left)
     monkeypatch.setitem(task.run.__globals__, "_mark_failed", pytest.fail)
-    with pytest.raises(Retry):
+    with pytest.raises(left_by):
         task.run(1)

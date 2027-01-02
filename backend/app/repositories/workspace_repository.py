@@ -66,6 +66,21 @@ async def list_for_user(
     return list(result.scalars().all())
 
 
+async def get_home_workspace_id(db: AsyncSession, user_id: int) -> int | None:
+    """Return the user's own workspace, or the first joined one if they own none.
+
+    Joining another workspace never changes the answer for a user who owns one.
+    """
+    stmt = (
+        select(Workspace.id)
+        .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+        .where(WorkspaceMember.user_id == user_id)
+        .order_by((Workspace.owner_id == user_id).desc(), Workspace.id)
+        .limit(1)
+    )
+    return await db.scalar(stmt)
+
+
 async def create(
     db: AsyncSession, name: str, slug: str, description: str | None, owner_id: int
 ) -> Workspace:

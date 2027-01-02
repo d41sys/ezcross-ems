@@ -2,6 +2,7 @@
 
 GET  /config          — List params for a scope
 PATCH /config/{key}  — Upsert a param (scope + scope_id in body)
+DELETE /config/{key} — Delete a param, so the next lower scope applies
 
 Authorization (enforced in ConfigService):
   - global scope      : any authenticated user (read), Role.ADMIN (write)
@@ -12,7 +13,7 @@ Authorization (enforced in ConfigService):
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -73,5 +74,22 @@ async def update_config_param(
         scope=payload.scope,
         scope_id=payload.scope_id,
         description=payload.description,
+        keep_description="description" not in payload.model_fields_set,
     )
     return ConfigParameterRead.model_validate(row)
+
+
+@router.delete("/{key:path}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_config_param(
+    key: str,
+    scope: str = Query(description="Scope: global | workspace | environment"),
+    scope_id: int | None = Query(
+        default=None, description="Scope ID (null for global)"
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> None:
+    """Delete a config parameter. Needs the same rights as changing it."""
+    await ConfigService.delete_param_for_user(
+        db, current_user, key=key, scope=scope, scope_id=scope_id
+    )

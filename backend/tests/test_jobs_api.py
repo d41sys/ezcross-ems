@@ -8,6 +8,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -33,14 +34,15 @@ from app.models.scenario import Scenario
 from app.models.simulation import Simulation
 from app.models.strategy import Strategy
 from app.repositories.experiment_repository import (
-    RunTakenError,
     add_experiment_logs,
     set_experiment_task,
-    take_experiment,
     update_experiment_results,
     update_experiment_status,
 )
+from app.repositories.run_handover import RunTakenError, take_run
+from app.repositories.simulation import update_simulation_results
 from app.schemas.job import JobKind, JobResponse, JobStatus, JobTrigger
+from app.services.environment_run_runner import run_environment_run
 from app.services.experiment_runner import run_experiment
 from app.services.job_service import (
     JobService,
@@ -49,7 +51,8 @@ from app.services.job_service import (
     create_in_memory_job_service,
 )
 from app.services.schedule_service import run_due_schedules
-from tests.conftest import TestSession
+from app.services.simulation_runner import run_simulation
+from tests.conftest import TestSession, wait_until_blocking
 
 pytestmark = pytest.mark.db
 
@@ -677,7 +680,7 @@ async def test_a_retry_gives_the_run_to_one_worker(
         # What the worker of the first job has in hand.
         in_hand = await db.get(Experiment, run_id)
         assert in_hand is not None
-        take_experiment(in_hand, first["job_id"])
+        take_run(in_hand, first["job_id"])
         owner_id = in_hand.created_by
         await update_experiment_status(db, in_hand, ExperimentStatus.RUNNING)
         await update_experiment_results(db, in_hand, {"of": "the first"})
@@ -788,6 +791,175 @@ async def test_resuming_a_schedule_does_not_make_up_for_the_pause(
     async with TestSession() as db:
         assert await run_due_schedules(db, job_service=service) == []
     assert dispatched == []
+
+
+async def _make_due(schedule_id: int, planned: datetime) -> None:
+    async with TestSession() as db:
+        await db.execute(
+            update(ExperimentSchedule)
+            .where(ExperimentSchedule.id == schedule_id)
+            .values(next_run_at=planned)
+        )
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_keeps_its_rhythm_when_the_look_comes_late(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    client, service, dispatched, _ = job_env
+    _, headers = await _register_user(client, "late")
+    made = await client.post(
+        "/api/v1/schedules",
+        headers=headers,
+        json={"name": "Hourly", "interval_seconds": 3600, "template_config": {}},
+    )
+    url = f"/api/v1/schedules/{made.json()['id']}"
+    planned = datetime.now(UTC) - timedelta(minutes=4)
+    await _make_due(made.json()["id"], planned)
+
+    async with TestSession() as db:
+        assert len(await run_due_schedules(db, job_service=service)) == 1
+
+    assert len(dispatched) == 1
+    after = (await client.get(url, headers=headers)).json()["next_run_at"]
+    assert datetime.fromisoformat(after) == planned + timedelta(hours=1)
+
+
+@pytest.mark.asyncio
+async def test_two_that_look_at_the_same_time_start_a_due_schedule_once(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    client, service, dispatched, _ = job_env
+    _, headers = await _register_user(client, "two-beats")
+    made = await client.post(
+        "/api/v1/schedules",
+        headers=headers,
+        json={"name": "Hourly", "interval_seconds": 3600, "template_config": {}},
+    )
+    schedule_id = made.json()["id"]
+    await _make_due(schedule_id, datetime.now(UTC) - timedelta(minutes=4))
+
+    async with TestSession() as first, TestSession() as second:
+        row = await first.get(ExperimentSchedule, schedule_id, with_for_update=True)
+        assert row is not None
+        # The second one sees that it is due, and waits for the first to let go of it.
+        late = asyncio.create_task(run_due_schedules(second, job_service=service))
+        await wait_until_blocking(first)
+        row.next_run_at = datetime.now(UTC) + timedelta(minutes=56)
+        await first.commit()
+        assert await late == []
+    assert dispatched == []
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_is_read_in_the_time_zone_that_it_was_made_in(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    client, _, _, _ = job_env
+    _, headers = await _register_user(client, "zone")
+    body = {
+        "name": "Morning",
+        "cron_expression": "0 6 * * *",
+        "start_in_seconds": None,
+        "template_config": {},
+    }
+
+    async def make(**more: str) -> dict[str, Any]:
+        made = await client.post(
+            "/api/v1/schedules", headers=headers, json={**body, **more}
+        )
+        assert made.status_code == 201, made.text
+        return dict(made.json())
+
+    def hour(schedule: dict[str, Any], zone: str) -> int:
+        planned = datetime.fromisoformat(schedule["next_run_at"])
+        return planned.astimezone(ZoneInfo(zone)).hour
+
+    there = await make(timezone="Asia/Ho_Chi_Minh")
+    assert there["timezone"] == "Asia/Ho_Chi_Minh"
+    assert hour(there, "Asia/Ho_Chi_Minh") == 6
+    plain = await make()
+    assert plain["timezone"] == "UTC"
+    assert hour(plain, "UTC") == 6
+
+    wrong = await client.post(
+        "/api/v1/schedules", headers=headers, json={**body, "timezone": "Mars/Base"}
+    )
+    assert wrong.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_job_without_a_run_to_start_has_failed() -> None:
+    service = create_in_memory_job_service()
+    job = await service.start_job(user_id=7, kind=JobKind.SIMULATION)
+    assert job.status == JobStatus.FAILED
+    assert job.error == "The job does not say which run to start."
+
+
+@pytest.mark.asyncio
+async def test_a_retry_gives_a_simulation_and_an_environment_run_to_one_worker(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    client, _, _, _ = job_env
+    _, headers = await _register_user(client, "one-worker")
+    sim_id, run_id = await _seed_runs(
+        (await client.get("/api/v1/auth/me", headers=headers)).json()["id"]
+    )
+    for model, kind, target in (
+        (Simulation, "simulation", sim_id),
+        (EnvironmentRun, "environment_run", run_id),
+    ):
+        body = {"kind": kind, "target_id": target}
+        first = (await client.post("/api/v1/jobs", headers=headers, json=body)).json()
+        url = f"/api/v1/jobs/{first['job_id']}"
+        await client.post(f"{url}/cancel", headers=headers)
+        second = (await client.post(f"{url}/retry", headers=headers)).json()["job"]
+
+        # The first worker still has the run in its queue.
+        async with TestSession() as db:
+            with pytest.raises(RunTakenError):
+                if model is Simulation:
+                    await run_simulation(target, db, task_id=first["job_id"])
+                else:
+                    await run_environment_run(target, db, task_id=first["job_id"])
+        async with TestSession() as db:
+            run = await db.get(model, target)
+            assert run is not None
+            assert (run.status, run.task_id) == (
+                SimulationStatus.PENDING,
+                second["job_id"],
+            )
+
+
+@pytest.mark.asyncio
+async def test_a_worker_writes_no_results_over_a_simulation_that_was_taken_from_it(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    client, _, _, _ = job_env
+    _, headers = await _register_user(client, "late-results")
+    sim_id, _ = await _seed_runs(
+        (await client.get("/api/v1/auth/me", headers=headers)).json()["id"]
+    )
+    body = {"kind": "simulation", "target_id": sim_id}
+    first = (await client.post("/api/v1/jobs", headers=headers, json=body)).json()
+    url = f"/api/v1/jobs/{first['job_id']}"
+    async with TestSession() as db:
+        # What the worker of the first job has in hand.
+        in_hand = await db.get(Simulation, sim_id)
+        assert in_hand is not None
+        take_run(in_hand, first["job_id"])
+        await client.post(f"{url}/cancel", headers=headers)
+        retried = await client.post(f"{url}/retry", headers=headers)
+        assert retried.status_code == 201
+        with pytest.raises(RunTakenError):
+            await update_simulation_results(
+                db, in_hand, [], {"cost": 1.0}, {}, 1.0, "MILP"
+            )
+    async with TestSession() as db:
+        run = await db.get(Simulation, sim_id)
+        assert run is not None
+        assert (run.status, run.kpis) == (SimulationStatus.PENDING, None)
 
 
 @pytest.mark.asyncio
@@ -1009,8 +1181,17 @@ async def test_a_job_is_made_only_for_a_run_that_is_not_done(
         status, why = await stored()
         assert status == SimulationStatus.FAILED and "worker" in (why or "")
         service._dispatcher = lambda job: job.job_id
-        assert (await client.post(retry, headers=headers)).status_code == 201
+        again = await client.post(retry, headers=headers)
+        assert again.status_code == 201
         assert await stored() == (SimulationStatus.PENDING, None)
+
+        # Cancelled before a worker had it: it does not wait for ever.
+        new_job = again.json()["job"]["job_id"]
+        await client.post(f"/api/v1/jobs/{new_job}/cancel", headers=headers)
+        assert await stored() == (
+            SimulationStatus.FAILED,
+            "Cancelled before it started.",
+        )
 
 
 @pytest.mark.asyncio

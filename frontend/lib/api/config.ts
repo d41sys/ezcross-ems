@@ -43,3 +43,11 @@ export function updateConfigParam(
     }),
   })
 }
+
+/** Removes an override, so the value of the scope above it applies again. */
+export function deleteConfigParam(token: string, key: string, scope: string, scopeId?: number): Promise<null> {
+  const encodedKey = key.split('/').map(encodeURIComponent).join('/')
+  const qs = new URLSearchParams({ scope })
+  if (scopeId !== undefined) qs.set('scope_id', String(scopeId))
+  return apiFetch<null>(`/config/${encodedKey}?${qs.toString()}`, { method: 'DELETE', token })
+}

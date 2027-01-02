@@ -217,6 +217,21 @@ describe('AgentComposer with a streaming source', () => {
     }
   }
 
+  it('gives the text back when it could not be sent', async () => {
+    const source = fixtureSource([])
+    source.prompt = vi.fn().mockRejectedValue(new Error('unreachable'))
+    render(
+      <AgentProvider source={source}>
+        <AgentComposer />
+      </AgentProvider>,
+    )
+    const input = screen.getByLabelText('Agent message input')
+    fireEvent.change(input, { target: { value: 'Size a battery' } })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+    await waitFor(() => expect(source.prompt).toHaveBeenCalled())
+    await waitFor(() => expect(input).toHaveValue('Size a battery'))
+  })
+
   it('pauses the queue after a throwing send instead of retrying', async () => {
     const source = fixtureSource([])
     const prompt = vi.fn().mockRejectedValue(new Error('429'))

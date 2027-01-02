@@ -318,6 +318,8 @@ export class SessionLog {
 	readonly #onListenerError: ((error: unknown, entry: SessionEntry, seq: number) => void) | undefined;
 	readonly #baseDir: string | undefined;
 	#seq: number;
+	/** The file ends in the middle of a line: the process died, or the disk was full, while it was written. */
+	#torn = false;
 	#listenerErrorCount = 0;
 
 	private constructor(
@@ -484,7 +486,9 @@ export class SessionLog {
 			entries.push(validated.entry);
 		}
 
-		return new SessionLog(file, header, entries, corruptLines, options);
+		const log = new SessionLog(file, header, entries, corruptLines, options);
+		log.#torn = !rawContent.endsWith("\n");
+		return log;
 	}
 
 	static #notifyCorruptLine(callback: ((warning: SessionLogCorruptLine) => void) | undefined, warning: SessionLogCorruptLine): void {
@@ -569,7 +573,10 @@ export class SessionLog {
 			if (!fstatSync(fd).isFile()) {
 				throw new SessionLogError(`Session path is not a regular file: ${this.file}`);
 			}
-			writeSync(fd, payload, null, "utf8");
+			const bytes = Buffer.from(this.#torn ? `\n${payload}` : payload, "utf8");
+			this.#torn = true;
+			for (let at = 0; at < bytes.length; ) at += writeSync(fd, bytes, at);
+			this.#torn = false;
 		} finally {
 			closeSync(fd);
 		}
@@ -603,6 +610,41 @@ export interface RestoredSession {
 	provider: string | undefined;
 }
 
+/**
+ * Gives every tool call a result, and leaves out a result without its call: a model refuses a
+ * transcript where one is missing. That happens when the process dies while a tool runs.
+ */
+function withAllResults(messages: AgentMessage[]): AgentMessage[] {
+	const whole: AgentMessage[] = [];
+	const open = new Map<string, string>();
+	const closeOpen = (timestamp: number) => {
+		for (const [toolCallId, toolName] of open) {
+			whole.push({
+				role: "toolResult",
+				toolCallId,
+				toolName,
+				content: [{ type: "text", text: "Interrupted: the server stopped before this tool gave a result. It may have run." }],
+				isError: true,
+				timestamp,
+			});
+		}
+		open.clear();
+	};
+	for (const message of messages) {
+		if (message.role === "toolResult") {
+			if (open.delete(message.toolCallId)) whole.push(message);
+			continue;
+		}
+		closeOpen(message.timestamp);
+		whole.push(message);
+		// The calls of a reply that failed are not sent to the model again.
+		if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") continue;
+		for (const part of message.content) if (part.type === "toolCall") open.set(part.id, part.name);
+	}
+	closeOpen(Date.now());
+	return whole;
+}
+
 /** Rebuild the transcript and the last model selection from a log. */
 export function restoreSession(log: SessionLog): RestoredSession {
 	const messages: AgentMessage[] = [];
@@ -623,5 +665,5 @@ export function restoreSession(log: SessionLog): RestoredSession {
 			provider = entry.provider;
 		}
 	}
-	return { sessionId: log.header.id, messages, modelId, provider };
+	return { sessionId: log.header.id, messages: withAllResults(messages), modelId, provider };
 }

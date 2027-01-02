@@ -34,6 +34,7 @@ from app.repositories import lec as lec_repo
 from app.repositories import scenario as scenario_repo
 from app.repositories import simulation as simulation_repo
 from app.repositories import strategy as strategy_repo
+from app.repositories.run_handover import RunTakenError, take_run
 from app.services.alert_rule_service import AlertRuleService
 from app.services.asset_parameters import shares_as_fractions
 from app.services.calculations.forecast_demand import forecast_demand_degree_day
@@ -98,10 +99,13 @@ _MULTI_BUILDING_ALGORITHMS: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 
-async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
+async def run_simulation(
+    simulation_id: int, db: AsyncSession, *, task_id: str | None = None
+) -> None:
     """Run a simulation end-to-end and persist results to the database.
 
     Raises:
+        RunTakenError: If the run was given to a worker with another ``task_id``.
         ValueError: For any invalid or missing entity reference.
         Exception:  Re-raised after the FAILED status is written to the DB.
     """
@@ -111,6 +115,8 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
     sim = await simulation_repo.get_simulation(db, simulation_id)
     if sim is None:
         raise ValueError(f"Simulation {simulation_id} not found")
+    if task_id is not None:
+        take_run(sim, task_id)
     if sim.status == SimulationStatus.RUNNING:
         raise RunStoppedError
     if sim.status != SimulationStatus.PENDING:
@@ -122,8 +128,13 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
         raise ValueError(f"Strategy {sim.strategy_id} not found")
 
     # ------------------------------------------------------------------
-    # 2. Mark RUNNING
+    # 2. Mark RUNNING, without the results of an earlier run
     # ------------------------------------------------------------------
+    sim.dispatch = None
+    sim.kpis = None
+    sim.forecast_data = None
+    sim.solve_time_s = None
+    sim.algorithm_used = None
     await simulation_repo.update_simulation_status(db, sim, SimulationStatus.RUNNING)
     await simulation_repo.update_simulation_progress(db, sim, 5)
 
@@ -734,6 +745,8 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
             },
         )
 
+    except RunTakenError:
+        raise
     except Exception as exc:
         error_message = _format_error_message(exc)
         logger.exception(

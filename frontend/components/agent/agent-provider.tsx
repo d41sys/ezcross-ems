@@ -598,7 +598,8 @@ export function useAgentAsk(): ((text: string) => void) | null {
   const { pending, hasPendingApproval, enqueue, send } = agent
   return text => {
     if (pending || hasPendingApproval) enqueue(text)
-    else void send(text)
+    // A refused send has shown its own error turn.
+    else void send(text).catch(() => {})
   }
 }
 

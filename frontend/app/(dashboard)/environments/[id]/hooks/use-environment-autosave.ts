@@ -10,6 +10,7 @@ import {
   serializeGridCanvasState,
   serializeSimulationRows,
   type BuildingInfoState,
+  type EnvironmentMetadata,
   type GridCanvasState,
 } from '@/lib/environment-metadata'
 import { serializeCanvasState } from '@/lib/environment-editor-config'
@@ -19,28 +20,70 @@ import type { RunSimulationConfig } from '@/components/dashboard/dashboard-run-s
 
 const AUTOSAVE_DEBOUNCE_MS = 450
 
-interface Baseline {
-  nodePositions: Record<string, unknown>
+/** A page that is closing may still finish a request up to this size (the browser allows 64 KiB). */
+const KEEPALIVE_MAX_CHARS = 60_000
+const SAVE_FAILED = 'Could not save your latest changes. The next change tries again.'
+
+/** Everything a save writes, and where. */
+interface Snapshot {
+  token: string
+  env: Environment
+  config: SystemConfig
   gridCanvasState: GridCanvasState
-  /** The rest of what a save writes. It does not start one: `saveNow` looks at it. */
-  settings: Pick<AutosaveArgs, 'simulationRows' | 'buildingInfo' | 'runConfig'> & { config: SystemConfig }
+  simulationRows: SimulationRow[]
+  buildingInfo: BuildingInfoState
+  runConfig: RunSimulationConfig
 }
 
-function settingsSignature({ config, simulationRows, buildingInfo, runConfig }: Baseline['settings']) {
-  return JSON.stringify([serializeCanvasState(config), serializeSimulationRows(simulationRows), buildingInfo, runConfig])
+/** What is stored and what is on the screen, for one loaded environment. */
+interface SaveState {
+  saved: Snapshot | null
+  latest: Snapshot | null
+  /** Saves run one after the other, so an older one never lands last. */
+  queue: Promise<void>
+  /** The environment as it was before the building settings of the last save: its copy of them is old. */
+  beforeBuildingEdit: Environment | null
+  /** A failure was reported and nothing has been saved since. */
+  failed: boolean
 }
 
-// Only sizes the baseline already knows: a size that first appears later is a
+const newSaveState = (): SaveState => ({
+  saved: null,
+  latest: null,
+  queue: Promise.resolve(),
+  beforeBuildingEdit: null,
+  failed: false,
+})
+
+// Only sizes `saved` already knows: a size that first appears later is a
 // measurement by the canvas, not an edit. shortcut: a user resize of a bus with
 // no stored size is also absorbed, but is saved with the next real edit.
-function signatureOf(known: Baseline, of: Baseline) {
+function signatureOf(saved: Snapshot, of: Snapshot) {
   const nodeSizes = Object.fromEntries(
-    Object.keys(known.gridCanvasState.nodeSizes).map((id) => [id, of.gridCanvasState.nodeSizes[id]]),
+    Object.keys(saved.gridCanvasState.nodeSizes).map((id) => [id, of.gridCanvasState.nodeSizes[id]]),
   )
-  return JSON.stringify({
-    nodePositions: of.nodePositions,
-    gridCanvasState: { ...of.gridCanvasState, nodeSizes },
-  })
+  return JSON.stringify([
+    serializeCanvasState(of.config),
+    { ...of.gridCanvasState, nodeSizes },
+    serializeSimulationRows(of.simulationRows),
+    of.buildingInfo,
+    of.runConfig,
+  ])
+}
+
+const isChanged = (saved: Snapshot, latest: Snapshot) => signatureOf(saved, saved) !== signatureOf(saved, latest)
+
+function metadataOf(latest: Snapshot, ownBuilding: boolean): EnvironmentMetadata {
+  const stored = latest.env.metadata as EnvironmentMetadata | null | undefined
+  return {
+    ...(stored ?? {}),
+    canvas_state: serializeCanvasState(latest.config),
+    grid_canvas_state: serializeGridCanvasState(latest.gridCanvasState),
+    simulation_rows: serializeSimulationRows(latest.simulationRows),
+    // A run stores the building and the experiments it ran with; those stay unless edited here.
+    building_info: stored?.building_info && !ownBuilding ? stored.building_info : latest.buildingInfo,
+    visualization_run: { ...stored?.visualization_run, ...latest.runConfig },
+  }
 }
 
 interface AutosaveArgs {
@@ -53,18 +96,18 @@ interface AutosaveArgs {
   runConfig: RunSimulationConfig
   onSaved: (updated: Environment) => void
   onUnauthorized: () => void
+  onError: (message: string) => void
 }
 
 /**
- * Debounced autosave of canvas/grid/simulation metadata.
+ * Debounced autosave of the canvas, the experiment rows, the building settings and the run settings.
  *
- * Only persists when the position-affecting signature changes, and skips the
- * first run after hydration so loading an environment does not trigger a write.
- * Bus sizes the canvas measures after first render are folded into the baseline
- * instead of counting as an edit.
+ * The first run after hydration is the baseline, so loading an environment does not trigger a write.
+ * Bus sizes the canvas measures after first render are folded into the baseline instead of counting
+ * as an edit. A failed save is reported once and tried again with the next change; leaving the page
+ * sends what is still waiting.
  *
- * `saveNow` writes everything that differs from what was loaded or last saved, also what never
- * starts an autosave, such as an experiment row. It throws when it cannot.
+ * `saveNow` writes what is waiting right away. It throws when it cannot.
  */
 export function useEnvironmentAutosave({
   token,
@@ -76,83 +119,88 @@ export function useEnvironmentAutosave({
   runConfig,
   onSaved,
   onUnauthorized,
+  onError,
 }: AutosaveArgs): { saveNow: () => Promise<void> } {
-  const baselineRef = useRef<Baseline | null>(null)
-  const saveNowRef = useRef<(() => Promise<void>) | null>(null)
+  const stateRef = useRef<SaveState>(newSaveState())
+  const callbacksRef = useRef({ onSaved, onUnauthorized, onError })
+  useEffect(() => {
+    callbacksRef.current = { onSaved, onUnauthorized, onError }
+  })
 
-  // Reset the baseline whenever a different environment loads.
+  const write = useCallback((state: SaveState, leaving = false): Promise<void> => {
+    const result = state.queue.then(async () => {
+      const { saved, latest } = state
+      if (!saved || !latest || !isChanged(saved, latest)) return
+      const editedBuilding = latest.buildingInfo !== saved.buildingInfo
+      const metadata = metadataOf(latest, editedBuilding || latest.env === state.beforeBuildingEdit)
+      const keepalive = leaving && JSON.stringify(metadata).length < KEEPALIVE_MAX_CHARS
+      const updated = await updateEnvironment(latest.token, latest.env.id, { metadata }, { keepalive })
+      state.saved = latest
+      if (editedBuilding) state.beforeBuildingEdit = latest.env
+      state.failed = false
+      if (stateRef.current === state) callbacksRef.current.onSaved(updated)
+    })
+    state.queue = result.catch(() => {})
+    return result
+  }, [])
+
+  const autosave = useCallback(
+    async (state: SaveState, leaving = false) => {
+      try {
+        await write(state, leaving)
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          callbacksRef.current.onUnauthorized()
+          return
+        }
+        // Left because it was deleted: there is nothing to save to.
+        if (leaving && error instanceof ApiError && error.status === 404) return
+        if (!state.failed) callbacksRef.current.onError(SAVE_FAILED)
+        state.failed = true
+      }
+    },
+    [write],
+  )
+
+  // Each loaded environment has its own baseline. Leaving it, or the page, sends what is waiting.
   const envId = env?.id ?? null
   useEffect(() => {
-    baselineRef.current = null
-    saveNowRef.current = null
-  }, [envId])
+    const state = newSaveState()
+    stateRef.current = state
+    const leave = () => void autosave(state, true)
+    window.addEventListener('pagehide', leave)
+    return () => {
+      window.removeEventListener('pagehide', leave)
+      leave()
+    }
+  }, [autosave, envId])
 
   useEffect(() => {
     if (!env || !config || !gridCanvasState || !token) return
+    const state = stateRef.current
+    const latest: Snapshot = { token, env, config, gridCanvasState, simulationRows, buildingInfo, runConfig }
+    state.latest = latest
 
-    const nodePositions = config.nodePositions ?? {}
-    const current: Baseline = {
-      nodePositions,
-      gridCanvasState,
-      settings: { config, simulationRows, buildingInfo, runConfig },
-    }
-
-    async function save() {
-      if (!env || !config || !gridCanvasState) return
-      const nextMetadata = {
-        ...(env.metadata ?? {}),
-        canvas_state: serializeCanvasState(config),
-        grid_canvas_state: serializeGridCanvasState(gridCanvasState),
-        simulation_rows: serializeSimulationRows(simulationRows),
-        building_info: buildingInfo,
-        visualization_run: runConfig,
-      }
-      const updated = await updateEnvironment(token, env.id, { metadata: nextMetadata })
-      onSaved(updated)
-      baselineRef.current = current
-    }
-
-    saveNowRef.current = async () => {
-      const known = baselineRef.current
-      if (!known) return
-      const same =
-        signatureOf(known, known) === signatureOf(known, current) &&
-        settingsSignature(known.settings) === settingsSignature(current.settings)
-      if (!same) await save()
-    }
-
-    const baseline = baselineRef.current
-    if (!baseline) {
-      baselineRef.current = current
+    const saved = state.saved
+    if (!saved) {
+      state.saved = latest
       return
     }
-
-    if (signatureOf(baseline, baseline) === signatureOf(baseline, current)) {
-      baselineRef.current = {
-        ...baseline,
+    if (!isChanged(saved, latest)) {
+      state.saved = {
+        ...saved,
         gridCanvasState: {
-          ...baseline.gridCanvasState,
-          nodeSizes: { ...gridCanvasState.nodeSizes, ...baseline.gridCanvasState.nodeSizes },
+          ...saved.gridCanvasState,
+          nodeSizes: { ...gridCanvasState.nodeSizes, ...saved.gridCanvasState.nodeSizes },
         },
       }
       return
     }
 
-    const timeout = window.setTimeout(async () => {
-      try {
-        await save()
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401) {
-          onUnauthorized()
-        }
-      }
-    }, AUTOSAVE_DEBOUNCE_MS)
-
+    const timeout = window.setTimeout(() => void autosave(state), AUTOSAVE_DEBOUNCE_MS)
     return () => window.clearTimeout(timeout)
-  }, [buildingInfo, config, env, gridCanvasState, onSaved, onUnauthorized, runConfig, simulationRows, token])
+  }, [autosave, buildingInfo, config, env, gridCanvasState, runConfig, simulationRows, token])
 
-  const saveNow = useCallback(async () => {
-    await saveNowRef.current?.()
-  }, [])
+  const saveNow = useCallback(() => write(stateRef.current), [write])
   return { saveNow }
 }

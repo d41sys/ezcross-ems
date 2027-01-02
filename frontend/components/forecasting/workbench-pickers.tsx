@@ -22,6 +22,7 @@ import {
   parseLocalDateString,
   toLocalDateString,
 } from '@/components/ui'
+import { browserTimeZone } from '@/lib/formatters'
 import { FEATURE_CATALOG, FEATURE_SOURCES, type FeatureSource } from './forecast-options'
 
 // ─── Feature pack ────────────────────────────────────────────────────────────
@@ -186,7 +187,6 @@ export function FirstRunPicker({ value, onChange }: FirstRunPickerProps) {
   )
 }
 
-/** Browser time zone, falling back to UTC. */
 /** Offset (ms) of `timeZone` from UTC at `date`: wall-clock there minus UTC. */
 function zoneOffsetMs(date: Date, timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -229,12 +229,19 @@ export function dateToZonedTime(date: Date, timeZone: string): string {
   return shifted.toISOString().slice(0, 16)
 }
 
-export function browserTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    return 'UTC'
+/** First run time, rolled forward by whole days until it is in the future. It keeps its time of day in `timeZone`. */
+export function nextScheduledRun(first: Date, repeatEveryDays: number | null, now: number, timeZone: string): Date {
+  if (!repeatEveryDays || first.getTime() > now) return first
+  const wallClock = new Date(`${dateToZonedTime(first, timeZone)}Z`)
+  let next = first
+  let periods = Math.floor((now - first.getTime()) / (repeatEveryDays * 86_400_000))
+  while (next.getTime() <= now) {
+    const local = new Date(wallClock)
+    local.setUTCDate(local.getUTCDate() + periods * repeatEveryDays)
+    next = zonedTimeToDate(local.toISOString().slice(0, 16), timeZone)
+    periods += 1
   }
+  return next
 }
 
 function groupTimeZones(suggested: string[]) {

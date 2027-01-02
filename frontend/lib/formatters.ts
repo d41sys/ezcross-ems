@@ -29,6 +29,15 @@ function toDate(d: Date | string | number): Date | null {
   return null
 }
 
+/** Browser time zone, falling back to UTC. */
+export function browserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
 /**
  * Format a date in en-GB locale (day month year).
  */

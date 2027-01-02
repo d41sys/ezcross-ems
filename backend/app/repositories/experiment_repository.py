@@ -10,6 +10,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.enums import ExperimentStatus
 from app.models.experiment import Experiment
+from app.repositories.run_handover import lock_run
 
 MAX_EXPERIMENTS_LIMIT = 200
 
@@ -346,31 +347,6 @@ async def count_experiments(db: AsyncSession, created_by: int) -> int:
     return int(result.scalar_one() or 0)
 
 
-class RunTakenError(RuntimeError):
-    """The run was given to another worker."""
-
-
-def take_experiment(experiment: Experiment, task_id: str) -> None:
-    """Let the worker of ``task_id`` write to the run for as long as it is its own."""
-    if experiment.task_id not in (None, task_id):
-        raise RunTakenError
-    inspect(experiment).info["task_id"] = task_id
-
-
-async def _lock_run(db: AsyncSession, experiment: Experiment) -> None:
-    """Lock the run and read its status anew. A worker that it was taken from stops."""
-    state = inspect(experiment)
-    if not state.persistent:
-        return
-    await db.refresh(
-        experiment, attribute_names=["status", "task_id"], with_for_update=True
-    )
-    own = state.info.get("task_id")
-    if own is not None and experiment.task_id not in (None, own):
-        await db.rollback()
-        raise RunTakenError
-
-
 async def set_experiment_task(
     db: AsyncSession, experiment: Experiment, task_id: str
 ) -> Experiment:
@@ -394,7 +370,7 @@ async def update_experiment_status(
     # A cancel request may have landed since this row was loaded (the runner holds
     # one Experiment object for the whole run). Re-read the status under a row lock
     # so a late COMPLETED/FAILED write never overwrites CANCELLED.
-    await _lock_run(db, experiment)
+    await lock_run(db, experiment)
     if (
         inspect(experiment).persistent
         and experiment.status == ExperimentStatus.CANCELLED
@@ -428,7 +404,7 @@ async def update_experiment_progress(
     progress_pct: int,
     log_entry: str | None = None,
 ) -> Experiment:
-    await _lock_run(db, experiment)
+    await lock_run(db, experiment)
     experiment.progress_pct = _clamp_progress(progress_pct)
     if log_entry is not None:
         existing_logs = list(experiment.logs or [])
@@ -442,7 +418,7 @@ async def update_experiment_progress(
 async def add_experiment_logs(
     db: AsyncSession, experiment: Experiment, entries: list[str]
 ) -> None:
-    await _lock_run(db, experiment)
+    await lock_run(db, experiment)
     experiment.logs = [*(experiment.logs or []), *entries]
     await db.commit()
 
@@ -453,7 +429,7 @@ async def update_experiment_results(
     results: dict[str, Any],
     progress_pct: int = 100,
 ) -> Experiment:
-    await _lock_run(db, experiment)
+    await lock_run(db, experiment)
     experiment.results = results
     experiment.progress_pct = _clamp_progress(progress_pct)
     await db.commit()
