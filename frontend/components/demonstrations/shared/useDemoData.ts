@@ -39,10 +39,10 @@ export interface DemoRun {
 
 function headlineKpi(e: Experiment): { v: string; label: string } {
   const m = e.results?.metrics ?? {}
-  if (m.cost_saving != null) return { v: formatCurrency(m.cost_saving), label: 'cost saving' }
+  if (m.total_cost_eur != null) return { v: formatCurrency(m.total_cost_eur), label: 'energy cost' }
   if (m.peak_reduction_pct != null) return { v: formatPercent(m.peak_reduction_pct, 1), label: 'peak ↓' }
   if (m.self_sufficiency_pct != null) return { v: formatPercent(m.self_sufficiency_pct, 1), label: 'self-suff.' }
-  return { v: '—', label: 'no results yet' }
+  return { v: '—', label: e.results ? 'no main figure' : 'no results yet' }
 }
 
 function toDemoRun(e: Experiment): DemoRun {

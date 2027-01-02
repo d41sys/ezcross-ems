@@ -27,7 +27,8 @@ export interface ComparisonKpiRow {
   key: string
   label: string
   unit?: string
-  better: 'higher' | 'lower'
+  /** Which value is the best one; `null` when none is, as for an input of the run. */
+  better: 'higher' | 'lower' | null
   /** One value per column; `null` = not available (shown as —, never "best"). */
   values: Array<number | null>
   digits?: number
@@ -60,7 +61,7 @@ const EPSILON = 1e-9
 export function computeBaselineDelta(
   value: number | null,
   baseline: number | null,
-  better: 'higher' | 'lower',
+  better: 'higher' | 'lower' | null,
   unit?: string,
   digits: number = 1,
 ): BaselineDelta | null {
@@ -87,7 +88,7 @@ export function computeBaselineDelta(
 
   const pctDiff = hasNonZeroBaseline ? (absDiff / Math.abs(baseline)) * 100 : null
   const improved = better === 'higher' ? absDiff > 0 : absDiff < 0
-  const tone: 'success' | 'danger' = improved ? 'success' : 'danger'
+  const tone = better === null ? 'neutral' : improved ? 'success' : 'danger'
   const sign = absDiff > 0 ? '+' : '−'
   const absFormatted = formatNumber(Math.abs(absDiff), digits)
 
@@ -119,14 +120,10 @@ export function computeBaselineDelta(
   }
 }
 
-function bestIndex(values: Array<number | null>, better: 'higher' | 'lower'): number {
-  let best = -1
-  values.forEach((value, index) => {
-    if (value == null) return
-    const current = best >= 0 ? values[best] : null
-    if (current == null || (better === 'higher' ? value > current : value < current)) best = index
-  })
-  return best
+function bestValue(values: Array<number | null>, better: ComparisonKpiRow['better']): number | null {
+  const known = values.filter((value) => value !== null)
+  if (better === null || known.length === 0) return null
+  return better === 'higher' ? Math.max(...known) : Math.min(...known)
 }
 
 /** KPI × scenario table: mono figures, best value per row highlighted, optional baseline deltas. */
@@ -194,7 +191,7 @@ export function ComparisonKpiTable({
       </TableHeader>
       <TableBody>
         {rows.map((row) => {
-          const best = bestIndex(row.values, row.better)
+          const best = bestValue(row.values, row.better)
           const baselineValue =
             validBaselineIndex !== null ? (row.values[validBaselineIndex] ?? null) : null
           const digits = row.digits ?? 1
@@ -212,8 +209,8 @@ export function ComparisonKpiTable({
                 </Text>
               </TableHead>
               {columns.map((column, index) => {
-                const isBest = index === best
                 const value = row.values[index] ?? null
+                const isBest = value !== null && value === best
                 const delta =
                   validBaselineIndex !== null && index !== validBaselineIndex
                     ? computeBaselineDelta(value, baselineValue, row.better, row.unit, digits)

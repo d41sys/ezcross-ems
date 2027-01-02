@@ -144,11 +144,11 @@ const KPI_META: Record<string, KpiMeta> = {
     tone: 'warning',
     toStr: (v) => formatNumber(v, 1),
   },
-  cost_saving: {
-    label: 'Cost saving',
-    sub: 'vs no-battery baseline, run horizon',
+  total_cost_eur: {
+    label: 'Energy cost',
+    sub: 'Import minus export income',
     icon: Euro,
-    tone: 'success',
+    tone: 'blue',
     toStr: formatCurrency,
   },
 }
@@ -157,7 +157,7 @@ const KPI_KEYS = [
   'aggregator_margin_eur',
   'self_sufficiency_pct',
   'peak_reduction_pct',
-  'cost_saving',
+  'total_cost_eur',
 ]
 
 const num = (v: unknown): number | null =>

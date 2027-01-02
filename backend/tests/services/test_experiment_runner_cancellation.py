@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
+from ezcross_engine.results import KPIs
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,7 +39,15 @@ class DummySolution:
     class status:
         value = "optimal"
 
-    kpis = Mock()
+    kpis = KPIs(
+        total_cost_eur=0.0,
+        peak_import_kw=0.0,
+        grid_import_kwh=0.0,
+        grid_export_kwh=0.0,
+        pv_generation_kwh=0.0,
+        self_consumption_pct=0.0,
+        self_sufficiency_pct=0.0,
+    )
     scalars: dict[str, float] = {}
     sequences = DummySequences()
 

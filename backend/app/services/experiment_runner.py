@@ -73,12 +73,9 @@ except ImportError:
 # loads LightGBM's libomp (macOS). The aggregator is imported where a metalearn run needs it.
 METALEARN_AVAILABLE = importlib.util.find_spec("metalearn") is not None
 
-# ---------------------------------------------------------------------------
-# KPI mapping: experiment kpi_id  →  KPIs attribute name (None = unavailable)
-# ---------------------------------------------------------------------------
-
-KPI_MAP: dict[str, str | None] = {
-    "cost_saving": "total_cost_eur",
+# Short and old KPI ids that experiments and schedules can have, and the KPIs they stand for.
+_KPI_SHORT_IDS = {
+    "cost_saving": "total_cost_eur",  # the cost, under the name it had before
     "peak_reduction": "peak_reduction_pct",
     "self_suff": "self_sufficiency_pct",
     "self_consumption": "self_consumption_pct",
@@ -88,15 +85,8 @@ KPI_MAP: dict[str, str | None] = {
     "grid_export": "grid_export_kwh",
     "pv_generation": "pv_generation_kwh",
     "pv_curtailed": "pv_curtailed_kwh",
-    "bess_cycles": "bess_cycles",
     "bess_utilisation": "bess_utilisation_pct",
     "peak_import": "peak_import_kw",
-    "aggregator_margin": "aggregator_margin_eur",
-    "coordination_savings": "coordination_savings_eur",
-    "bill_baseline": "bill_baseline_eur",
-    "prosumer_bill": "prosumer_bill_eur",
-    "rmse": None,  # forecasting KPI — not produced by optimisation algorithms
-    "smape": None,  # forecasting KPI — not produced by optimisation algorithms
 }
 
 # Placeholder length for a full calendar year at hourly resolution
@@ -352,20 +342,10 @@ def _build_solar_pv(asset: Any) -> SolarPV | None:
 
 
 def _extract_kpis(solution: Any, kpi_ids: list[str]) -> dict[str, float | None]:
-    """Map experiment kpi_ids to values from solution.kpis.
-
-    Returns a dict of {kpi_id: value_or_None}.
-    """
-    kpis_obj = solution.kpis
-    result: dict[str, float | None] = {}
-    for kpi_id in kpi_ids:
-        attr = KPI_MAP.get(kpi_id)
-        if attr is None:
-            result[kpi_id] = None
-        else:
-            raw = getattr(kpis_obj, attr, None)
-            result[kpi_id] = float(raw) if raw is not None else None
-    return result
+    """The KPIs asked for by their full names, None for one the solution does not have."""
+    values = {**solution.scalars, **solution.kpis.model_dump()}
+    names = (_KPI_SHORT_IDS.get(kpi_id, kpi_id) for kpi_id in kpi_ids)
+    return {name: values.get(name) for name in names}
 
 
 def _solution_chart_data(

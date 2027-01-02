@@ -54,7 +54,7 @@ describe('LecDetailDialog', () => {
     const save = vi
       .spyOn(envApi, 'setLecParameters')
       .mockRejectedValueOnce(new Error('Transformer capacity must be more than 0 kW'))
-      .mockResolvedValue({ parameters: { 'lec.type': 'REC', 'lec.tariff_zone': 'NL-2' } })
+      .mockResolvedValue({ parameters: { 'lec.transformer_kw': 100, 'lec.type': 'REC', 'lec.tariff_zone': 'NL-2' } })
 
     render(<LecDetailDialog lec={lec} envId={7} token="token" onClose={() => {}} />)
     await userEvent.click(screen.getByRole('tab', { name: /parameters/i }))
@@ -70,6 +70,7 @@ describe('LecDetailDialog', () => {
 
     await userEvent.click(button)
     await waitFor(() => expect(button).toBeDisabled())
+    expect(screen.getByLabelText('Transformer capacity')).toHaveValue(250)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(save.mock.calls).toEqual(Array(2).fill(['token', 2, { 'lec.tariff_zone': 'NL-2' }]))
   })

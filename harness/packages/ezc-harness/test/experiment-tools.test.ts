@@ -89,12 +89,10 @@ describe("get_experiment", () => {
 		expect(energy.data.dispatch.buildings[0].demand_kwh).toBe(192);
 	});
 
-	it("does not pass an aggregator margin off as a cost saving", async () => {
-		const run = (cost_saving: number) => experiment({ results: { metrics: { aggregator_margin_eur: 13.7, cost_saving } } });
-		const kpis = async (saving: number) => (await read("get_experiment", [run(saving)], { experiment_id: 40 })).data.kpis;
-		expect(await kpis(13.7)).toEqual({ aggregator_margin_eur: 13.7 });
-		expect(await kpis(20)).toEqual({ aggregator_margin_eur: 13.7, cost_saving: 20 });
-		expect((await read("list_experiments", [run(13.7)], {})).data.experiments[0].kpis).toEqual({ aggregator_margin_eur: 13.7 });
+	it("does not pass the cost or the margin of an older run off as a saving", async () => {
+		const run = experiment({ results: { metrics: { aggregator_margin_eur: 13.7, cost_saving: 20 } } });
+		expect((await read("get_experiment", [run], { experiment_id: 40 })).data.kpis).toEqual({ aggregator_margin_eur: 13.7 });
+		expect((await read("list_experiments", [run], {})).data.experiments[0].kpis).toEqual({ aggregator_margin_eur: 13.7 });
 	});
 
 	it("warns when the KPIs do not belong to the stored dispatch", async () => {

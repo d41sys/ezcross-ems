@@ -267,7 +267,7 @@ const labelOf = (options: readonly { id: string; label: string }[], id: string) 
 /* KPIs a finished run can report, in the order the run card prefers when the run's own
  * KPI list does not decide. */
 const RESULT_KPIS: Record<string, { label: string; tone: CardStatTone; format: (v: number) => string }> = {
-  cost_saving: { label: 'Cost saving', tone: 'success', format: (v) => formatCurrency(v) },
+  total_cost_eur: { label: 'Energy cost', tone: 'default', format: (v) => formatCurrency(v) },
   peak_reduction_pct: { label: 'Peak reduction', tone: 'violet', format: (v) => formatPercent(v, 1) },
   self_sufficiency_pct: { label: 'Self-sufficiency', tone: 'blue', format: (v) => formatPercent(v, 1) },
   aggregator_margin_eur: { label: 'Margin', tone: 'success', format: (v) => formatCurrency(v) },
@@ -419,7 +419,7 @@ export function SetupPage({ token }: { token: string }) {
     const s = useExperimentsV2.getState()
     const kpiByObjective: Record<Objective, string[]> = {
       selfutil: ['self_sufficiency_pct', 'self_consumption_pct', 'grid_import_kwh', 'peak_import_kw'],
-      cost: ['cost_saving', 'aggregator_margin_eur', 'grid_import_kwh', 'peak_import_kw'],
+      cost: ['aggregator_margin_eur', 'grid_import_kwh', 'peak_import_kw'],
       peak: ['peak_reduction_pct', 'peak_import_kw', 'grid_import_kwh', 'self_sufficiency_pct'],
       co2: ['self_sufficiency_pct', 'grid_import_kwh', 'grid_export_kwh', 'pv_generation_kwh'],
     }

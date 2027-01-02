@@ -513,7 +513,7 @@ async def seed_agent_demo() -> None:
                 "engine_id": "ezcross",
                 "environment_id": env.id,
                 "algorithm_ids": ["cplex"],
-                "kpi_ids": ["cost_saving", "peak_reduction"],
+                "kpi_ids": ["total_cost_eur", "peak_reduction_pct"],
             },
             interval_seconds=604800,  # Every 7 days
             enabled=True,

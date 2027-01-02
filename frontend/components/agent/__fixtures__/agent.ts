@@ -82,7 +82,7 @@ export const fieldOptions: InputFieldOptions = {
     { value: 'mpc', label: 'Model predictive control' },
   ],
   kpi_ids: [
-    { value: 'cost_saving', label: 'Cost Saving (€)' },
+    { value: 'total_cost_eur', label: 'Energy Cost (€)' },
     { value: 'peak_import_kw', label: 'Peak Import (kW)' },
     { value: 'self_consumption_pct', label: 'Self-consumption %' },
   ],

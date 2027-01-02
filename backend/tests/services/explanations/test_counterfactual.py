@@ -49,7 +49,7 @@ async def _setup(db: AsyncSession) -> tuple[User, Workspace, Experiment]:
         service="optimisation",
         created_by=user.id,
         algorithm_ids=["cplex"],
-        kpi_ids=["cost_saving"],
+        kpi_ids=["total_cost_eur"],
         status=ExperimentStatus.COMPLETED,
     )
     db.add(exp)

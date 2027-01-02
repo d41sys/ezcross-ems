@@ -128,10 +128,10 @@ function numbersOf(value: unknown): Record<string, number> {
 	return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => (finite(item) === null ? [] : [[key, item as number]])));
 }
 
-/** KPIs of a run. MetaLearn has no bill baseline and stores its aggregator margin as `cost_saving` too; that copy is no saving. */
+/** KPIs of a run. Older runs stored their cost, or an aggregator margin, as `cost_saving`; it is no saving. */
 function kpisOf(value: unknown): Record<string, number> {
 	const kpis = numbersOf(value);
-	if (kpis.cost_saving !== undefined && kpis.cost_saving === kpis.aggregator_margin_eur) delete kpis.cost_saving;
+	delete kpis.cost_saving;
 	return kpis;
 }
 
@@ -338,7 +338,7 @@ const UNIT_BY_SUFFIX: ReadonlyArray<readonly [suffix: string, unit: string]> = [
 function unitsOf(names: Iterable<string>): Record<string, string> {
 	const units: Record<string, string> = {};
 	for (const name of names) {
-		const unit = name === "cost_saving" ? "EUR" : UNIT_BY_SUFFIX.find(([suffix]) => name.endsWith(suffix))?.[1];
+		const unit = UNIT_BY_SUFFIX.find(([suffix]) => name.endsWith(suffix))?.[1];
 		if (unit) units[name] = unit;
 	}
 	return units;
@@ -441,7 +441,7 @@ export function experimentTools(deps: ExperimentToolDeps): EzcTool[] {
 					outcome: "ok",
 					data: { total: matching.length, more_exist: listed.length === LIST_PAGE, experiments },
 					units: unitsOf(experiments.flatMap(experiment => Object.keys(experiment.kpis))),
-					hint: `${experiments.length} of ${matching.length} shown. Take the count from \`total\`; do not count the rows. Before you compare runs, read each one with get_experiment: it says when the KPIs of a run cannot be trusted. An aggregator margin is not a cost saving; do not compare the two.`,
+					hint: `${experiments.length} of ${matching.length} shown. Take the count from \`total\`; do not count the rows. Before you compare runs, read each one with get_experiment: it says when the KPIs of a run cannot be trusted. Algorithms can use different energy prices, so do not call a run cheaper than one of another algorithm.`,
 				};
 			} catch (error) {
 				return backendFailure(error);

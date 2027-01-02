@@ -58,12 +58,12 @@ function dispatchRows(hours: number, scale = 1) {
 
 const BUILDING_NAMES = ['Residential block A', 'Residential block B', 'School De Regenboog']
 
-function optimisationResults(scale: number, costSaving: number): ExperimentResults {
+function optimisationResults(scale: number, energyCost: number): ExperimentResults {
   const chartData = dispatchRows(168, scale)
   return {
     metrics: {
-      cost_saving: costSaving,
-      aggregator_margin_eur: round1(costSaving * 0.34),
+      total_cost_eur: energyCost,
+      aggregator_margin_eur: round1(62 * scale),
       self_sufficiency_pct: round1(52 + scale * 11),
       self_consumption_pct: round1(78 + scale * 6),
       peak_reduction_pct: round1(18 + scale * 7),
@@ -85,11 +85,11 @@ function optimisationResults(scale: number, costSaving: number): ExperimentResul
       metalearn_gurobi_aggregator: {
         status: 'completed',
         solver: 'gurobi',
-        kpis: { cost_saving: costSaving, peak_reduction_pct: round1(18 + scale * 7), self_sufficiency_pct: round1(52 + scale * 11) },
+        kpis: { total_cost_eur: energyCost, peak_reduction_pct: round1(18 + scale * 7), self_sufficiency_pct: round1(52 + scale * 11) },
       },
       rule_based_soc: {
         status: 'completed',
-        kpis: { cost_saving: round1(costSaving * 0.52), peak_reduction_pct: 9.4, self_sufficiency_pct: 47.1 },
+        kpis: { total_cost_eur: round1(energyCost * 1.2), peak_reduction_pct: 9.4, self_sufficiency_pct: 47.1 },
       },
     },
     solverSettings: {
@@ -145,7 +145,7 @@ function row(
     target_column: service === 'forecasting' ? 'load_kw' : null,
     covariate_columns: [],
     algorithm_ids: service === 'forecasting' ? ['lightgbm'] : ['metalearn_gurobi_aggregator', 'rule_based_soc'],
-    kpi_ids: service === 'forecasting' ? ['mape', 'rmse'] : ['cost_saving', 'aggregator_margin_eur', 'grid_import_kwh', 'peak_import_kw'],
+    kpi_ids: service === 'forecasting' ? ['mape', 'rmse'] : ['total_cost_eur', 'aggregator_margin_eur', 'grid_import_kwh', 'peak_import_kw'],
     building_ids: [3, 4, 5],
     weather_source: 'open_meteo',
     metalearn_config:
@@ -184,14 +184,14 @@ function row(
 }
 
 export const experimentRows: ExperimentRow[] = [
-  row(1041, 'Amsterdam-Noord LEC — MILP cost optimisation', 'optimisation', 'completed', optimisationResults(1, 184.2)),
-  row(1042, 'Amsterdam-Noord LEC — rule-based baseline', 'optimisation', 'completed', optimisationResults(0.82, 96.4)),
-  row(1043, 'Uppsala Solby — peak shaving', 'optimisation', 'completed', optimisationResults(1.14, 142.7)),
+  row(1041, 'Amsterdam-Noord LEC — MILP cost optimisation', 'optimisation', 'completed', optimisationResults(1, 5184.2)),
+  row(1042, 'Amsterdam-Noord LEC — rule-based baseline', 'optimisation', 'completed', optimisationResults(0.82, 6296.4)),
+  row(1043, 'Uppsala Solby — peak shaving', 'optimisation', 'completed', optimisationResults(1.14, 4542.7)),
   row(1044, 'Gent Energiehaven — PV day-ahead forecast', 'forecasting', 'completed', forecastResults('pv_generation'), { forecast_type: 'pv_generation' }),
   row(1045, 'Amsterdam-Noord LEC — demand forecast', 'forecasting', 'completed', forecastResults('electric_demand'), { forecast_type: 'electric_demand' }),
   row(1046, 'Amsterdam-Noord LEC — heat pump flexibility', 'optimisation', 'running', null),
   row(1047, 'Eindhoven Strijp-S — CHP dispatch', 'optimisation', 'failed', null),
-  row(1048, 'Gent Energiehaven — CO₂-first dispatch', 'optimisation', 'completed', optimisationResults(0.95, 121.9)),
+  row(1048, 'Gent Energiehaven — CO₂-first dispatch', 'optimisation', 'completed', optimisationResults(0.95, 5421.9)),
   row(1049, 'Uppsala Solby — value-stacking', 'optimisation', 'queued', null),
 ]
 

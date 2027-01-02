@@ -33,12 +33,12 @@ const RUN_TOKENS = ['--info-solid', '--success-solid', '--warning-solid'] as con
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
-const KPI_DEFS: Array<{ key: keyof RunKpis; label: string; unit?: string; better: 'higher' | 'lower'; isRatio?: boolean }> = [
+const KPI_DEFS: Array<{ key: keyof RunKpis; label: string; unit?: string; better: ComparisonKpiRow['better']; isRatio?: boolean }> = [
   { key: 'sc', label: 'Self-consumption', unit: '%', better: 'higher', isRatio: true },
   { key: 'ss', label: 'Self-sufficiency', unit: '%', better: 'higher', isRatio: true },
   { key: 'bess', label: 'Battery utilisation', unit: '%', better: 'higher', isRatio: true },
   { key: 'fp', label: 'Battery flexibility', unit: '%', better: 'higher', isRatio: true },
-  { key: 'cap', label: 'Battery capacity', unit: 'kWh', better: 'higher' },
+  { key: 'cap', label: 'Battery capacity', unit: 'kWh', better: null },
   { key: 'cost', label: 'Cost', unit: '€', better: 'lower' },
 ]
 
@@ -182,7 +182,7 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
       return {
         name: `Run #${run.id}`,
         type: 'bar',
-        data: hourly ? hourlyToMonthly(hourly) : new Array(12).fill(0),
+        data: hourly ? hourlyToMonthly(hourly) : [],
         itemStyle: { color: runColors[index], borderRadius: [3, 3, 0, 0] },
       }
     }),

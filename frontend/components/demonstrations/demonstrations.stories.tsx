@@ -12,7 +12,7 @@ import { ResultsPage } from './screens/ResultsPage'
 import { SetupPage } from './screens/SetupPage'
 import { LocatorMap } from './shared/LocatorMap'
 import { DemandIntensityCard, EnergyFlowCard } from './shared/result-charts'
-import { InlineHelp, WaterfallRow } from './shared/ui'
+import { InlineHelp } from './shared/ui'
 import {
   demonstrationsMockApi,
   dispatchRows,
@@ -184,7 +184,7 @@ export const Overview: Story = {
         </div>
       </Section>
 
-      <Section index={6} title="Compare pieces" description="Load-profile overlay and import waterfall rows (compare screen), inline help (setup).">
+      <Section index={6} title="Compare pieces" description="Load-profile overlay (compare screen), inline help (setup).">
         <div className="grid gap-6 lg:grid-cols-2">
           <Frame label="Live overlay — two runs">
             <LiveOverlayChart
@@ -194,23 +194,10 @@ export const Overview: Story = {
               ]}
             />
           </Frame>
-          <Frame label="Waterfall rows and inline help">
-            <div className="flex flex-col gap-2.5">
-              <WaterfallRow label="Baseline import · EXP-1042" value="26,195" l="0%" w="100%" c="var(--text-muted)" tc="var(--text-default)" offset />
-              <WaterfallRow label="Optimised import · EXP-1041" value="21,480" l="0%" w="82%" c="var(--interactive-primary-bg)" tc="var(--text-default)" offset />
-              <WaterfallRow
-                label="Import reduction"
-                value="4,715 kWh"
-                l="82%"
-                w="18%"
-                c="color-mix(in srgb, var(--success-solid) 55%, transparent)"
-                tc="var(--success-foreground)"
-                offset
-              />
-              <div className="flex items-center gap-1.5 pt-2">
-                <Text size="xs">MIP gap</Text>
-                <InlineHelp text="How close to the proven optimum before stopping. Smaller = more exact, slower." />
-              </div>
+          <Frame label="Inline help">
+            <div className="flex items-center gap-1.5">
+              <Text size="xs">MIP gap</Text>
+              <InlineHelp text="How close to the proven optimum before stopping. Smaller = more exact, slower." />
             </div>
           </Frame>
         </div>
@@ -321,7 +308,7 @@ export const SetupRunInPlace: Story = {
     await expect(impact.getByText('No results yet')).toBeVisible()
 
     await userEvent.click(await canvas.findByRole('button', { name: /run optimisation/i }))
-    await expect(await impact.findByText('Cost saving')).toBeVisible()
+    await expect(await impact.findByText('Energy cost')).toBeVisible()
     await expect(impact.getByText('EXP-1041')).toBeVisible()
     await expect(canvas.getByRole('link', { name: /view details/i })).toHaveAttribute('href', '/optimization/run/1041')
     await expect(canvas.getByRole('button', { name: /run again/i })).toBeEnabled()
@@ -403,7 +390,7 @@ export const CompareTwoRuns: Story = {
   render: renderCompare,
 }
 
-/** A single run shows the table and overlay but no savings waterfall. */
+/** A single run shows the table and overlay, with nothing to compare. */
 export const CompareSingleRun: Story = {
   parameters: { nextjs: compareRoute },
   beforeEach: seedDemonstrationsStore({ compareSel: [1043] }),

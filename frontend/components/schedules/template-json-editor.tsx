@@ -55,7 +55,7 @@ export const TEMPLATE_PRESETS: TemplatePreset[] = [
       engine_id: 'ezcross',
       environment_id: null,
       algorithm_ids: ['cplex'],
-      kpi_ids: ['cost_saving', 'peak_reduction_pct', 'self_sufficiency_pct'],
+      kpi_ids: ['total_cost_eur', 'peak_reduction_pct', 'self_sufficiency_pct'],
     },
   },
 ]
