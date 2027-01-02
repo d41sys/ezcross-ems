@@ -47,30 +47,38 @@ def on_time_limit(mark_failed: Callable[[int, str], None]) -> Callable[..., None
 
 
 # A process that is alive may still be killed. Then the run has to be ended by another.
-LOOK_AGAIN_SECONDS = 600
-# More than a run can take.
-MOST_LOOKS = 100
+LOOK_AGAIN_SECONDS = 60
+# A week. Celery takes None for the number the task has, which is none.
+MOST_LOOKS = 10_000
 
 
-def run_once(task: Any, run: Callable[[], Awaitable[None]]) -> None:
-    """Do the run of a Celery task, unless another process still does.
+def run_once[T](task: Any, name: str, run: Callable[[], Awaitable[T]]) -> T:
+    """Do the run called ``name``, unless another process still does.
 
-    Redis hands a task out again after the computer slept during it. The second process leaves
-    the run alone and looks again later.
+    Redis hands a task out again after the computer slept during it, and a run can be started
+    again while its first process lives. The second process leaves the run alone and looks
+    again later.
     """
-    from app.repositories.task_lock import TaskAliveError, hold_task
+    from app.repositories.run_lock import RunHeldError, hold_run
 
-    task_id = task.request.id
-
-    async def _alone() -> None:
-        async with hold_task(task_id):
-            await run()
+    async def _alone() -> T:
+        async with hold_run(name):
+            return await run()
 
     try:
-        run_async_task(_alone if task_id else run)
-    except TaskAliveError:
-        logger.info("Task %s is still worked on by another process", task_id)
+        return run_async_task(_alone)
+    except RunHeldError:
+        logger.info("%s is still worked on by another process", name)
         raise task.retry(countdown=LOOK_AGAIN_SECONDS, max_retries=MOST_LOOKS) from None
+
+
+def how_it_ended(run: Any, **ids: int) -> dict[str, Any]:
+    """What a task answers: the status that is stored for its run, and why it failed."""
+    status = str(run.status.value).upper()
+    answer: dict[str, Any] = {"status": status, **ids}
+    if status == "FAILED":
+        answer["error"] = run.error_message
+    return answer
 
 
 async def _dispose_database_engine() -> None:
