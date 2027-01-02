@@ -532,7 +532,16 @@ fn type_account(rt: &mut Runtime<App>, name: &str, email: &str, password: &str) 
 fn an_account_is_made_once_and_opens_an_empty_list() {
     let (backend, mut rt) = start();
     press(&mut rt, "create-account");
-    assert!(rt.state().joining && rt.state().email == "demo@digires.eu", "the email stays");
+    let typed = |s: &App| (s.joining, s.email.clone(), s.password.clone());
+    assert_eq!(
+        typed(rt.state()),
+        (true, "".into(), "".into()),
+        "the demo account is not taken over"
+    );
+    type_account(&mut rt, "", "an@example.com", "longenough");
+    press(&mut rt, "have-account");
+    press(&mut rt, "create-account");
+    assert_eq!(typed(rt.state()), (true, "an@example.com".into(), "longenough".into()));
     type_account(&mut rt, " An ", " An@Example.com ", "longenough");
     backend.lock().unwrap().holds = Some("POST /api/v1/auth/register");
     for _ in 0..2 {
@@ -553,8 +562,11 @@ fn an_account_is_made_once_and_opens_an_empty_list() {
 fn what_is_wrong_with_a_new_account_is_said_at_its_field_and_nothing_is_sent() {
     let (backend, mut rt) = start();
     rt.update(|s, a| s.join(a, true));
+    let (long_name, long_password) = ("é".repeat(256), "é".repeat(129));
     for (name, email, password, wrong) in [
         (" ", "an@example.com", "longenough", Some(Entry::Name)),
+        (&long_name, "an@example.com", "longenough", Some(Entry::Name)),
+        ("An", "an@example.com", &long_password, Some(Entry::Password)),
         ("An", "", "longenough", Some(Entry::Email)),
         ("An", "an@example", "longenough", Some(Entry::Email)),
         ("An", "@example.com", "longenough", Some(Entry::Email)),
@@ -565,6 +577,8 @@ fn what_is_wrong_with_a_new_account_is_said_at_its_field_and_nothing_is_sent() {
         type_account(&mut rt, name, email, password);
         rt.update(|s, a| s.register(a));
         assert_eq!(rt.state().fault.map(|(field, _)| field), wrong, "{name} {email} {password}");
+        rt.frame();
+        assert_eq!(rt.focused(), wrong.map(|field| field.key().into()));
     }
     assert_eq!(backend.lock().unwrap().accounts.len(), 1);
 }
