@@ -104,7 +104,7 @@ def test_quarters_are_seen_in_times_without_leading_zeros(day: str) -> None:
         for hour in range(24)
         for minute in (0, 15, 30, 45)
     ]
-    result = parse_demand_csv(_file(rows, "timestamp,load_kw"), expected_hours=24)
+    result = parse_demand_csv(_file(rows, "timestamp,load_kw"))
     assert result.values == [1.0] * 24
 
 
@@ -115,6 +115,6 @@ def test_one_unreadable_time_is_told_and_the_others_still_count() -> None:
         for minute in (0, 15, 30, 45)
     ]
     rows[5] = "n/a,1"
-    result = parse_demand_csv(_file(rows, "timestamp,load_kw"), expected_hours=24)
+    result = parse_demand_csv(_file(rows, "timestamp,load_kw"))
     assert result.values == [1.0] * 24
     assert any("row 6: 'n/a'" in warning for warning in result.warnings)

@@ -72,6 +72,7 @@ from app.services.calculations.forecast_eda import (
 from app.services.experiment_command_service import enqueue_experiment
 from app.services.innova_m1_service import m1_paths
 from app.services.library_service import UPLOAD_DIR, LibraryService
+from app.services.time_of_day import with_time_of_day
 
 logger = logging.getLogger(__name__)
 
@@ -1419,11 +1420,16 @@ async def schedule_forecast_task(
             name=f"Schedule: {task.name}",
             forecast_task_id=task.id,
             timezone=zone.key,
-            template_config={
-                "service": "forecasting",
-                "forecast_task_id": task.id,
-                "name": f"{task.name} (Scheduled)",
-            },
+            template_config=with_time_of_day(
+                {
+                    "service": "forecasting",
+                    "forecast_task_id": task.id,
+                    "name": f"{task.name} (Scheduled)",
+                },
+                first_run,
+                interval_sec,
+                zone,
+            ),
             interval_seconds=interval_sec,
             next_run_at=first_run.astimezone(UTC),
             enabled=True,
@@ -1434,6 +1440,9 @@ async def schedule_forecast_task(
         schedule.timezone = zone.key
         schedule.interval_seconds = interval_sec
         schedule.next_run_at = first_run.astimezone(UTC)
+        schedule.template_config = with_time_of_day(
+            schedule.template_config, first_run, interval_sec, zone
+        )
         schedule.enabled = True
 
     task.schedule_policy = {

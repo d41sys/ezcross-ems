@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.experiment import Experiment, ExperimentStatus
+from app.models.experiment_schedule import ExperimentSchedule
 from app.services import experiment_runner, forecast_task_service, library_service
 from app.services.job_service import NO_WORKER, create_in_memory_job_service
 from app.services.schedule_service import run_due_schedules
@@ -223,6 +224,35 @@ async def test_the_schedule_of_a_task_runs_it_as_run_does(
     assert run.source_schedule_id is not None
     runs = await auth_client.get(f"/api/v1/forecast-tasks/{task_id}/runs")
     assert run.id in [item["experiment_id"] for item in runs.json()]
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_that_is_moved_stays_at_its_new_time(
+    auth_client: AsyncClient, db: AsyncSession, upload_dir: Path, queued_runs: list[int]
+) -> None:
+    task_id = await _create_task(auth_client, model_id="ets", covariates=["temp_c"])
+    service = create_in_memory_job_service(dispatcher=lambda job: job.job_id)
+
+    for first_run_at in ("2026-01-01T06:00:00Z", "2026-01-01T14:00:00Z"):
+        set_up = await auth_client.put(
+            f"/api/v1/forecast-tasks/{task_id}/schedule",
+            json={
+                "first_run_at": first_run_at,
+                "timezone": "UTC",
+                "repeat_every_days": 1,
+            },
+        )
+        assert set_up.status_code == 200, set_up.text
+        db.expire_all()
+        await run_due_schedules(db, job_service=service)
+
+    db.expire_all()
+    next_run = await db.scalar(
+        select(ExperimentSchedule.next_run_at).where(
+            ExperimentSchedule.forecast_task_id == task_id
+        )
+    )
+    assert next_run is not None and next_run.astimezone(UTC).hour == 14
 
 
 @pytest.mark.asyncio
