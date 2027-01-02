@@ -31,6 +31,11 @@ export function durationCurve(values: readonly number[]): number[] {
   return values.filter(Number.isFinite).sort((a, b) => b - a)
 }
 
+/** How many hours of a duration curve are at or above a value of it, equal hours included. */
+export function hoursFrom(curve: readonly number[], value: number): number {
+  return curve.lastIndexOf(value) + 1
+}
+
 export interface LimitUse {
   /** Hours from `HEAVY_USE_SHARE` of the limit on, those above it included. */
   heavy: number

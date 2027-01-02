@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { countLimitUse, durationCurve, findExtremes } from '@/lib/year-overview'
+import { countLimitUse, durationCurve, findExtremes, hoursFrom } from '@/lib/year-overview'
 
 describe('year overview', () => {
   const grid = [4, -12, 10, 9, 10.001, 10.5, 0]
@@ -13,6 +13,10 @@ describe('year overview', () => {
   it('orders the hours from the highest to the lowest and leaves the run as it was', () => {
     expect(durationCurve(grid)).toEqual([10.5, 10.001, 10, 9, 4, 0, -12])
     expect(grid[0]).toBe(4)
+  })
+
+  it('counts every hour of equal power at that power', () => {
+    expect([10, 4, 0].map((value) => hoursFrom([10, 10, 4, 0, 0, 0], value))).toEqual([2, 3, 6])
   })
 
   it('counts import and export at the limit, and does not take rounding for more than the limit', () => {

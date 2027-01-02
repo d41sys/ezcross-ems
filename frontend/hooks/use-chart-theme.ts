@@ -52,6 +52,7 @@ const FLOW_TOKENS = {
   load: '--series-load',
   grid: '--series-grid',
   battery: '--series-battery',
+  soc: '--series-soc',
 } as const
 
 const STATUS_TOKENS = {
@@ -126,6 +127,7 @@ const FALLBACK_FLOW: Record<ChartFlowKey, string> = {
   load: 'rgb(225, 87, 89)',
   grid: 'rgb(78, 121, 167)',
   battery: 'rgb(89, 161, 79)',
+  soc: 'rgb(176, 122, 161)',
 }
 
 const FALLBACK_STATUS: Record<ChartStatusKey, string> = {
