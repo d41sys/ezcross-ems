@@ -6,6 +6,12 @@ import { formatDateTime } from '@/lib/formatters'
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
+const UNITS: [number, string, string][] = [
+  [86_400, 'day', 'days'],
+  [3600, 'hour', 'h'],
+  [60, 'minute', 'min'],
+]
+
 const isInt = (s: string) => /^\d+$/.test(s)
 
 /**
@@ -36,20 +42,19 @@ export function formatCron(cron: string): string | null {
 }
 
 /**
- * Human-readable conversion of interval duration in seconds.
+ * An interval in the largest unit that fits a whole number of times ("Every 90 min").
  */
 export function formatInterval(seconds: number | null): string {
   if (!seconds) return 'Not set'
-  if (seconds < 3600) return `Every ${Math.round(seconds / 60)} min`
-  if (seconds < 86400) return `Every ${Math.round(seconds / 3600)} h`
-  return `Every ${Math.round(seconds / 86400)} day${Math.round(seconds / 86400) !== 1 ? 's' : ''}`
+  const [unit, one, many] = UNITS.find(([size]) => seconds % size === 0) ?? [1, 'second', 's']
+  return seconds === unit ? `Every ${one}` : `Every ${seconds / unit} ${many}`
 }
 
 /**
  * Formats next scheduled execution relative to current time.
  */
 export function formatNextRun(iso: string | null): string {
-  if (!iso) return 'Paused'
+  if (!iso) return 'Not planned'
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return 'Unknown'
   const diffMs = d.getTime() - Date.now()

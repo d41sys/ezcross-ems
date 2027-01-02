@@ -1,11 +1,8 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { CalendarClock } from '@/components/ui/solar-icons'
-import { useSession } from 'next-auth/react'
 import {
-  Alert,
-  Button,
   DataPagination,
   EmptyState,
   Select,
@@ -18,7 +15,6 @@ import {
   ToolbarFilters,
   ToolbarSearch,
 } from '@/components/ui'
-import { getExperiments, type Experiment } from '@/lib/api/experiments'
 import type { Schedule } from '@/lib/api/schedules'
 import { ScheduleResultCard } from './schedule-result-card'
 
@@ -60,53 +56,24 @@ function sortSchedules(list: Schedule[], sort: SortValue): Schedule[] {
 
 export interface SchedulesClientProps {
   schedules: Schedule[]
+  /** The schedule that a run is being asked for of. */
+  startingId?: number | null
+  onRunNow: (schedule: Schedule) => void
   onToggle: (schedule: Schedule) => void
   onRequestDelete: (schedule: Schedule) => void
 }
 
 export function SchedulesClient({
   schedules,
+  startingId = null,
+  onRunNow,
   onToggle,
   onRequestDelete,
 }: SchedulesClientProps) {
-  const { data: session } = useSession()
-  const [experiments, setExperiments] = useState<Experiment[]>([])
-  const [experimentsError, setExperimentsError] = useState<string | null>(null)
-  const [reloadKey, setReloadKey] = useState(0)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [sort, setSort] = useState<SortValue>('newest')
   const [page, setPage] = useState(1)
-
-  // Load experiment details once so the card can show full metrics for the latest run.
-  useEffect(() => {
-    const token = session?.user?.accessToken
-    if (!token) return
-    let cancelled = false
-    getExperiments(token)
-      .then((data) => {
-        if (cancelled) return
-        setExperiments(data)
-        setExperimentsError(null)
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return
-        setExperimentsError(
-          err instanceof Error && err.message
-            ? err.message
-            : 'Could not load experiment metrics for scheduled runs.',
-        )
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [session?.user?.accessToken, reloadKey])
-
-  const experimentById = useMemo(() => {
-    const map = new Map<number, Experiment>()
-    for (const exp of experiments) map.set(exp.id, exp)
-    return map
-  }, [experiments])
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -175,27 +142,6 @@ export function SchedulesClient({
         </ToolbarFilters>
       </Toolbar>
 
-      {experimentsError && (
-        <Alert
-          variant="warning"
-          title="Some run metrics could not be loaded"
-          description={experimentsError}
-          action={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setExperimentsError(null)
-                setReloadKey((k) => k + 1)
-              }}
-            >
-              Retry
-            </Button>
-          }
-        />
-      )}
-
       {/* Schedule cards list */}
       {filtered.length === 0 ? (
         <EmptyState
@@ -214,11 +160,8 @@ export function SchedulesClient({
               <ScheduleResultCard
                 key={schedule.id}
                 schedule={schedule}
-                lastRun={
-                  schedule.lastRunExperimentId
-                    ? experimentById.get(schedule.lastRunExperimentId) ?? null
-                    : null
-                }
+                starting={schedule.id === startingId}
+                onRunNow={onRunNow}
                 onToggle={onToggle}
                 onRequestDelete={onRequestDelete}
               />

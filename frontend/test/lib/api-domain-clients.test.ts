@@ -24,6 +24,7 @@ import {
   createSchedule,
   deleteSchedule,
   getSchedules,
+  runScheduleNow,
   updateSchedule,
 } from '@/lib/api/schedules'
 import {
@@ -310,6 +311,12 @@ describe('schedules API client', () => {
       interval_seconds: 900,
     })
     expect(updated.enabled).toBe(false)
+
+    harness = stubFetch(makeOkResponse({ job_id: 'j' }, 201))
+    await runScheduleNow(5, 'tok-r')
+    call = harness.getCall()
+    expect(call.url).toBe('/api/v1/schedules/5/trigger')
+    expect(call.init.method).toBe('POST')
 
     harness = stubFetch(makeNoContentResponse())
     await deleteSchedule(5, 'tok-d')

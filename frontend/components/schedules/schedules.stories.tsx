@@ -9,8 +9,6 @@ import { ScheduleCreateDialog } from './schedule-create-dialog'
 import { TEMPLATE_PRESETS, TemplateJsonEditor, stringifyTemplate } from './template-json-editor'
 import {
   createdScheduleRow,
-  experimentApiRows,
-  lastRunExperiment,
   schedules,
 } from './__fixtures__/schedules'
 
@@ -31,7 +29,6 @@ const meta: Meta = {
   parameters: {
     layout: 'fullscreen',
     mockApi: {
-      '/api/v1/experiments': experimentApiRows,
       '/api/v1/schedules': createdScheduleRow,
     },
   },
@@ -98,6 +95,7 @@ export const Overview: Story = {
           <div className="overflow-hidden rounded-lg border border-(--border-default) bg-(--page-bg) p-6">
             <SchedulesClient
               schedules={scheduleList}
+              onRunNow={fn()}
               onToggle={handleToggle}
               onRequestDelete={handleDelete}
             />
@@ -126,7 +124,7 @@ export const Overview: Story = {
               </Text>
               <ScheduleResultCard
                 schedule={schedules[0]}
-                lastRun={lastRunExperiment}
+                onRunNow={fn()}
                 onToggle={fn()}
                 onRequestDelete={fn()}
               />
@@ -139,13 +137,7 @@ export const Overview: Story = {
               </Text>
               <ScheduleResultCard
                 schedule={schedules[1]}
-                lastRun={{
-                  ...lastRunExperiment,
-                  id: 820,
-                  status: 'running',
-                  results: null,
-                  durationSec: null,
-                }}
+                onRunNow={fn()}
                 onToggle={fn()}
                 onRequestDelete={fn()}
               />
@@ -157,14 +149,13 @@ export const Overview: Story = {
                 3. Failed Execution
               </Text>
               <ScheduleResultCard
-                schedule={{ ...schedules[0], id: 99, name: 'Peak shaving dispatch' }}
-                lastRun={{
-                  ...lastRunExperiment,
-                  id: 821,
-                  status: 'failed',
-                  results: null,
-                  errorMessage: 'ENTSO-E day-ahead feed timed out after 30s',
+                schedule={{
+                  ...schedules[0],
+                  id: 99,
+                  name: 'Peak shaving dispatch',
+                  recentRuns: schedules[0].recentRuns.slice(5),
                 }}
+                onRunNow={fn()}
                 onToggle={fn()}
                 onRequestDelete={fn()}
               />
@@ -177,7 +168,7 @@ export const Overview: Story = {
               </Text>
               <ScheduleResultCard
                 schedule={schedules[2]}
-                lastRun={null}
+                onRunNow={fn()}
                 onToggle={fn()}
                 onRequestDelete={fn()}
               />
@@ -233,6 +224,7 @@ export const Overview: Story = {
             <CardContent className="p-6">
               <SchedulesClient
                 schedules={[]}
+                onRunNow={fn()}
                 onToggle={fn()}
                 onRequestDelete={fn()}
               />

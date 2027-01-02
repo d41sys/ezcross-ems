@@ -22,6 +22,10 @@ from app.models.scenario import Scenario
 from app.models.simulation import Simulation
 from app.models.strategy import Strategy
 from app.repositories import workspace_repository
+from app.repositories.experiment_repository import (
+    cancel_experiment_under_way,
+    requeue_experiment,
+)
 from app.schemas.job import (
     TERMINAL_JOB_STATUSES,
     JobCancelResponse,
@@ -49,6 +53,9 @@ _JOB_STATUS_TO_CELERY_STATE: dict[JobStatus, str] = {
     JobStatus.FAILED: "FAILURE",
     JobStatus.CANCELLED: "REVOKED",
 }
+
+# Kinds whose target is an experiment.
+_EXPERIMENT_KINDS = {JobKind.EXPERIMENT, JobKind.FORECAST, JobKind.SCHEDULED}
 
 _LIST_SYNC_CONCURRENCY = 8
 
@@ -107,11 +114,7 @@ def _default_dispatch_celery_task(job: JobResponse) -> str | None:
 
             async_result = execute_environment_run_task.delay(job.target_id)
             return str(async_result.id)
-        if job.kind in {
-            JobKind.EXPERIMENT,
-            JobKind.FORECAST,
-            JobKind.SCHEDULED,
-        }:
+        if job.kind in _EXPERIMENT_KINDS:
             from app.tasks.experiment_task import run_experiment_task
 
             async_result = run_experiment_task.delay(job.target_id)
@@ -228,7 +231,7 @@ class JobService:
                 raise JobNotFoundError("Target environment run not found")
             return
 
-        if kind in {JobKind.EXPERIMENT, JobKind.FORECAST, JobKind.SCHEDULED}:
+        if kind in _EXPERIMENT_KINDS:
             exp_result = await db.execute(
                 select(Experiment.id).where(
                     Experiment.id == target_id,
@@ -308,6 +311,8 @@ class JobService:
                 await self._validate_target_access(db, user_id, kind, target_id)
             if schedule_id is not None:
                 await self._validate_schedule_access(db, user_id, schedule_id)
+            if trigger == JobTrigger.RETRY and target_id and kind in _EXPERIMENT_KINDS:
+                await requeue_experiment(db, target_id)
 
         now = datetime.now(UTC)
         job = JobResponse(
@@ -680,8 +685,13 @@ class JobService:
         workspace_id: int | None = None,
         *,
         reason: str | None = None,
+        db: AsyncSession | None = None,
     ) -> JobCancelResponse:
-        """Cancel a job idempotently, revoke Celery execution, and emit SSE event."""
+        """Cancel a job idempotently, revoke Celery execution, and emit SSE event.
+
+        With ``db`` the experiment of the job is cancelled too. A revoked task never
+        runs, so nothing else would end it.
+        """
         job = await self.get_job(job_id, user_id=user_id, workspace_id=workspace_id)
         if job.status in TERMINAL_JOB_STATUSES:
             return JobCancelResponse(
@@ -694,6 +704,8 @@ class JobService:
 
         if job.celery_task_id:
             self._revoker(job.celery_task_id)
+        if db is not None and job.target_id and job.kind in _EXPERIMENT_KINDS:
+            await cancel_experiment_under_way(db, job.target_id)
 
         now = datetime.now(UTC)
         cancel_msg = reason or "Job cancelled by user"

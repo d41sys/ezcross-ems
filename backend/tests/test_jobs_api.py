@@ -17,7 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.endpoints.jobs import get_job_service
 from app.core.database import get_db
 from app.main import app
+from app.models.experiment import Experiment, ExperimentStatus
 from app.models.experiment_schedule import ExperimentSchedule
+from app.repositories.experiment_repository import update_experiment_status
 from app.schemas.job import JobKind, JobResponse, JobStatus, JobTrigger
 from app.services.job_service import (
     JobService,
@@ -496,6 +498,22 @@ async def test_scheduled_run_uses_unified_job_contract(
     assert cancel_resp.json()["status"] == "cancelled"
     assert revoked == [scheduled_job.celery_task_id]
 
+    # Its run is over too, and waits again when the job is retried.
+    async def status_of_run() -> str:
+        schedule = await client.get(f"/api/v1/schedules/{schedule_id}", headers=headers)
+        return str(schedule.json()["recent_runs"][0]["status"])
+
+    assert await status_of_run() == "cancelled"
+    retried = await client.post(
+        f"/api/v1/jobs/{scheduled_job.job_id}/retry", headers=headers
+    )
+    assert retried.status_code == 201
+    assert await status_of_run() == "queued"
+    await client.post(
+        f"/api/v1/jobs/{retried.json()['job']['job_id']}/cancel", headers=headers
+    )
+    assert await status_of_run() == "cancelled"
+
     # Watch SSE replay for the cancelled scheduled job using header auth
     sse_resp = await client.get(
         f"/api/v1/jobs/{scheduled_job.job_id}/events", headers=headers
@@ -526,6 +544,87 @@ async def test_scheduled_run_uses_unified_job_contract(
     )
     assert inspect_triggered.status_code == 200
     assert inspect_triggered.json()["schedule_id"] == schedule_id
+
+
+@pytest.mark.asyncio
+async def test_run_now_makes_one_run_and_leaves_the_next_usual_time(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    client, service, dispatched, _ = job_env
+    _, headers = await _register_user(client, "run-now")
+    made = await client.post(
+        "/api/v1/schedules",
+        headers=headers,
+        json={
+            "name": "Morning",
+            "cron_expression": "0 6 * * *",
+            "template_config": {"service": "forecasting"},
+        },
+    )
+    url = f"/api/v1/schedules/{made.json()['id']}"
+    usual = made.json()["next_run_at"]
+    paused = await client.patch(url, headers=headers, json={"enabled": False})
+    assert paused.json()["next_run_at"] == usual
+
+    answers = await asyncio.gather(
+        *(client.post(f"{url}/trigger", headers=headers) for _ in range(3))
+    )
+    assert sorted(answer.status_code for answer in answers) == [201, 409, 409]
+    assert len(dispatched) == 1
+    now = (await client.get(url, headers=headers)).json()
+    assert [run["status"] for run in now["recent_runs"]] == ["queued"]
+    assert (now["next_run_at"], now["enabled"]) == (usual, False)
+
+    # A run that no worker got is over, and does not stand in the way of the next one.
+    async with TestSession() as db:
+        run = await db.get(Experiment, now["recent_runs"][0]["id"])
+        assert run is not None
+        await update_experiment_status(db, run, ExperimentStatus.RUNNING)
+        await update_experiment_status(db, run, ExperimentStatus.COMPLETED)
+    app.dependency_overrides[get_job_service] = lambda: create_in_memory_job_service(
+        dispatcher=lambda _job: None
+    )
+    lost = await client.post(f"{url}/trigger", headers=headers)
+    assert lost.status_code == 201
+    now = (await client.get(url, headers=headers)).json()
+    assert [run["status"] for run in now["recent_runs"]] == ["failed", "completed"]
+    assert "worker" in now["recent_runs"][0]["error_message"]
+    app.dependency_overrides[get_job_service] = lambda: service
+    again = await client.post(f"{url}/trigger", headers=headers)
+    assert again.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_resuming_a_schedule_does_not_make_up_for_the_pause(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    client, service, dispatched, _ = job_env
+    _, headers = await _register_user(client, "resume")
+    made = await client.post(
+        "/api/v1/schedules",
+        headers=headers,
+        json={"name": "Daily", "interval_seconds": 86400, "template_config": {}},
+    )
+    url = f"/api/v1/schedules/{made.json()['id']}"
+    past = datetime.now(UTC) - timedelta(days=7, hours=9)
+    async with TestSession() as db:
+        row = await db.get(ExperimentSchedule, made.json()["id"])
+        assert row is not None
+        row.next_run_at = past
+        await db.commit()
+
+    # It is not paused: nothing changes, and it is still due.
+    same = await client.patch(url, headers=headers, json={"enabled": True})
+    assert datetime.fromisoformat(same.json()["next_run_at"]) == past
+
+    await client.patch(url, headers=headers, json={"enabled": False})
+    resumed = await client.patch(url, headers=headers, json={"enabled": True})
+    assert datetime.fromisoformat(resumed.json()["next_run_at"]) == past + timedelta(
+        days=8
+    )
+    async with TestSession() as db:
+        assert await run_due_schedules(db, job_service=service) == []
+    assert dispatched == []
 
 
 @pytest.mark.asyncio

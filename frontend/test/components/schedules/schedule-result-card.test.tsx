@@ -22,6 +22,7 @@ describe('ScheduleResultCard', () => {
     render(
       <ScheduleResultCard
         schedule={BASE_SCHEDULE}
+        onRunNow={() => {}}
         onToggle={() => {}}
         onDelete={() => {}}
       />
@@ -29,7 +30,7 @@ describe('ScheduleResultCard', () => {
 
     expect(screen.getByText('Daily forecast run')).toBeInTheDocument()
     expect(screen.getByText('Active')).toBeInTheDocument()
-    expect(screen.getByText('Every 1 day')).toBeInTheDocument()
+    expect(screen.getByText('Every day')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Last run #42' })).toBeInTheDocument()
   })
 
@@ -44,6 +45,7 @@ describe('ScheduleResultCard', () => {
     render(
       <ScheduleResultCard
         schedule={cronSchedule}
+        onRunNow={() => {}}
         onToggle={() => {}}
         onDelete={() => {}}
       />
@@ -52,6 +54,7 @@ describe('ScheduleResultCard', () => {
     expect(screen.getByText('0 6 * * *')).toBeInTheDocument()
     expect(screen.getByText('Daily at 06:00')).toBeInTheDocument()
     expect(screen.getByText('Paused')).toBeInTheDocument()
+    expect(screen.queryByText(/^·/)).not.toBeInTheDocument()
   })
 
   it('reveals run history on demand', () => {
@@ -64,6 +67,7 @@ describe('ScheduleResultCard', () => {
             { id: 2, status: 'failed', createdAt: '2026-08-03T06:00:00Z', durationSec: 12, metrics: null, errorMessage: 'Feed timed out' },
           ],
         }}
+        onRunNow={() => {}}
         onToggle={() => {}}
         onDelete={() => {}}
       />
@@ -88,6 +92,7 @@ describe('ScheduleResultCard', () => {
     render(
       <ScheduleResultCard
         schedule={{ ...BASE_SCHEDULE, recentRuns }}
+        onRunNow={() => {}}
         onToggle={() => {}}
         onDelete={() => {}}
       />
@@ -102,17 +107,22 @@ describe('ScheduleResultCard', () => {
     expect(newest.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  it('invokes onToggle and onDelete callbacks on click', () => {
+  it('invokes onRunNow, onToggle and onDelete callbacks on click', () => {
+    const onRunNow = vi.fn()
     const onToggle = vi.fn()
     const onDelete = vi.fn()
 
     render(
       <ScheduleResultCard
         schedule={BASE_SCHEDULE}
+        onRunNow={onRunNow}
         onToggle={onToggle}
         onDelete={onDelete}
       />
     )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run now' }))
+    expect(onRunNow).toHaveBeenCalledWith(BASE_SCHEDULE)
 
     const pauseBtn = screen.getByRole('button', { name: 'Pause schedule' })
     fireEvent.click(pauseBtn)

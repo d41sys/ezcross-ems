@@ -207,6 +207,7 @@ async def stream_job_events_endpoint(
 async def cancel_job_endpoint(
     job_id: str,
     x_workspace_id: int | None = Header(default=None, alias="X-Workspace-ID"),
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
     job_service: JobService = Depends(get_job_service),
 ) -> JobCancelResponse:
@@ -216,6 +217,7 @@ async def cancel_job_endpoint(
             job_id=job_id,
             user_id=current_user.id,
             workspace_id=x_workspace_id,
+            db=db,
         )
     except JobNotFoundError as exc:
         raise HTTPException(

@@ -32,7 +32,7 @@ pub fn schedules(s: &App, cx: &Cx) -> El<App> {
 fn again(x: &Schedules, cx: &Cx) -> El<App> {
     let again = Button::new("read-again", "Refresh")
         .icon(Builtin::Refresh)
-        .loading(x.reading)
+        .loading(x.reading && !x.following)
         .on_press(|s: &mut App, _| s.read_schedules());
     ui::second_button(again, cx)
 }
@@ -129,8 +129,6 @@ fn said(day: i64, clock: &str, today: i64) -> String {
 
 fn next(d: &Schedule) -> String {
     match d.next_run_at {
-        // The backend keeps the time it was paused at, and makes up for it.
-        Some(at) if !d.enabled && at <= now() => "When resumed".into(),
         _ if !d.enabled => "–".into(),
         None => "Not planned".into(),
         Some(at) if at <= now() => "Due now".into(),
@@ -191,7 +189,17 @@ fn chosen(x: &Schedules, room: f32, cx: &Cx) -> Vec<El<App>> {
     let delete = Button::new("delete-schedule", "Delete")
         .icon(art("trash"))
         .on_press(|s: &mut App, _| s.ask_to_delete_schedule());
-    let does = [again(x, cx), ui::second_button(pause, cx), ui::second_button(delete, cx)];
+    let under_way = x.starting == Some(d.id) || d.runs.iter().any(Run::under_way);
+    let run = Button::new("run-schedule", "Run now")
+        .icon(art("zap"))
+        .loading(under_way)
+        .on_press(|s: &mut App, _| s.run_schedule_now());
+    let does = [
+        again(x, cx),
+        ui::second_button(run, cx),
+        ui::second_button(pause, cx),
+        ui::second_button(delete, cx),
+    ];
 
     let figure = |name, value| Figure { name, value, about: None, mark: None };
     let last = d.runs.first().and_then(|run| run.created_at);
