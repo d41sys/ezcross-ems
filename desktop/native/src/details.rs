@@ -128,14 +128,14 @@ pub struct Panel {
     pub addresses: HashMap<i64, Address>,
     /// The profiles of each building that was looked at.
     pub profiles: HashMap<i64, Loaded<Vec<Profile>>>,
+    /// How often the profiles of each building were asked for.
+    pub reads: HashMap<i64, u64>,
     /// What a profile can be taken from, once that was asked.
     pub datasets: Option<Loaded<Vec<Dataset>>>,
     /// What this profile can be taken from is being looked through.
     pub picking: Option<ProfileKind>,
     /// The profile that the person chooses a file for.
     pub wanted: Option<(i64, ProfileKind)>,
-    /// The profile that is on its way to the backend.
-    pub filling: Option<(i64, ProfileKind)>,
     /// The types of a building are being looked through.
     pub choosing_type: bool,
     /// The kinds of asset that can be added are.
@@ -162,9 +162,9 @@ impl Panel {
     /// What was asked with the session that ended is asked again.
     pub fn ask_again(&mut self) {
         self.addresses.retain(|_, a| matches!(a, Address::Known(_)));
-        self.profiles.retain(|_, p| matches!(p, Loaded::Ready(_)));
+        // One may have been saved without an answer.
+        self.profiles.clear();
         self.datasets = None;
-        self.filling = None;
     }
 }
 

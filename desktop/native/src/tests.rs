@@ -2255,7 +2255,7 @@ fn a_building_gets_a_profile_from_a_file_or_a_dataset() {
     assert!(choose(&mut rt, &good).contains("for 2025"));
     assert!(backend.lock().unwrap().form.contains("filename=\"good.csv\"\r\n\r\na year\r\n"));
     choose(&mut rt, &good);
-    assert_eq!(years(rt.state(), ProfileKind::Demand), Some(vec![2025, 2024]));
+    until(&mut rt, |s| years(s, ProfileKind::Demand) == Some(vec![2025, 2024]));
 
     rt.update(|s, _| s.pick_profile(Some(ProfileKind::Pv)));
     let from = |s: &App| -> Vec<i64> {
@@ -2284,6 +2284,39 @@ fn a_profile_is_saved_when_the_person_opens_something_else_meanwhile() {
     backend.lock().unwrap().holds = None;
     until(&mut rt, |s| !s.toasts.is_empty());
     assert!(rt.tree().to_string().contains("Profile saved"));
+}
+
+#[test]
+fn a_profile_that_was_saved_is_shown_when_the_person_came_back_or_heard_nothing() {
+    let (backend, mut rt) = opened();
+    let years = |s: &App| s.editor.as_ref()?.years(1, ProfileKind::Demand);
+    let file = folder("lost").join("load.csv");
+    std::fs::write(&file, "demand_kw\n1\n").unwrap();
+    let save = |rt: &mut Runtime<App>| {
+        rt.update(|s, _| s.set_profile(1, ProfileKind::Demand, Source::File(file.clone())));
+    };
+    backend.lock().unwrap().holds = Some("POST /api/v1/buildings/1/profiles/demand");
+    save(&mut rt);
+    rt.update(|s, a| s.leave(a, Leave::Environments));
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    rt.update(|s, _| s.open(7));
+    until(&mut rt, |s| s.editor.as_ref().is_some_and(|e| !e.fit));
+    rt.update(|s, _| s.choose(Some(1)));
+    until(&mut rt, |s| years(s).is_some());
+    assert!(rt.state().filling.is_some(), "it can not be saved a second time");
+    backend.lock().unwrap().holds = None;
+    until(&mut rt, |s| s.filling.is_none() && years(s) == Some(vec![2025]));
+
+    backend.lock().unwrap().profiles.clear();
+    rt.update(|s, _| {
+        s.toasts.clear();
+        s.ask_profiles(1);
+    });
+    until(&mut rt, |s| years(s) == Some(vec![]));
+    backend.lock().unwrap().silent = true;
+    save(&mut rt);
+    until(&mut rt, |s| years(s) == Some(vec![2025]));
+    assert!(rt.tree().to_string().contains("The change was not confirmed"));
 }
 
 #[test]

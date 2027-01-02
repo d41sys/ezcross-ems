@@ -16,7 +16,7 @@ use crate::editor_screen::SECOND;
 use crate::icons::art;
 use crate::manage::Target;
 use crate::map::community_colour;
-use crate::profiles::{ProfileKind, Source};
+use crate::profiles::{Filling, ProfileKind, Source};
 use crate::symbols::tint_of;
 use crate::ui::{self, CARD, GAP, Mark, NEAR, PART, Tint};
 
@@ -41,12 +41,15 @@ fn type_name(word: &str) -> String {
 }
 
 /// As high as what is in it, and at most as high as a canvas of this size lets it.
-pub fn panel(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
+pub fn panel(e: &Editor, filling: Filling, canvas: Size, cx: &Cx) -> El<App> {
     let chosen = e.chosen_building().and_then(|id| e.building(id));
     let (key, name, head, body) = match chosen {
-        Some(b) => {
-            (format!("details-{}", b.id), b.name.as_str(), head(e, b, cx), details(e, b, cx))
-        }
+        Some(b) => (
+            format!("details-{}", b.id),
+            b.name.as_str(),
+            head(e, b, cx),
+            details(e, filling, b, cx),
+        ),
         None => {
             let close = ui::tool("close-panel", "Close", Builtin::Close, cx, |b| {
                 b.on_press(|s: &mut App, _| s.edit(|e| e.panel.listed = false))
@@ -218,14 +221,14 @@ fn head(e: &Editor, b: &Building, cx: &Cx) -> El<App> {
         .children(ask)
 }
 
-fn details(e: &Editor, b: &Building, cx: &Cx) -> El<App> {
+fn details(e: &Editor, filling: Filling, b: &Building, cx: &Cx) -> El<App> {
     col()
         .pad(SIDE)
         .gap(PART)
         .child(ui::rule("Physical", cx))
         .child(physical(b, cx))
         .children(assets(e, b.id, cx))
-        .children(profiles(e, b.id, cx))
+        .children(profiles(e, filling, b.id, cx))
         .child(settings(e, b, cx))
 }
 
@@ -443,7 +446,7 @@ fn assets(e: &Editor, building: i64, cx: &Cx) -> Vec<El<App>> {
 }
 
 /// The years of hours it has, and what gives it one.
-fn profiles(e: &Editor, building: i64, cx: &Cx) -> [El<App>; 2] {
+fn profiles(e: &Editor, filling: Filling, building: i64, cx: &Cx) -> [El<App>; 2] {
     let head = col()
         .w_full()
         .gap(2.0)
@@ -457,27 +460,77 @@ fn profiles(e: &Editor, building: i64, cx: &Cx) -> [El<App>; 2] {
         e.assets.iter().any(|a| a.building_id == Some(building) && a.asset_type == "SOLAR_PV");
     let pv = solar || e.years(building, ProfileKind::Pv).is_some_and(|years| !years.is_empty());
     let kinds = [Some(ProfileKind::Demand), pv.then_some(ProfileKind::Pv)];
-    let lines = kinds.into_iter().flatten().map(|kind| profile(e, building, kind, cx));
+    let lines = kinds.into_iter().flatten().map(|kind| profile(e, filling, building, kind, cx));
     [head, col().w_full().gap(NEAR).children(lines)]
 }
 
-fn profile(e: &Editor, building: i64, kind: ProfileKind, cx: &Cx) -> El<App> {
+/// What a profile can be taken from, with what has to be known before one is chosen.
+fn sources(e: &Editor, building: i64, kind: ProfileKind, has: bool, cx: &Cx) -> El<App> {
+    let word = kind.word();
+    let row = |key: String, words: &str| {
+        OptionRow::new(key, words).role(Role::Button).in_menu(true).focusable(true)
+    };
+    let said = |words: &str| col().pad_xy(NEAR, 6.0).child(ui::note(words, cx));
+    let needs = if has {
+        "A CSV file with every hour or 15 minutes of one year, in kW. It replaces the profile of that \
+         year for good."
+    } else {
+        "A CSV file with every hour or 15 minutes of one year, in kW."
+    };
+    let file = row(format!("{word}-file"), "Choose a file…").icon(art("upload")).on_press(
+        move |s: &mut App, a| {
+            s.pick_profile(None);
+            s.browse_profile(a, building, kind);
+        },
+    );
+    let datasets: Vec<_> = match &e.panel.datasets {
+        Some(Loaded::Ready(_)) => e
+            .profile_datasets(kind)
+            .map(|d| {
+                let id = d.id;
+                row(format!("{word}-dataset-{id}"), &d.name)
+                    .icon(art("database"))
+                    .on_press(move |s: &mut App, _| {
+                        s.pick_profile(None);
+                        s.set_profile(building, kind, Source::Dataset(id));
+                    })
+                    .build(cx)
+            })
+            .collect(),
+        Some(Loaded::Failed(_)) => vec![
+            said("The datasets couldn't be read."),
+            row(format!("{word}-datasets-again"), "Try again")
+                .icon(Builtin::Refresh)
+                .on_press(move |s: &mut App, _| s.pick_profile(Some(kind)))
+                .build(cx),
+        ],
+        _ => vec![said("Reading the datasets")],
+    };
+    let list = col().w_full().children(datasets);
+    col()
+        .w(248.0)
+        .child(said(needs))
+        .child(file.build(cx))
+        .child(col().key(format!("{word}-datasets")).w_full().max_h(196.0).scroll_y().child(list))
+}
+
+fn profile(e: &Editor, filling: Filling, building: i64, kind: ProfileKind, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let years = e.years(building, kind);
     let (glyph, hue) = match kind {
         ProfileKind::Demand => ("graph-up", ui::Hue { fill: t.colors.raised, ..ui::quiet(t) }),
         ProfileKind::Pv => tint_of("SOLAR_PV", t),
     };
-    let filling = e.panel.filling == Some((building, kind));
+    let saving = filling == Some((building, kind));
     let about = match (&years, e.panel.profiles.get(&building)) {
-        _ if filling => "Saving".into(),
+        _ if saving => "Saving".into(),
         (Some(years), _) if years.is_empty() => "None yet".into(),
         (Some(years), _) => years.iter().map(i32::to_string).collect::<Vec<_>>().join(", "),
         (None, Some(Loaded::Failed(_))) => "It couldn't be read.".into(),
         _ => "Reading".to_string(),
     };
     let word = kind.word();
-    let control = if filling {
+    let control = if saving {
         Spinner::new(format!("saving-{word}"), "Saving").size(14.0).build(cx)
     } else if let Some(Loaded::Failed(_)) = e.panel.profiles.get(&building) {
         let again = Button::new(format!("{word}-again"), "Try again")
@@ -487,27 +540,11 @@ fn profile(e: &Editor, building: i64, kind: ProfileKind, cx: &Cx) -> El<App> {
     } else {
         let has = years.as_ref().is_some_and(|years| !years.is_empty());
         let words = if has { "Update" } else { "Add" };
-        let from = e.profile_datasets(kind).map(|d| {
-            let id = d.id;
-            MenuOption::new(d.name.clone()).on_press(move |s: &mut App, _| {
-                s.set_profile(building, kind, Source::Dataset(id));
-            })
-        });
-        let mut items = vec![
-            MenuOption::new("Choose a CSV file…")
-                .icon(art("upload"))
-                .on_press(move |s: &mut App, a| s.browse_profile(a, building, kind)),
-        ];
-        let from: Vec<_> = from.collect();
-        if !from.is_empty() {
-            items.push(MenuOption::heading("Datasets"));
-            items.extend(from);
-        }
         let label = format!("{words} {}", kind.name());
         Dropdown::custom(format!("profile-{word}"), label, ui::second_face(words, cx))
             .placement(Side::Bottom, Cross::End)
-            .disabled(years.is_none() || e.panel.filling.is_some())
-            .items(items)
+            .disabled(years.is_none() || filling.is_some())
+            .rows(sources(e, building, kind, has, cx))
             .open(e.panel.picking == Some(kind))
             .on_open(move |s: &mut App, open| s.pick_profile(open.then_some(kind)))
             .build(cx)
