@@ -493,6 +493,58 @@ pub fn tile(glyph: impl Into<Icon>, side: f32, picture: f32, hue: Hue) -> El<App
         .child(icon(glyph).size(picture).color(hue.ink).el())
 }
 
+/// The fill and the line of what a file is held `over`, or is not.
+fn held(over: bool, t: &Theme) -> (Color, Color) {
+    if over {
+        (chosen(t).fill, chosen_line(t.scheme))
+    } else {
+        (t.colors.sunken, Color::TRANSPARENT)
+    }
+}
+
+/// Where a file can be dropped, or chosen with a press. A file is held `over` it.
+pub fn drop_place(key: &str, words: &str, takes: &str, over: bool, cx: &Cx) -> El<App> {
+    let t = cx.theme();
+    let (fill, line) = held(over, t);
+    let picture = Hue { fill: t.colors.raised, ink: chosen(t).ink, ..quiet(t) };
+    let place = col()
+        .key(key.to_string())
+        .w_full()
+        .pad_xy(PART, 24.0)
+        .gap(PART)
+        .align(Align::Center)
+        .radius(CARD)
+        .fill(fill)
+        .border(1.0, line)
+        .pressed_scale(0.99)
+        .animate(Motion::ease(0.12))
+        .child(tile(art("cloud-upload"), CONTROL, 16.0, picture))
+        .child(col().gap(3.0).align(Align::Center).child(name(words, cx)).child(note(takes, cx)));
+    let place = if over { place } else { place.hover_border(t.colors.line_strong) };
+    pressable(place, words, cx)
+}
+
+/// A file that was chosen, with its size and the button that takes it away.
+pub fn file(words: &str, size: String, over: bool, away: El<App>, cx: &Cx) -> El<App> {
+    let t = cx.theme();
+    let (fill, line) = held(over, t);
+    let picture = Hue { fill: t.colors.raised, ..quiet(t) };
+    // The line of 1 px is a part of the inset.
+    row()
+        .w_full()
+        .pad(3.0)
+        .gap(NEAR)
+        .align(Align::Center)
+        .radius(CARD)
+        .fill(fill)
+        .border(1.0, line)
+        .animate(Motion::ease(0.12))
+        .child(tile(art("file-text"), CONTROL, 16.0, picture))
+        .child(name(words, cx).grow(1.0).w(0.0).max_lines(1).tooltip_when_cut())
+        .child(note(size, cx).max_lines(1))
+        .child(away)
+}
+
 /// The quiet colours of a [`tile`].
 pub fn quiet(t: &Theme) -> Hue {
     Hue { fill: t.colors.sunken, line: t.colors.line, ink: t.colors.text_body }

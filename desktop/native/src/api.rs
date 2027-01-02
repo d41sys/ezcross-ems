@@ -3,12 +3,17 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::fs::{self, File};
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::de::{DeserializeOwned, Error};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
-use ureq::http::{Method, Request, StatusCode};
+use ureq::Body;
+use ureq::http::{Method, Request, Response, StatusCode};
 
 use crate::activity;
 use crate::shapes::LonLat;
@@ -16,8 +21,8 @@ use crate::shapes::LonLat;
 /// The most the backend gives in one answer to a list.
 const PAGE: usize = 100;
 const PATIENCE: Duration = Duration::from_secs(20);
-/// A copy has all files of the original.
-const PATIENCE_FOR_A_COPY: Duration = Duration::from_secs(600);
+/// For a dataset, and for a copy of an environment, which has all files of the original.
+const PATIENCE_FOR_FILES: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiError {
@@ -203,7 +208,57 @@ pub struct Dataset {
     pub created_at: String,
 }
 
+/// A file that becomes a dataset.
+pub struct NewDataset {
+    pub file: PathBuf,
+    pub name: String,
+    pub category: &'static str,
+    pub description: String,
+}
+
+impl NewDataset {
+    /// The form that the backend takes it in, and the type of that form.
+    fn form(&self) -> io::Result<(String, Vec<u8>)> {
+        let mut file = File::open(&self.file)?;
+        // Nobody can write a file that has it.
+        let mark = format!("ezcross-{:016x}", RandomState::new().build_hasher().finish());
+        let size = file.metadata()?.len() as usize;
+        let mut form = Vec::with_capacity(size + self.description.len() + 1024);
+        let head =
+            |about: &str| format!("--{mark}\r\ncontent-disposition: form-data; {about}\r\n\r\n");
+        let words = [
+            ("name", &*self.name),
+            ("category", self.category),
+            ("description", &self.description),
+        ];
+        for (name, what) in words.into_iter().filter(|(_, what)| !what.is_empty()) {
+            form.extend_from_slice(head(&format!("name=\"{name}\"")).as_bytes());
+            form.extend_from_slice(what.as_bytes());
+            form.extend_from_slice(b"\r\n");
+        }
+        // As a browser writes a name in a form.
+        let name = self.file.file_name().unwrap_or_default().to_string_lossy();
+        let name = name.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
+        form.extend_from_slice(head(&format!("name=\"file\"; filename=\"{name}\"")).as_bytes());
+        file.read_to_end(&mut form)?;
+        form.extend_from_slice(format!("\r\n--{mark}--\r\n").as_bytes());
+        Ok((format!("multipart/form-data; boundary={mark}"), form))
+    }
+}
+
 impl Dataset {
+    /// What its file is called when it is saved.
+    pub fn file_name(&self) -> String {
+        let was = self.known.as_ref().and_then(|k| k["original_filename"].as_str());
+        let kind = was.and_then(|name| Path::new(name).extension()?.to_str()).unwrap_or("csv");
+        let name = self.name.replace(['/', ':'], "-");
+        if name.to_lowercase().ends_with(&format!(".{}", kind.to_lowercase())) {
+            name
+        } else {
+            format!("{name}.{kind}")
+        }
+    }
+
     /// The first and the last date in the file, as they are written there.
     pub fn dates(&self) -> Option<(&str, &str)> {
         let of = |key| self.known.as_ref()?[key].as_str().filter(|date| !date.is_empty());
@@ -444,6 +499,33 @@ fn not_heard(made: bool, why: ureq::Error) -> ApiError {
     }
 }
 
+/// What the backend answers, of which the words are still on their way.
+struct Answer {
+    /// See [`not_heard`].
+    made: bool,
+    answer: Response<Body>,
+}
+
+impl Answer {
+    fn text(mut self) -> Result<String, ApiError> {
+        self.answer.body_mut().read_to_string().map_err(|why| not_heard(self.made, why))
+    }
+
+    /// Writes it to the file `to`, which is there as a whole or stays what it was.
+    fn save(mut self, to: &Path) -> io::Result<()> {
+        let name = to.file_name().unwrap_or_default().to_string_lossy();
+        let part = to.with_file_name(format!(".{name}.part"));
+        let saved = File::create(&part)
+            .and_then(|mut file| io::copy(&mut self.answer.body_mut().as_reader(), &mut file))
+            .and_then(|_| fs::rename(&part, to));
+        if saved.is_err() {
+            // It may not even have been made.
+            let _ = fs::remove_file(&part);
+        }
+        saved
+    }
+}
+
 impl Api {
     pub fn new(base: &str) -> Api {
         let config = ureq::Agent::config_builder()
@@ -474,28 +556,41 @@ impl Api {
         path: &str,
         body: Option<&Value>,
     ) -> Result<String, ApiError> {
+        let body = body.map(Value::to_string).unwrap_or_default();
+        self.send(patience, method, path, "application/json", body.as_bytes())?.text()
+    }
+
+    /// Sends `body`, which is of this `kind`, and returns what is answered when that is no
+    /// refusal.
+    fn send(
+        &self,
+        patience: Duration,
+        method: Method,
+        path: &str,
+        kind: &str,
+        body: &[u8],
+    ) -> Result<Answer, ApiError> {
         // All that is posted makes something, but for the sign-in.
         let made = method == Method::POST && !path.starts_with("/auth/");
         let mut request = Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.base))
-            .header("content-type", "application/json");
+            .header("content-type", kind);
         if let Some(token) = &self.token {
             request = request.header("authorization", format!("Bearer {token}"));
         }
-        let body = body.map(Value::to_string).unwrap_or_default();
         let request = request.body(body).map_err(|e| ApiError::Refused(e.to_string()))?;
         let request = self.agent.configure_request(request).timeout_global(Some(patience)).build();
-        let mut answer = self.agent.run(request).map_err(|why| not_heard(made, why))?;
+        let answer = self.agent.run(request).map_err(|why| not_heard(made, why))?;
         let status = answer.status();
-        let text = answer.body_mut().read_to_string().map_err(|why| not_heard(made, why))?;
+        let answer = Answer { made, answer };
         if status == StatusCode::UNAUTHORIZED {
             return Err(ApiError::SignedOut);
         }
         if !status.is_success() {
-            return Err(ApiError::Refused(reason(&text, status)));
+            return Err(ApiError::Refused(reason(&answer.text()?, status)));
         }
-        Ok(text)
+        Ok(answer)
     }
 
     /// Deletes `what`. One that is gone already is deleted: in the web app, or when the answer to
@@ -557,7 +652,7 @@ impl Api {
     pub fn copy_environment(&self, id: i64, name: &str) -> Result<Environment, ApiError> {
         let body = json!({ "name": name });
         let path = format!("/environments/{id}/copy");
-        read(&self.ask_within(PATIENCE_FOR_A_COPY, Method::POST, &path, Some(&body))?)
+        read(&self.ask_within(PATIENCE_FOR_FILES, Method::POST, &path, Some(&body))?)
     }
 
     /// Changes what `changes` names, and nothing else.
@@ -726,6 +821,21 @@ impl Api {
         };
         let rows = rows.iter().map(values).collect();
         Ok(Preview { columns, rows })
+    }
+
+    pub fn add_dataset(&self, new: &NewDataset) -> Result<Dataset, ApiError> {
+        let (kind, form) = new
+            .form()
+            .map_err(|why| ApiError::Refused(format!("The file can't be read: {why}.")))?;
+        read(&self.send(PATIENCE_FOR_FILES, Method::POST, "/datasets", &kind, &form)?.text()?)
+    }
+
+    /// Writes the file of a dataset to `to`.
+    pub fn download(&self, dataset: i64, to: &Path) -> Result<(), ApiError> {
+        let path = format!("/datasets/{dataset}/download");
+        self.send(PATIENCE_FOR_FILES, Method::GET, &path, "application/json", &[])?
+            .save(to)
+            .map_err(|why| ApiError::Refused(format!("The file can't be written: {why}.")))
     }
 
     /// Refused while something uses it.

@@ -37,13 +37,13 @@ fn list(x: &Datasets, cx: &Cx) -> Vec<El<App>> {
         .icon(Builtin::Refresh)
         .loading(x.reading)
         .on_press(|s: &mut App, _| s.read_datasets());
+    let upload = Button::new("upload", "Upload dataset")
+        .icon(art("upload"))
+        .on_press(|s: &mut App, _| s.ask_to_upload());
     let head = ui::head(
         ui::title("Datasets", cx),
-        ui::prose(
-            "The files that runs are made with. Upload and download them in the web app.",
-            cx,
-        ),
-        Some(ui::second_button(again, cx)),
+        ui::prose("The files that runs are made with: demand, PV, weather and prices.", cx),
+        Some(row().gap(NEAR).child(ui::second_button(again, cx)).child(ui::button(upload, cx))),
         None,
         cx,
     );
@@ -60,7 +60,8 @@ fn list(x: &Datasets, cx: &Cx) -> Vec<El<App>> {
         Loaded::Ready(all) if all.is_empty() => instead(
             EmptyState::new("no-datasets", "No datasets yet")
                 .icon(Builtin::File)
-                .message("Files that you upload in the web app are listed here.")
+                .message("Upload a CSV or a JSON file to make runs with it.")
+                .action("Upload dataset", |s: &mut App, _| s.ask_to_upload())
                 .build(cx),
         ),
         Loaded::Ready(_) if found.is_empty() => instead(
@@ -129,7 +130,7 @@ fn in_units(bytes: u64) -> (f64, usize, &'static str) {
     (size, usize::from(unit != "B" && size < 99.95), unit)
 }
 
-fn size(bytes: u64, cx: &Cx) -> String {
+pub fn size(bytes: u64, cx: &Cx) -> String {
     let (size, decimals, unit) = in_units(bytes);
     format!("{} {unit}", cx.number(size, decimals))
 }
@@ -192,6 +193,11 @@ fn chosen(x: &Datasets, room: f32, cx: &Cx) -> Vec<El<App>> {
     let delete = Button::new("delete-dataset", "Delete")
         .icon(art("trash"))
         .on_press(|s: &mut App, _| s.ask_to_delete_dataset());
+    let download = Button::new("download-dataset", "Download")
+        .icon(art("download"))
+        .loading(x.saving == Some(d.id))
+        .on_press(App::ask_where_to_save);
+    let buttons = [download, delete].map(|b| ui::second_button(b, cx));
     let figure = |name, value| Figure { name, value, about: None, mark: None };
     let (from, to) = d.dates().map_or(("–".into(), "–".into()), |(a, b)| (day(a), day(b)));
     let figures = vec![
@@ -201,7 +207,7 @@ fn chosen(x: &Datasets, room: f32, cx: &Cx) -> Vec<El<App>> {
         figure("To", to),
     ];
     let figures = ui::figures(figures, if room < 640.0 { 2 } else { 4 }, cx);
-    let head = ui::head_of_one(back, named, about, [ui::second_button(delete, cx)], figures, cx);
+    let head = ui::head_of_one(back, named, about, buttons, figures, cx);
 
     let id = d.id;
     let (said, body) = match &x.preview {

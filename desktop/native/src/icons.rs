@@ -6,7 +6,7 @@
 use weft::{Icon, named_icon, provide_icons};
 
 /// The name of each here, and what is in its 24 by 24 box.
-const ART: [(&str, &str); 53] = [
+const ART: [(&str, &str); 57] = [
     (
         "home",
         "<path d='M7.88403 3.86687L5.88403 5.10813C3.98695 6.28551 3.0384 6.87421 2.5192 7.82274C2 8.77128 2 9.91549 2 12.2039V13.725C2 17.6258 2 19.5763 3.17157 20.7881C4.34315 22 6.22876 22 10 22H14C17.7712 22 19.6569 22 20.8284 20.7881C22 19.5763 22 17.6258 22 13.725V12.2039C22 9.91549 22 8.77128 21.4808 7.82274C20.9616 6.87421 20.0131 6.28551 18.116 5.10812L16.116 3.86687C14.1106 2.62229 13.1079 2 12 2C10.8921 2 9.88939 2.62229 7.88403 3.86687Z' stroke-linecap='round' stroke='currentColor'/><path d='M12 15L12 18' stroke-linecap='round' stroke='currentColor'/>",
@@ -215,6 +215,22 @@ const ART: [(&str, &str); 53] = [
     (
         "graph-up",
         "<path d='M22 10.5V12C22 16.714 22 19.0711 20.5355 20.5355C19.0711 22 16.714 22 12 22C7.28595 22 4.92893 22 3.46447 20.5355C2 19.0711 2 16.714 2 12C2 7.28595 2 4.92893 3.46447 3.46447C4.92893 2 7.28595 2 12 2H13.5' stroke-linecap='round' stroke='currentColor'/><circle cx='19' cy='5' r='3' stroke-linecap='round' stroke='currentColor'/><path d='M7 14L9.29289 11.7071C9.68342 11.3166 10.3166 11.3166 10.7071 11.7071L12.2929 13.2929C12.6834 13.6834 13.3166 13.6834 13.7071 13.2929L17 10M14.5 10H17V12.5' stroke-linecap='round' stroke-linejoin='round' stroke='currentColor'/>",
+    ),
+    (
+        "upload",
+        "<path d='M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15' stroke-linecap='round' stroke-linejoin='round' stroke='currentColor'/><path d='M12 16V3M8 7.375L12 3L16 7.375' stroke-linecap='round' stroke-linejoin='round' stroke='currentColor'/>",
+    ),
+    (
+        "download",
+        "<path d='M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15' stroke-linecap='round' stroke-linejoin='round' stroke='currentColor'/><path d='M12 3V16M8 11.625L12 16L16 11.625' stroke-linecap='round' stroke-linejoin='round' stroke='currentColor'/>",
+    ),
+    (
+        "cloud-upload",
+        "<path d='M6.28571 19C3.91878 19 2 17.1038 2 14.7647C2 12.4256 3.91878 10.5294 6.28571 10.5294C6.56983 10.5294 6.8475 10.5567 7.11616 10.6089M17.5 18.8722C20.0726 18.3221 22 16.0599 22 13.3529C22 10.8811 20.393 8.78024 18.1551 8.01498C17.5693 7.81468 16.9404 7.70588 16.2857 7.70588C15.6178 7.70588 14.9767 7.81911 14.381 8.02721M7.11616 10.6089C6.88706 9.9978 6.7619 9.33687 6.7619 8.64706C6.7619 5.52827 9.32028 3 12.4762 3C15.4159 3 17.8371 5.19371 18.1551 8.01498M7.11616 10.6089C7.68058 10.7184 8.20528 10.9374 8.66667 11.2426' stroke-linecap='round' stroke='currentColor'/><path d='M12 16V22M10 18L12 16L14 18' stroke-linecap='round' stroke-linejoin='round' stroke='currentColor'/>",
+    ),
+    (
+        "file-text",
+        "<path d='M11 22H13C16.7712 22 18.6569 22 19.8284 20.8284C21 19.6569 21 17.7712 21 14V10C21 6.22876 21 4.34315 19.8284 3.17157C18.6569 2 16.7712 2 13 2H11C7.22876 2 5.34315 2 4.17157 3.17157C3 4.34315 3 6.22876 3 10V14C3 17.7712 3 19.6569 4.17157 20.8284C5.34315 22 7.22876 22 11 22Z' stroke-linecap='round' stroke='currentColor'/><path d='M8 12H16' stroke-linecap='round' stroke='currentColor'/><path d='M8 8H16' stroke-linecap='round' stroke='currentColor'/><path d='M8 16H13' stroke-linecap='round' stroke='currentColor'/>",
     ),
 ];
 
