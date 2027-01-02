@@ -155,7 +155,7 @@ describe('LecDetailDialog', () => {
         environment_id: 7,
       },
     ])
-    const getBuildingAssets = vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([
+    const getAssetsByBuilding = vi.spyOn(envApi, 'getAssetsByBuilding').mockResolvedValue({ 8: [
       {
         id: 41,
         name: 'Solar PV',
@@ -176,14 +176,14 @@ describe('LecDetailDialog', () => {
         environment_id: 7,
         building_id: 8,
       },
-    ])
+    ] })
 
     render(<LecDetailDialog lec={lecWithBuilding} envId={7} token="token" onClose={() => {}} />)
 
     expect(await screen.findByText('Library')).toBeInTheDocument()
     expect(await screen.findByText('Solar PV')).toBeInTheDocument()
     expect(screen.getByText('Battery')).toBeInTheDocument()
-    expect(getBuildingAssets).toHaveBeenCalledWith('token', 8)
+    expect(getAssetsByBuilding).toHaveBeenCalledExactlyOnceWith('token', 7)
   })
 
   it('saves the Energy Community type parameter', async () => {

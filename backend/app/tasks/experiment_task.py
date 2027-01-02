@@ -13,13 +13,67 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from app.tasks.async_bridge import run_async_task, truncate_error_message
+from app.tasks.async_bridge import on_time_limit, run_async_task, truncate_error_message
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(bind=True, name="experiment.run", max_retries=0)  # type: ignore[untyped-decorator]
+def _mark_failed(experiment_id: int, error_message: str) -> None:
+    from app.core.database import AsyncSessionLocal
+    from app.models.enums import ExperimentStatus
+    from app.repositories.experiment_repository import (
+        get_experiment,
+        update_experiment_status,
+    )
+
+    terminal_statuses = frozenset(
+        {
+            ExperimentStatus.COMPLETED,
+            ExperimentStatus.FAILED,
+            ExperimentStatus.CANCELLED,
+        }
+    )
+
+    async def _mark() -> None:
+        async with AsyncSessionLocal() as db:
+            experiment = await get_experiment(db, experiment_id)
+            if experiment is None or experiment.status in terminal_statuses:
+                return
+            completed_at = datetime.now(UTC)
+            duration_sec: float | None = None
+            if experiment.started_at is not None:
+                started_at = (
+                    experiment.started_at
+                    if experiment.started_at.tzinfo is not None
+                    else experiment.started_at.replace(tzinfo=UTC)
+                )
+                duration_sec = (completed_at - started_at).total_seconds()
+            await update_experiment_status(
+                db,
+                experiment,
+                ExperimentStatus.FAILED,
+                completed_at=completed_at,
+                duration_sec=duration_sec,
+                error_message=truncate_error_message(error_message),
+            )
+
+    try:
+        run_async_task(_mark)
+    except Exception:
+        logger.exception(
+            "Experiment task failed to persist FAILED fallback status: "
+            "experiment_id=%d",
+            experiment_id,
+        )
+
+
+@celery_app.task(
+    bind=True,
+    on_failure=on_time_limit(_mark_failed),
+    name="experiment.run",
+    max_retries=0,
+)  # type: ignore[untyped-decorator]
 def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
     """Celery task wrapper that bridges sync Celery into the async runner.
 
@@ -35,20 +89,7 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
     already-terminal records (``COMPLETED``, ``FAILED``, or ``CANCELLED``).
     """
     from app.core.database import AsyncSessionLocal
-    from app.models.enums import ExperimentStatus
-    from app.repositories.experiment_repository import (
-        get_experiment,
-        update_experiment_status,
-    )
     from app.services.experiment_runner import run_experiment
-
-    terminal_statuses = frozenset(
-        {
-            ExperimentStatus.COMPLETED,
-            ExperimentStatus.FAILED,
-            ExperimentStatus.CANCELLED,
-        }
-    )
 
     async def _run(eid: int) -> None:
         async with AsyncSessionLocal() as db:
@@ -69,44 +110,13 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
 
     except Exception as exc:
         error_message = str(exc) or type(exc).__name__
-        db_error_message = truncate_error_message(error_message)
         logger.exception(
             "Experiment task failed: experiment_id=%d error=%s",
             experiment_id,
             error_message,
         )
 
-        async def _mark_failed() -> None:
-            async with AsyncSessionLocal() as db:
-                experiment = await get_experiment(db, experiment_id)
-                if experiment is None or experiment.status in terminal_statuses:
-                    return
-                completed_at = datetime.now(UTC)
-                duration_sec: float | None = None
-                if experiment.started_at is not None:
-                    started_at = (
-                        experiment.started_at
-                        if experiment.started_at.tzinfo is not None
-                        else experiment.started_at.replace(tzinfo=UTC)
-                    )
-                    duration_sec = (completed_at - started_at).total_seconds()
-                await update_experiment_status(
-                    db,
-                    experiment,
-                    ExperimentStatus.FAILED,
-                    completed_at=completed_at,
-                    duration_sec=duration_sec,
-                    error_message=db_error_message,
-                )
-
-        try:
-            run_async_task(_mark_failed)
-        except Exception:
-            logger.exception(
-                "Experiment task failed to persist FAILED fallback status: "
-                "experiment_id=%d",
-                experiment_id,
-            )
+        _mark_failed(experiment_id, error_message)
 
         return {
             "status": "FAILED",

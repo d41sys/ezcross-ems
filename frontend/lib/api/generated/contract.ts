@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: 3b5173a8dcde4aac05020cf10437a330eba5ead9b714edaebfa2d5468f0fa7d9
+// Contract SHA-256: 618bebcc9eb2fc5388cf9e3a604018368662e785e4b5c8afff030cb5b221287b
 
-export const OPENAPI_CONTRACT_SHA256 = '3b5173a8dcde4aac05020cf10437a330eba5ead9b714edaebfa2d5468f0fa7d9' as const
+export const OPENAPI_CONTRACT_SHA256 = '618bebcc9eb2fc5388cf9e3a604018368662e785e4b5c8afff030cb5b221287b' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -495,7 +495,6 @@ export interface EnvironmentRunCreate {
   algorithm: string
   input_metadata_snapshot?: Record<string, unknown>
   selected_simulation_ids?: string[]
-  status?: SimulationStatus
 }
 
 export interface EnvironmentRunResponse {
@@ -2413,7 +2412,10 @@ export interface ApiOperations {
       path: {
         environment_id: number
       }
-      query: never
+      query: {
+        limit?: number
+        skip?: number
+      }
       header: never
     }
     requestBody: never

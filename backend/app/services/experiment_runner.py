@@ -16,23 +16,25 @@ import json
 import logging
 import tempfile
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.asset import Asset
 from app.models.building import Building
 from app.models.enums import AssetType, ExperimentStatus, ProfileKind
 from app.models.environment import Environment
 from app.models.experiment import Experiment
-from app.repositories.asset import get_assets_by_building
+from app.repositories.asset import get_assets_by_buildings
 from app.repositories.building import (
     get_buildings,
     get_buildings_by_ids,
     get_buildings_by_lec_id,
 )
-from app.repositories.building_timeseries import list_building_timeseries
+from app.repositories.building_timeseries import get_newest_building_profiles
 from app.repositories.dataset_repository import get_by_id as get_dataset_by_id
 from app.repositories.environment import get_environment
 from app.repositories.experiment_repository import (
@@ -47,6 +49,8 @@ from app.services.asset_parameters import shares_as_fractions
 from app.services.config_service import ConfigService
 from app.services.environment_file_storage import read_environment_input_file
 from app.services.library_service import UPLOAD_DIR
+from app.services.run_errors import RunStoppedError
+from app.services.run_limits import refuse_too_many_buildings
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +95,9 @@ _KPI_SHORT_IDS = {
 
 # Placeholder length for a full calendar year at hourly resolution
 _HORIZON_HOURS = 8760
+
+# A building's profiles are about 1 MB in memory, so they are read a few at a time.
+_BUILDINGS_PER_READ = 50
 
 
 def _make_timestamp() -> str:
@@ -202,27 +209,6 @@ def _resolve_day_ahead_price_profile(
     except Exception as exc:
         logger.warning("Failed to parse the price file %s: %s", stored.name, exc)
         return None
-
-
-async def _latest_profile(
-    db: AsyncSession,
-    *,
-    building_id: int,
-    kind: ProfileKind,
-) -> tuple[int, tuple[float, ...]] | None:
-    """Return the newest uploaded profile for a building/kind, if present."""
-    profiles = await list_building_timeseries(db, building_id=building_id)
-    matching = [profile for profile in profiles if profile.kind == kind]
-    if not matching:
-        return None
-    selected = max(
-        matching,
-        key=lambda profile: (
-            profile.year,
-            profile.uploaded_at.isoformat() if profile.uploaded_at else "",
-        ),
-    )
-    return selected.year, _normalise_profile_values(selected.values)
 
 
 def _sum_profiles(profiles: list[tuple[float, ...]]) -> tuple[float, ...]:
@@ -400,19 +386,13 @@ def _solution_chart_data(
 
 def _serialize_multi_level_data(
     solution: Any,
-    district: Any,
-    forecast: Any,
-) -> tuple[
-    list[dict[str, Any]],
-    dict[str, list[dict[str, Any]]],
-    list[dict[str, Any]],
-]:
-    """Serialize aggregator and per-building dispatch data and 25-col dataframe rows."""
+) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    """Serialize the hours of the whole community and of each building."""
     import numpy as np
 
     sequences = getattr(solution, "sequences", None)
     if sequences is None or "substation_import_kw" not in sequences:
-        return [], {}, []
+        return [], {}
 
     horizon = int(sequences.sizes.get("time", 0))
     time_coords = sequences.coords.get("time")
@@ -533,17 +513,7 @@ def _serialize_multi_level_data(
             for t in range(horizon)
         ]
 
-    dataframe_rows: list[dict[str, Any]] = []
-    try:
-        from ezcross_engine.algorithms.day_ahead_aggregator import (
-            generate_dataframe_parity_rows,
-        )
-
-        dataframe_rows = generate_dataframe_parity_rows(solution, district, forecast)
-    except Exception as exc:
-        logger.warning("Failed to generate dataframe parity rows: %s", exc)
-
-    return aggregator_chart_data, building_chart_data, dataframe_rows
+    return aggregator_chart_data, building_chart_data
 
 
 def _sanitize_for_json(obj: Any) -> Any:
@@ -943,7 +913,6 @@ def _build_partial_opt_results(
     exp: Experiment,
     primary_solution: Any,
     district: Any,
-    forecast: Any,
     per_algorithm: dict[str, dict[str, Any]],
     pv_factor: float,
     grid_limit_kw: float,
@@ -966,16 +935,13 @@ def _build_partial_opt_results(
                 primary_metrics[domain_kpi] = primary_solution.scalars[domain_kpi]
 
         chart_data = _solution_chart_data(primary_solution)
-        (
-            aggregator_chart_data,
-            building_chart_data,
-            dataframe_rows,
-        ) = _serialize_multi_level_data(primary_solution, district, forecast)
+        aggregator_chart_data, building_chart_data = _serialize_multi_level_data(
+            primary_solution
+        )
     else:
         chart_data = []
         aggregator_chart_data = []
         building_chart_data = {}
-        dataframe_rows = []
 
     primary_status = (
         primary_solution.status.value if primary_solution is not None else "cancelled"
@@ -986,7 +952,6 @@ def _build_partial_opt_results(
         "aggregatorChartData": aggregator_chart_data,
         "buildingChartData": building_chart_data,
         "buildingNames": ([b.name for b in district.buildings] if district else []),
-        "dataframeRows": dataframe_rows,
         "rawOutput": (
             f"Completed {len(per_algorithm)}/{total_algos} algorithm(s). Status: {primary_status}"
         ),
@@ -1108,6 +1073,10 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
         ):
             logger.info("Experiment %d: already CANCELLED, skipping run", experiment_id)
             return
+
+        if exp.status == ExperimentStatus.RUNNING:
+            started_at = exp.started_at or started_at
+            raise RunStoppedError
 
         await update_experiment_status(
             db,
@@ -1381,84 +1350,75 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
                 f"scope={exp.optimization_scope}, "
                 f"building_ids={exp.building_ids}, lec_id={exp.lec_id}"
             )
+        refuse_too_many_buildings(len(db_buildings), algorithm_ids)
         engine_buildings: list[EngineBuilding] = []
         demand_profiles: list[tuple[float, ...]] = []
         pv_profiles: list[tuple[float, ...]] = []
         profile_years: list[int] = []
-        loaded_profile_count = 0
+        no_power = tuple(0.0 for _ in range(_HORIZON_HOURS))
+        for batch in batched(db_buildings, _BUILDINGS_PER_READ):
+            batch_ids = [db_bld.id for db_bld in batch]
+            # The first asset of each type is the one that runs.
+            asset_of: dict[tuple[int | None, AssetType], Asset] = {}
+            for asset in await get_assets_by_buildings(db, batch_ids):
+                asset_of.setdefault((asset.building_id, asset.asset_type), asset)
+            battery_params = await ConfigService.get_scope_maps(
+                db,
+                scope="asset",
+                scope_ids=[
+                    asset.id
+                    for (_, asset_type), asset in asset_of.items()
+                    if asset_type == AssetType.BATTERY
+                ],
+            )
+            newest_profiles = await get_newest_building_profiles(
+                db, building_ids=batch_ids
+            )
 
-        for db_bld in db_buildings:
-            assets = await get_assets_by_building(db, db_bld.id)
-            asset_params_by_id: dict[int, dict[str, Any]] = {}
-            for asset in assets:
-                asset_params_by_id[asset.id] = shares_as_fractions(
-                    await ConfigService.get_scope_map(
-                        db,
-                        scope="asset",
-                        scope_id=asset.id,
+            for db_bld in batch:
+                demand_values = pv_values = no_power
+                demand_profile = newest_profiles.get((db_bld.id, ProfileKind.DEMAND))
+                if demand_profile is not None:
+                    profile_years.append(demand_profile[0])
+                    demand_values = _normalise_profile_values(demand_profile[1])
+                pv_profile = newest_profiles.get((db_bld.id, ProfileKind.PV))
+                if pv_profile is not None:
+                    profile_years.append(pv_profile[0])
+                    pv_values = tuple(
+                        value * pv_factor
+                        for value in _normalise_profile_values(pv_profile[1])
+                    )
+
+                pv_asset = asset_of.get((db_bld.id, AssetType.SOLAR_PV))
+                battery_asset = asset_of.get((db_bld.id, AssetType.BATTERY))
+                solar_pv = _build_solar_pv(pv_asset) if pv_asset is not None else None
+                battery = (
+                    _build_battery(
+                        battery_asset,
+                        params=shares_as_fractions(battery_params[battery_asset.id]),
+                        simulation_row=simulation_row,
+                    )
+                    if battery_asset is not None
+                    else None
+                )
+
+                engine_buildings.append(
+                    EngineBuilding(
+                        name=db_bld.name,
+                        building_type=db_bld.building_type.value,
+                        floor_area_m2=float(db_bld.floor_area_m2),
+                        energy_profile=_build_energy_profile(demand_values),
+                        pv_generation=_build_energy_profile(pv_values)
+                        if pv_profile is not None or solar_pv is not None
+                        else None,
+                        pv=solar_pv,
+                        battery=battery,
                     )
                 )
+                demand_profiles.append(demand_values)
+                pv_profiles.append(pv_values)
 
-            demand_profile = await _latest_profile(
-                db,
-                building_id=db_bld.id,
-                kind=ProfileKind.DEMAND,
-            )
-            pv_profile = await _latest_profile(
-                db,
-                building_id=db_bld.id,
-                kind=ProfileKind.PV,
-            )
-
-            if demand_profile is None:
-                demand_values = tuple(0.0 for _ in range(_HORIZON_HOURS))
-            else:
-                demand_year, demand_values = demand_profile
-                loaded_profile_count += 1
-                profile_years.append(demand_year)
-
-            if pv_profile is None:
-                pv_values = tuple(0.0 for _ in range(_HORIZON_HOURS))
-            else:
-                pv_year, pv_values = pv_profile
-                loaded_profile_count += 1
-                profile_years.append(pv_year)
-            pv_values = tuple(value * pv_factor for value in pv_values)
-
-            pv_asset = next(
-                (asset for asset in assets if asset.asset_type == AssetType.SOLAR_PV),
-                None,
-            )
-            battery_asset = next(
-                (asset for asset in assets if asset.asset_type == AssetType.BATTERY),
-                None,
-            )
-            solar_pv = _build_solar_pv(pv_asset) if pv_asset is not None else None
-            battery = (
-                _build_battery(
-                    battery_asset,
-                    params=asset_params_by_id.get(battery_asset.id, {}),
-                    simulation_row=simulation_row,
-                )
-                if battery_asset is not None
-                else None
-            )
-
-            engine_bld = EngineBuilding(
-                name=db_bld.name,
-                building_type=db_bld.building_type.value,
-                floor_area_m2=float(db_bld.floor_area_m2),
-                energy_profile=_build_energy_profile(demand_values),
-                pv_generation=_build_energy_profile(pv_values)
-                if pv_profile is not None or solar_pv is not None
-                else None,
-                pv=solar_pv,
-                battery=battery,
-            )
-            engine_buildings.append(engine_bld)
-            demand_profiles.append(demand_values)
-            pv_profiles.append(pv_values)
-
+        loaded_profile_count = len(profile_years)
         if loaded_profile_count == 0:
             logger.warning(
                 "Experiment %d: no uploaded building time-series available — using "
@@ -1629,7 +1589,6 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
                         exp,
                         first_solution,
                         district,
-                        forecast,
                         per_algorithm,
                         pv_factor,
                         grid_limit_kw,
@@ -1688,6 +1647,16 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
                 "kpis": {k: v for k, v in kpi_values.items() if v is not None},
                 "solver": solution.metadata.solver,
             }
+            outcome = f"completed (status={solution.status.value})"
+            if solution.status.value == "fallback":
+                info = solution.metadata.extra_info
+                ran = info["fallback_algorithm"]
+                reason = str(info["fallback_reason"])
+                per_algorithm[alg_id] |= {
+                    "ranAlgorithm": ran,
+                    "fallbackReason": reason,
+                }
+                outcome = f"did not finish, so {ran} ran instead: {reason}"
 
             # Progress: 30 % base + up to 60 % spread across algorithms
             progress = 30 + int(60 * (idx + 1) / total_algos)
@@ -1695,17 +1664,13 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
                 db,
                 exp,
                 progress_pct=progress,
-                log_entry=(
-                    f"{_make_timestamp()} Algorithm {alg_id!r} completed "
-                    f"(status={solution.status.value})"
-                ),
+                log_entry=f"{_make_timestamp()} Algorithm {alg_id!r} {outcome}",
             )
             if await _is_experiment_cancelled(db, experiment_id):
                 partial_res = _build_partial_opt_results(
                     exp,
                     first_solution,
                     district,
-                    forecast,
                     per_algorithm,
                     pv_factor,
                     grid_limit_kw,
@@ -1736,16 +1701,13 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
                     primary_metrics[domain_kpi] = primary_solution.scalars[domain_kpi]
 
             chart_data = _solution_chart_data(primary_solution)
-            (
-                aggregator_chart_data,
-                building_chart_data,
-                dataframe_rows,
-            ) = _serialize_multi_level_data(primary_solution, district, forecast)
+            aggregator_chart_data, building_chart_data = _serialize_multi_level_data(
+                primary_solution
+            )
         else:
             chart_data = []
             aggregator_chart_data = []
             building_chart_data = {}
-            dataframe_rows = []
 
         completed_at = datetime.now(UTC)
         duration_sec = (completed_at - started_at).total_seconds()
@@ -1759,7 +1721,6 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
             "aggregatorChartData": aggregator_chart_data,
             "buildingChartData": building_chart_data,
             "buildingNames": ([b.name for b in district.buildings] if district else []),
-            "dataframeRows": dataframe_rows,
             "rawOutput": (
                 f"Completed {total_algos} algorithm(s). Status: {primary_status}"
             ),

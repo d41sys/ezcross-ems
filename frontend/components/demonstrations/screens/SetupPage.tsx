@@ -81,7 +81,7 @@ import {
   type ExperimentResults,
 } from '@/lib/api/experiments'
 import {
-  getBuildingAssets,
+  getAssetsByBuilding,
   getBuildings,
   getEnvironments,
   type Asset,
@@ -338,16 +338,16 @@ export function SetupPage({ token }: { token: string }) {
     if (env == null) return
     let alive = true
     getBuildings(token, env.id)
-      .then(async (rows) => {
-        if (!alive) return
-        setBuildings(rows)
-        const groups = await Promise.all(
-          rows.map(async (b) => [b.id, await getBuildingAssets(token, b.id).catch(() => [])] as const),
-        )
-        if (alive) setAssetsByBuilding(Object.fromEntries(groups))
+      .then((rows) => {
+        if (alive) setBuildings(rows)
       })
       .catch(() => {
         if (alive) setBuildings([])
+      })
+    getAssetsByBuilding(token, env.id)
+      .catch(() => ({}))
+      .then((assets) => {
+        if (alive) setAssetsByBuilding(assets)
       })
     return () => {
       alive = false

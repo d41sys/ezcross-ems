@@ -746,8 +746,10 @@ class TestEnvironmentRunSchemas:
                 "series": [8.0] * 100,
                 "nested": {"k": 1.5},
             },
+            status="RUNNING",
         )
-        assert create.status == SimulationStatus.PENDING
+        # Only the runner says how far a run is.
+        assert "status" not in create.model_dump()
 
         orm = SimpleNamespace(
             id=1,

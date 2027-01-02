@@ -140,6 +140,21 @@ export async function apiFetch<T>(
   return res.json() as Promise<T>
 }
 
+const PAGE_SIZE = 100
+
+/** Reads every page of a list that takes `skip` and `limit`. */
+export async function apiFetchAll<T>(path: string, options: ApiFetchOptions = {}): Promise<T[]> {
+  const rows: T[] = []
+  for (;;) {
+    const page = await apiFetch<T[]>(
+      `${path}${path.includes('?') ? '&' : '?'}skip=${rows.length}&limit=${PAGE_SIZE}`,
+      options,
+    )
+    rows.push(...page)
+    if (page.length < PAGE_SIZE) return rows
+  }
+}
+
 export async function apiFetchBlob(
   path: string,
   options: ApiFetchOptions = {},

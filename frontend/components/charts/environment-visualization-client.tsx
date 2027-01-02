@@ -1139,7 +1139,6 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
         algorithm: storedRunConfig.algorithm || 'troef_milp',
         selected_simulation_ids: simIds,
         input_metadata_snapshot: (env.metadata as Record<string, unknown>) ?? {},
-        status: 'PENDING',
       });
       setDispatchedRunId(run.id);
 

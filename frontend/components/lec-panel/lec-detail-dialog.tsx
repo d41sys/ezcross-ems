@@ -37,7 +37,7 @@ import {
   getLecParameters,
   setLecParameters,
   getBuildings,
-  getBuildingAssets,
+  getAssetsByBuilding,
   createBuilding,
   addBuildingToLec,
   type Asset,
@@ -113,28 +113,16 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
     let cancelled = false
 
     getBuildings(token, envId)
-      .then(async (all) => {
-        const lecBuildings = all.filter((b) => lec.building_ids.includes(b.id))
-        if (cancelled) return
-        setBuildings(lecBuildings)
-
-        const assetEntries = await Promise.all(
-          lecBuildings.map(async (building) => {
-            try {
-              const assets = await getBuildingAssets(token, building.id)
-              return [building.id, assets] as const
-            } catch {
-              return [building.id, []] as const
-            }
-          }),
-        )
-        if (!cancelled) setBuildingAssetsById(Object.fromEntries(assetEntries))
+      .then((all) => {
+        if (!cancelled) setBuildings(all.filter((b) => lec.building_ids.includes(b.id)))
       })
       .catch(() => {
-        if (!cancelled) {
-          setBuildings([])
-          setBuildingAssetsById({})
-        }
+        if (!cancelled) setBuildings([])
+      })
+    getAssetsByBuilding(token, envId)
+      .catch(() => ({}))
+      .then((assets) => {
+        if (!cancelled) setBuildingAssetsById(assets)
       })
 
     return () => {

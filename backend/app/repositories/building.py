@@ -95,13 +95,18 @@ async def get_buildings(
     return list(result.scalars().all())
 
 
-async def count_buildings(db: AsyncSession, environment_id: int) -> int:
-    """Count buildings belonging to an environment."""
-    result = await db.execute(
+async def count_buildings(
+    db: AsyncSession, environment_id: int, *, lec_id: int | None = None
+) -> int:
+    """Count the buildings of an environment, or of one of its communities."""
+    stmt = (
         select(func.count())
         .select_from(Building)
         .where(Building.environment_id == environment_id)
     )
+    if lec_id is not None:
+        stmt = stmt.where(Building.lec_id == lec_id)
+    result = await db.execute(stmt)
     return int(result.scalar_one())
 
 

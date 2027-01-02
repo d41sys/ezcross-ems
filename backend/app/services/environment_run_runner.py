@@ -46,6 +46,7 @@ from app.repositories import user as user_repo
 from app.services.calculations.troef_building_kpis import KpiResult, compute_kpis
 from app.services.calculations.troef_building_solver import SolverParams, solve_year
 from app.services.environment_file_storage import read_environment_input_file
+from app.services.run_errors import RunStoppedError
 from app.services.troef.building_inputs import map_metadata_to_runtime_input
 from app.services.troef.lec_runner import TROEF_LEC_ALGORITHM, execute_lec_run
 from app.services.troef.schemas import TroefBuildingRuntimeInput
@@ -218,6 +219,8 @@ async def run_environment_run(run_id: int, db: AsyncSession) -> None:
     run = await run_repo.get_environment_run(db, run_id)
     if run is None:
         raise ValueError(f"EnvironmentRun {run_id} not found")
+    if run.status == SimulationStatus.RUNNING:
+        raise RunStoppedError
 
     await run_repo.update_environment_run_status(
         db, run, status=SimulationStatus.RUNNING

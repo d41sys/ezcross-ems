@@ -13,7 +13,8 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }))
 
-vi.mock('@/lib/api/experiments', () => ({
+vi.mock('@/lib/api/experiments', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   getExperiment: (...args: unknown[]) => mockGetExperiment(...args),
 }))
 

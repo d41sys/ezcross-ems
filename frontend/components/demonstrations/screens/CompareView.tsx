@@ -39,7 +39,7 @@ import { DashboardPageShell } from '@/components/layout'
 import { useExperimentsV2 } from '../store'
 import { useDemoRuns, type DemoRun } from '../shared/useDemoData'
 import { LiveOverlayChart } from '../charts'
-import { getExperiment, type Experiment } from '@/lib/api/experiments'
+import { getExperiment, replacedAlgorithms, type Experiment } from '@/lib/api/experiments'
 
 const SERIES = [
   'var(--series-cat-1)',
@@ -192,6 +192,9 @@ export function CompareView({ token }: { token: string }) {
       }
     })
     .filter((r) => r.experiment.results)
+  const replaced = selected.flatMap((r) =>
+    replacedAlgorithms(r.experiment.results).map((words) => `EXP-${r.id}: ${words}`),
+  )
 
   const effectiveBaselineId =
     baselineId != null && selected.some((r) => r.id === baselineId)
@@ -289,6 +292,14 @@ export function CompareView({ token }: { token: string }) {
                 Retry
               </Button>
             }
+          />
+        )}
+
+        {replaced.length > 0 && (
+          <Alert
+            variant="warning"
+            title="Some results are from another algorithm"
+            description={replaced.join(' ')}
           />
         )}
 

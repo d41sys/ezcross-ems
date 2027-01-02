@@ -338,16 +338,15 @@ def test_comparisons_list_paginates_and_dispatch_rejects_non_finite(
     monkeypatch.setattr(
         comparisons, "_get_building_or_404", AsyncMock(return_value=object())
     )
-    monkeypatch.setattr(
-        comparisons,
-        "list_algorithm_comparisons",
-        AsyncMock(return_value=[_comparison_record(i) for i in range(1, 6)]),
-    )
+    list_page = AsyncMock(return_value=[_comparison_record(2), _comparison_record(3)])
+    monkeypatch.setattr(comparisons, "list_algorithm_comparisons", list_page)
 
     client = _build_app(comparisons.router)
     resp = client.get("/api/v1/buildings/3/comparisons", params={"skip": 1, "limit": 2})
     assert resp.status_code == 200
     assert [row["id"] for row in resp.json()] == [2, 3]
+    assert list_page.await_args is not None
+    assert list_page.await_args.kwargs == {"building_id": 3, "skip": 1, "limit": 2}
 
     corrupt = _comparison_record(
         12,

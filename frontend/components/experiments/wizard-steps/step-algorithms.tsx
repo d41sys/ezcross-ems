@@ -24,6 +24,8 @@ interface StepAlgorithmsProps {
   modelSelection?: Record<string, string>
   onModelSelectionChange?: (algorithmId: string, modelId: string | null) => void
   priceFileAttached?: boolean
+  /** How many buildings the run has */
+  buildingCount?: number
 }
 
 export function StepAlgorithms({
@@ -34,6 +36,7 @@ export function StepAlgorithms({
   modelSelection = {},
   onModelSelectionChange,
   priceFileAttached = true,
+  buildingCount = 0,
 }: StepAlgorithmsProps) {
   // Group available models by algorithm_id for fast lookup.
   const modelsByAlgo = availableModels.reduce<Record<string, ForecastModel[]>>(
@@ -99,6 +102,13 @@ export function StepAlgorithms({
                     ) : hasModels ? (
                       <Badge variant="info" size="sm">Pre-trained compatible</Badge>
                     ) : null}
+                    {alg.maxBuildings == null ? null : buildingCount > alg.maxBuildings ? (
+                      <Badge variant="warning" size="sm">
+                        Up to {alg.maxBuildings} buildings, {buildingCount} chosen
+                      </Badge>
+                    ) : (
+                      <Badge variant="neutral" size="sm">Up to {alg.maxBuildings} buildings</Badge>
+                    )}
                   </div>
                   {hasModels && onModelSelectionChange && (
                     <div

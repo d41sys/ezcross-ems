@@ -42,6 +42,7 @@ from app.repositories.experiment_repository import (
 )
 from app.schemas._validators import STRICT_REQUEST_CONFIG, FiniteJsonDict
 from app.services.engine_registry import list_engines
+from app.services.experiment_export import result_rows
 from app.services.experiment_service import (
     build_model_comparison_payload,
     sanitize_csv_cell,
@@ -50,6 +51,7 @@ from app.services.experiment_service import (
 from app.services.forecast_accuracy_service import ForecastAccuracyService
 from app.services.library_service import LibraryService
 from app.services.monitoring.forecast_drift import compute_drift_report
+from app.services.run_limits import refuse_too_large_run
 from app.tasks.experiment_task import run_experiment_task
 
 logger = logging.getLogger(__name__)
@@ -524,6 +526,21 @@ async def create_experiment_endpoint(
         lec_id=payload.lec_id,
         forecast_source_experiment_id=payload.forecast_source_experiment_id,
     )
+    try:
+        await refuse_too_large_run(
+            db,
+            engine_id=payload.engine_id,
+            service=payload.service,
+            environment_id=payload.environment_id,
+            optimization_scope=payload.optimization_scope,
+            building_ids=payload.building_ids,
+            lec_id=payload.lec_id,
+            algorithm_ids=payload.algorithm_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
 
     # Resolve the user's primary workspace so explanation artifacts and
     # other workspace-scoped rows don't FK-fail on a NULL workspace_id.
@@ -771,6 +788,21 @@ async def clone_experiment_endpoint(
         lec_id=source.lec_id,
         forecast_source_experiment_id=source.forecast_source_experiment_id,
     )
+    try:
+        await refuse_too_large_run(
+            db,
+            engine_id=source.engine_id,
+            service=source.service,
+            environment_id=source.environment_id,
+            optimization_scope=source.optimization_scope,
+            building_ids=source.building_ids,
+            lec_id=source.lec_id,
+            algorithm_ids=source.algorithm_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
     provenance_cfg = await LibraryService.resolve_dataset_provenance_for_run(
         db,
         dataset_id=source.dataset_id,
@@ -860,13 +892,7 @@ async def export_experiment_results_endpoint(
             },
         )
     if fmt == "csv":
-        rows = (
-            results.get("dataframeRows")
-            or results.get("forecastRows")
-            or results.get("chartData")
-            or []
-        )
-        csv_text = _rows_to_csv(rows if isinstance(rows, list) else [])
+        csv_text = _rows_to_csv(result_rows(results))
         return Response(
             content=csv_text,
             media_type="text/csv",

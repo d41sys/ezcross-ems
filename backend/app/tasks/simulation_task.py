@@ -12,13 +12,47 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.tasks.async_bridge import run_async_task, truncate_error_message
+from app.tasks.async_bridge import on_time_limit, run_async_task, truncate_error_message
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(bind=True, name="simulation.run", max_retries=0)  # type: ignore[untyped-decorator]
+def _mark_failed(simulation_id: int, error_message: str) -> None:
+    from app.core.database import AsyncSessionLocal
+    from app.models.enums import SimulationStatus
+    from app.repositories.simulation import get_simulation, update_simulation_status
+
+    terminal_statuses = frozenset({SimulationStatus.COMPLETED, SimulationStatus.FAILED})
+
+    async def _mark() -> None:
+        async with AsyncSessionLocal() as db:
+            sim = await get_simulation(db, simulation_id)
+            if sim is None or sim.status in terminal_statuses:
+                return
+            await update_simulation_status(
+                db,
+                sim,
+                SimulationStatus.FAILED,
+                error_message=truncate_error_message(error_message),
+            )
+
+    try:
+        run_async_task(_mark)
+    except Exception:
+        logger.exception(
+            "Simulation task failed to persist FAILED fallback status: "
+            "simulation_id=%d",
+            simulation_id,
+        )
+
+
+@celery_app.task(
+    bind=True,
+    on_failure=on_time_limit(_mark_failed),
+    name="simulation.run",
+    max_retries=0,
+)  # type: ignore[untyped-decorator]
 def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
     """Celery task wrapper that bridges sync Celery into the async runner.
 
@@ -34,14 +68,7 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
     already-terminal records.
     """
     from app.core.database import AsyncSessionLocal
-    from app.models.enums import SimulationStatus
-    from app.repositories.simulation import (
-        get_simulation,
-        update_simulation_status,
-    )
     from app.services.simulation_runner import run_simulation
-
-    terminal_statuses = frozenset({SimulationStatus.COMPLETED, SimulationStatus.FAILED})
 
     async def _run() -> None:
         # AsyncSessionLocal is an async_sessionmaker — works as async ctx manager
@@ -63,33 +90,13 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
 
     except Exception as exc:
         error_message = str(exc) or type(exc).__name__
-        db_error_message = truncate_error_message(error_message)
         logger.exception(
             "Simulation task failed: simulation_id=%d error=%s",
             simulation_id,
             error_message,
         )
 
-        async def _mark_failed() -> None:
-            async with AsyncSessionLocal() as db:
-                sim = await get_simulation(db, simulation_id)
-                if sim is None or sim.status in terminal_statuses:
-                    return
-                await update_simulation_status(
-                    db,
-                    sim,
-                    SimulationStatus.FAILED,
-                    error_message=db_error_message,
-                )
-
-        try:
-            run_async_task(_mark_failed)
-        except Exception:
-            logger.exception(
-                "Simulation task failed to persist FAILED fallback status: "
-                "simulation_id=%d",
-                simulation_id,
-            )
+        _mark_failed(simulation_id, error_message)
 
         return {
             "status": "FAILED",

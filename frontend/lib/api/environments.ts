@@ -1,4 +1,4 @@
-import { apiFetch } from '@/lib/api/core'
+import { apiFetch, apiFetchAll } from '@/lib/api/core'
 import type {
   EnvironmentSimulationCreate,
   EnvironmentCopy,
@@ -51,7 +51,7 @@ export interface EnvironmentFileUploadResponse {
 // ─── Environment API ────────────────────────────────────────────────────────
 
 export function getEnvironments(token: string): Promise<Environment[]> {
-  return apiFetch<Environment[]>('/environments', { token, cache: 'no-store' })
+  return apiFetchAll<Environment>('/environments', { token, cache: 'no-store' })
 }
 
 /** A new environment with its own copy of the site and its inputs; results stay with the original. */
@@ -127,7 +127,7 @@ export interface Building {
 }
 
 export function getBuildings(token: string, envId: number): Promise<Building[]> {
-  return apiFetch<Building[]>(`/environments/${envId}/buildings`, { token, cache: 'no-store' })
+  return apiFetchAll<Building>(`/environments/${envId}/buildings`, { token, cache: 'no-store' })
 }
 
 export type BuildingUpdate = Partial<
@@ -171,11 +171,20 @@ export interface Asset {
 }
 
 export function getAssets(token: string, envId: number): Promise<Asset[]> {
-  return apiFetch<Asset[]>(`/environments/${envId}/assets`, { token, cache: 'no-store' })
+  return apiFetchAll<Asset>(`/environments/${envId}/assets`, { token, cache: 'no-store' })
+}
+
+/** The assets of an environment by the building they are in. */
+export async function getAssetsByBuilding(token: string, envId: number): Promise<Record<number, Asset[]>> {
+  const byBuilding: Record<number, Asset[]> = {}
+  for (const asset of await getAssets(token, envId)) {
+    if (asset.building_id != null) (byBuilding[asset.building_id] ??= []).push(asset)
+  }
+  return byBuilding
 }
 
 export function getBuildingAssets(token: string, buildingId: number): Promise<Asset[]> {
-  return apiFetch<Asset[]>(`/assets?building_id=${buildingId}`, { token, cache: 'no-store' })
+  return apiFetchAll<Asset>(`/assets?building_id=${buildingId}`, { token, cache: 'no-store' })
 }
 
 export interface AssetCreate {
@@ -417,7 +426,6 @@ export interface EnvironmentRunCreate {
   algorithm: string
   selected_simulation_ids: string[]
   input_metadata_snapshot: Record<string, unknown>
-  status?: 'PENDING'
 }
 
 export function createEnvironmentRun(
@@ -460,7 +468,7 @@ export function getRunBatteryFlows(token: string, envId: number, runId: number, 
 }
 
 export function listEnvironmentRuns(token: string, envId: number): Promise<EnvironmentRun[]> {
-  return apiFetch<EnvironmentRun[]>(`/environments/${envId}/runs`, { token, cache: 'no-store' })
+  return apiFetchAll<EnvironmentRun>(`/environments/${envId}/runs`, { token, cache: 'no-store' })
 }
 
 // ─── Scoped parameters ────────────────────────────────────────────────────────

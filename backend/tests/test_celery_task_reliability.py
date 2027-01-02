@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from celery.exceptions import SoftTimeLimitExceeded  # type: ignore[import-untyped]
+from celery.exceptions import SoftTimeLimitExceeded, TimeLimitExceeded  # type: ignore[import-untyped]
 
 from app.core import database as core_database
 from app.models.enums import ComparisonStatus, ExperimentStatus, SimulationStatus
@@ -931,3 +931,88 @@ def test_comparison_task_double_fault_returns_structured_failure(
         "error": "primary comparison failure",
     }
     assert "failed to persist FAILED fallback status" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# 7. Runs whose worker process was killed
+# ---------------------------------------------------------------------------
+
+_RUN_KINDS = [
+    (run_simulation_task, simulation_repo, "simulation", SimulationStatus),
+    (
+        execute_environment_run_task,
+        environment_run_repo,
+        "environment_run",
+        SimulationStatus,
+    ),
+    (run_comparison_task, comparison_repo, "algorithm_comparison", ComparisonStatus),
+]
+
+
+def _one_record(
+    monkeypatch: pytest.MonkeyPatch, repo: Any, kind: str, record: _FakeRecord
+) -> None:
+    """Make *repo* hold only *record*."""
+
+    async def get(*_: Any, **__: Any) -> _FakeRecord:
+        return record
+
+    async def update(
+        _db: Any,
+        _record: Any,
+        *args: Any,
+        error_message: str | None = None,
+        **kwargs: Any,
+    ) -> _FakeRecord:
+        record.status = args[0] if args else kwargs["status"]
+        record.error_message = error_message
+        return record
+
+    monkeypatch.setattr(repo, f"get_{kind}", get)
+    monkeypatch.setattr(repo, f"update_{kind}_status", update)
+
+
+@pytest.mark.parametrize("task,repo,kind,status", _RUN_KINDS)
+def test_a_run_handed_out_again_after_a_kill_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    patch_db_bridge: _StubCeleryTask,
+    task: Any,
+    repo: Any,
+    kind: str,
+    status: Any,
+) -> None:
+    record = _FakeRecord(id=5, status=status.RUNNING)
+    _one_record(monkeypatch, repo, kind, record)
+
+    assert task.run(5)["status"] == "FAILED"
+
+    assert record.status == status.FAILED
+    assert record.error_message == (
+        "The run was stopped before it finished. Start it again."
+    )
+
+
+@pytest.mark.parametrize(
+    "task,repo,kind,status",
+    [
+        *_RUN_KINDS,
+        (run_experiment_task, experiment_repo, "experiment", ExperimentStatus),
+    ],
+)
+def test_a_run_killed_at_the_time_limit_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    patch_db_bridge: _StubCeleryTask,
+    task: Any,
+    repo: Any,
+    kind: str,
+    status: Any,
+) -> None:
+    record = _FakeRecord(id=5, status=status.RUNNING)
+    _one_record(monkeypatch, repo, kind, record)
+
+    task.on_failure(TimeLimitExceeded(2100), "task-id", (5,), {}, None)
+
+    assert record.status == status.FAILED
+    assert record.error_message == (
+        "The run was stopped: it took more than 35 minutes."
+    )

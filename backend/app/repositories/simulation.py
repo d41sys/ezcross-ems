@@ -25,17 +25,9 @@ from app.models.simulation import Simulation
 from app.models.strategy import Strategy
 from app.schemas.simulation import EnvironmentSimulationCreate, SimulationCreate
 
-DEFAULT_LIMIT = 100
 MAX_LIMIT = 1000
 MAX_ERROR_MESSAGE_LENGTH = 2000
 MAX_ALGORITHM_USED_LENGTH = 50
-
-
-def _clamp_pagination(skip: int, limit: int) -> tuple[int, int]:
-    """Clamp pagination inputs to safe non-negative bounded values."""
-    safe_skip = max(0, skip)
-    safe_limit = min(max(limit, 0), MAX_LIMIT)
-    return safe_skip, safe_limit
 
 
 async def create_simulation(
@@ -182,20 +174,24 @@ async def get_simulations_by_strategy(
     db: AsyncSession,
     strategy_id: int,
     skip: int = 0,
-    limit: int = DEFAULT_LIMIT,
+    limit: int | None = None,
     *,
     user_id: int | None = None,
 ) -> list[Simulation]:
-    """List simulations for a strategy with bounded pagination and optional tenant scope."""
+    """List the simulations of a strategy, newest first, without hourly series.
+
+    All of them, unless ``limit`` asks for a page.
+    """
     if strategy_id <= 0:
         return []
     if user_id is not None and user_id <= 0:
         return []
-    safe_skip, safe_limit = _clamp_pagination(skip, limit)
-    if safe_limit == 0:
-        return []
 
-    stmt = select(Simulation).where(Simulation.strategy_id == strategy_id)
+    stmt = (
+        select(Simulation)
+        .where(Simulation.strategy_id == strategy_id)
+        .options(defer(Simulation.dispatch), defer(Simulation.forecast_data))
+    )
     if user_id is not None:
         stmt = (
             stmt.join(Strategy, Simulation.strategy_id == Strategy.id)
@@ -203,11 +199,11 @@ async def get_simulations_by_strategy(
             .join(Environment, Scenario.environment_id == Environment.id)
             .where(Environment.user_id == user_id)
         )
-    stmt = (
-        stmt.order_by(Simulation.created_at.desc(), Simulation.id.desc())
-        .offset(safe_skip)
-        .limit(safe_limit)
+    stmt = stmt.order_by(Simulation.created_at.desc(), Simulation.id.desc()).offset(
+        max(0, skip)
     )
+    if limit is not None:
+        stmt = stmt.limit(min(max(limit, 0), MAX_LIMIT))
     result = await db.execute(stmt)
     return list(result.scalars().all())
 

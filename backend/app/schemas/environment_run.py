@@ -38,7 +38,6 @@ class EnvironmentRunCreate(BaseModel):
     algorithm: str = Field(min_length=1, max_length=120)
     selected_simulation_ids: list[str] = Field(default_factory=list)
     input_metadata_snapshot: dict[str, Any] = Field(default_factory=dict)
-    status: SimulationStatus = SimulationStatus.PENDING
 
     @field_validator("algorithm")
     @classmethod

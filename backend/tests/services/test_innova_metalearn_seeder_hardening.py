@@ -31,6 +31,7 @@ from app.models.environment import Environment
 from app.models.user import User
 from app.services import demo_seeder, innova_m1_service
 from app.services import metalearn_aggregator_service as ml_svc
+from app.services.experiment_export import result_rows
 
 # ===========================================================================
 # 1. innova_m1_service hardening tests
@@ -776,6 +777,9 @@ def test_metalearn_build_experiment_results_sanitizes_non_finite_values() -> Non
     row = payload["buildingChartData"]["Office A"][0]
     assert row["soc"] is None  # Inf SoC mapped to None instead of JSON Infinity!
     assert math.isfinite(row["netLoad"])
+
+    # It has no hours in the columns of the aggregator's file.
+    assert result_rows(payload) == payload["chartData"]
 
 
 # ===========================================================================
