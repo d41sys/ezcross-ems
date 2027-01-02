@@ -5,8 +5,8 @@ from __future__ import annotations
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.repositories.simulation import create_building_simulation
-from app.schemas.simulation import BuildingSimulationCreate
+from app.repositories.simulation import create_environment_simulation
+from app.schemas.simulation import EnvironmentSimulationCreate
 
 
 async def test_an_environment_counts_its_experiments_and_not_its_editor_rows(
@@ -28,8 +28,8 @@ async def test_an_environment_counts_its_experiments_and_not_its_editor_rows(
         {"name": "School", "building_type": "RESIDENTIAL", "floor_area_m2": 200.0},
     )
     for name in ("First", "Second"):
-        await create_building_simulation(
-            db, busy, BuildingSimulationCreate(name=name, building_id=building)
+        await create_environment_simulation(
+            db, busy, EnvironmentSimulationCreate(name=name, building_id=building)
         )
 
     listed = (await auth_client.get("/api/v1/environments")).json()

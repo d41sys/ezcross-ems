@@ -273,7 +273,7 @@ fn table(all: &[&Experiment], base: usize, fair: bool, room: f32, cx: &Cx) -> El
         let named = row().w_full().gap(NEAR).align(Align::Center).child(dot).child(
             ui::name(one.name.clone(), cx).min_w(0.0).shrink(1.0).max_lines(1).tooltip_when_cut(),
         );
-        let about = format!("{} · {}", screen::building_of(one), period(one.horizon_hours));
+        let about = format!("{} · {}", screen::subject_of(one), period(one.horizon_hours));
         let part = if i == base {
             ui::badge("Baseline", Tint::Plain, Mark::Nothing, cx)
         } else {

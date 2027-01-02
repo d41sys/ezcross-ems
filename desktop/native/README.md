@@ -13,7 +13,7 @@ which energy assets it has, changes them, and deletes the building. The panel al
 and deletes energy communities. Its activity log says what changed, by day. It lists the datasets,
 shows the first rows of one, and deletes one that nothing uses. It lists the schedules with their
 latest runs, and pauses, resumes and deletes them. It runs the rule-based simulation of a
-building, shows what came of it, and puts up to three of them side by side. The rest (profiles,
+building or of a community, shows what came of it, and puts up to three of them side by side. The rest (profiles,
 uploading and downloading datasets, making schedules, a community's own parameters, the editor's own runs, archive, agent) is in the web app only.
 
 It runs on macOS only: the map is drawn with Metal.
@@ -45,7 +45,9 @@ cargo test                                   # no backend needed
   read anew without it, and what it kept of the building is written out of it.
 - `src/experiments.rs` runs an experiment and asks about it every two seconds until it is done,
   while it is looked at. That needs the backend's worker, not only its API. The simulation begins
-  on 1 January, a Monday, of no year in particular.
+  on 1 January, a Monday, of no year in particular. A community is simulated as one connection: its
+  buildings share their solar power and batteries, and the grid limit is at most its transformer's.
+  The community optimiser of the web app is another calculation.
 - `src/activity.rs` reads the activity log, 25 changes at a time. Its days are those of the computer's
   clock. Only what has a screen here can be opened from it: an environment, or an experiment in one.
 - `src/compare.rs` puts experiments side by side. It calls none the best when they are of other

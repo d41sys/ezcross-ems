@@ -25,6 +25,7 @@ const simulation = (status: SimulationStatus, kpis: Record<string, number> | nul
   building_id: 7,
   building_name: 'Campus hall',
   lec_id: null,
+  lec_name: null,
   strategy_id: 20,
   status,
   algorithm_used: null,
@@ -55,6 +56,14 @@ describe('SimulationsClient', () => {
 
     expect(await screen.findByText('71.2%')).toBeTruthy()
     expect(screen.getByText('43.8%')).toBeTruthy()
+  })
+
+  it('names the community a run is of', async () => {
+    const ofCommunity = { ...COMPLETED, building_id: null, building_name: null, lec_id: 3, lec_name: 'North' }
+    vi.mocked(listEnvironmentSimulations).mockResolvedValue([ofCommunity])
+    render(<SimulationsClient envId={5} />)
+
+    expect(await screen.findByText('North')).toBeTruthy()
   })
 
   it('follows a run until it ends, also past a failed request', async () => {

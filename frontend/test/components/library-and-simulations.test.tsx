@@ -35,7 +35,7 @@ vi.mock('@/lib/api', async () => {
     createLibraryReference: vi.fn(),
     deleteLibraryReference: vi.fn(),
     getBuildings: vi.fn(),
-    createBuildingSimulation: vi.fn(),
+    createEnvironmentSimulation: vi.fn(),
     apiFetch: vi.fn(),
   }
 })
@@ -125,7 +125,7 @@ describe('SimulationsFormDialog', () => {
 
   it('sends what the server asks for', async () => {
     vi.mocked(api.getBuildings).mockResolvedValue([{ id: 7, name: 'Campus hall' } as api.Building])
-    vi.mocked(api.createBuildingSimulation).mockResolvedValue({ id: 1 } as SimulationResponse)
+    vi.mocked(api.createEnvironmentSimulation).mockResolvedValue({ id: 1 } as SimulationResponse)
     const onCreated = openDialog()
 
     // The only building is chosen already.
@@ -137,7 +137,7 @@ describe('SimulationsFormDialog', () => {
     fireEvent.click(run)
     await waitFor(() => expect(onCreated).toHaveBeenCalled())
 
-    const [, envId, body] = vi.mocked(api.createBuildingSimulation).mock.calls[0]
+    const [, envId, body] = vi.mocked(api.createEnvironmentSimulation).mock.calls[0]
     expect(envId).toBe(5)
     expect(body).toEqual({
       name: 'Double PV',
@@ -149,7 +149,7 @@ describe('SimulationsFormDialog', () => {
     })
     // The schema the server exports, not a shape written by hand.
     const spec = JSON.parse(readFileSync(resolve(process.cwd(), '../spec/openapi-core.json'), 'utf8'))
-    const schema = spec.components.schemas.BuildingSimulationCreate
+    const schema = spec.components.schemas.EnvironmentSimulationCreate
     expect(Object.keys(body)).toEqual(expect.arrayContaining(schema.required))
     expect(Object.keys(schema.properties)).toEqual(expect.arrayContaining(Object.keys(body)))
   })

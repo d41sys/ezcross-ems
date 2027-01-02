@@ -73,7 +73,7 @@ export function SimulationsClient({ envId, simulationId }: { envId: number; simu
     return visible.map((s) => ({
       id: s.id,
       name: s.name,
-      buildingName: s.building_name,
+      buildingName: s.building_name ?? s.lec_name,
       status: s.status,
       pvFactor: s.pv_factor,
       bessFactor: s.bess_factor,

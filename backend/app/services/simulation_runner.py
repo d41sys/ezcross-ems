@@ -311,11 +311,9 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
         # ------------------------------------------------------------------
         # 5. Load Assets for the in-scope buildings
         # ------------------------------------------------------------------
-        building_id_set: set[int] = {b.id for b in buildings}
-
-        # get_assets filters by environment_id; we refine by building membership
-        all_project_assets = await asset_repo.get_assets(db, project.id, limit=1000)
-        all_assets = [a for a in all_project_assets if a.building_id in building_id_set]
+        all_assets = await asset_repo.get_assets_by_buildings(
+            db, [b.id for b in buildings], environment_id=project.id
+        )
 
         # ------------------------------------------------------------------
         # 6. Generate shared temperature profile (8,760 h)

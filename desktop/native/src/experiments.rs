@@ -1,5 +1,5 @@
-//! The experiments of an environment: what its buildings would do with their energy, by the
-//! backend's rule-based simulation. One is asked for here, followed until it is done, and read.
+//! The experiments of an environment: what a building or a community would do with its energy, by
+//! the backend's rule-based simulation. One is asked for here, followed until it is done, and read.
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
@@ -10,6 +10,7 @@ use weft_kit::NumberModel;
 
 use crate::api::{ApiError, Experiment, Results, Status};
 use crate::app::{App, Leave, Loaded, Screen, Tab};
+use crate::map::Site;
 
 /// How long an experiment that is under way is left alone before it is asked about again, as in
 /// the web app.
@@ -96,14 +97,41 @@ impl Look {
     }
 }
 
+/// What an experiment is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subject {
+    Building(i64),
+    Community(i64),
+}
+
+impl Subject {
+    /// Those of an environment, with their names: its buildings, then its communities. One without
+    /// buildings has nothing to simulate.
+    pub fn all(site: &Site) -> Vec<(Subject, &str)> {
+        let buildings = site.buildings.iter().map(|b| (Subject::Building(b.id), b.name.as_str()));
+        let communities = site.communities.iter().filter(|c| !c.building_ids.is_empty());
+        let communities = communities.map(|c| (Subject::Community(c.id), c.name.as_str()));
+        buildings.chain(communities).collect()
+    }
+
+    /// What the transformer of a community carries, in kW.
+    pub fn transformer(self, site: &Site) -> Option<f64> {
+        let Subject::Community(id) = self else { return None };
+        site.communities.iter().find(|c| c.id == id).map(|c| c.transformer_capacity_kw)
+    }
+}
+
+/// kW, for a building until the person says another.
+const GRID_LIMIT: f64 = 100.0;
+
 /// A new experiment, as it is filled in.
 pub struct Form {
     /// Without one it is called what it is of.
     pub name: String,
-    pub building: Option<i64>,
-    /// The buildings are being looked through.
+    pub of: Option<Subject>,
+    /// What it can be of is being looked through.
     pub choosing: bool,
-    /// How many times the solar panels, and the battery, the building has.
+    /// How many times the solar panels, and the battery, that are there.
     pub solar: NumberModel,
     pub battery: NumberModel,
     pub days: NumberModel,
@@ -117,10 +145,10 @@ pub struct Form {
 }
 
 impl Form {
-    /// What an experiment of a building of this name is called.
-    pub fn called(&self, building: &str) -> String {
+    /// What an experiment of something of this name is called.
+    pub fn called(&self, of: &str) -> String {
         match self.name.trim() {
-            "" => format!("{building}, {}", period(self.days.value() as usize * DAY)),
+            "" => format!("{of}, {}", period(self.days.value() as usize * DAY)),
             name => name.into(),
         }
     }
@@ -328,19 +356,30 @@ impl App {
     /// Begins a new experiment, of the building that is chosen.
     pub fn new_experiment(&mut self) {
         let Some(e) = &mut self.editor else { return };
-        let building = e.chosen_building().or(e.site.buildings.first().map(|b| b.id));
+        let of = e.chosen_building().map(Subject::Building);
+        let of = of.or(Subject::all(&e.site).first().map(|(of, _)| *of));
         e.experiments.form = Some(Form {
             name: String::new(),
-            building,
+            of,
             choosing: false,
             solar: NumberModel::new(1.0),
             battery: NumberModel::new(1.0),
             days: NumberModel::new(365.0),
-            limit: NumberModel::new(100.0),
+            limit: NumberModel::new(GRID_LIMIT),
             sending: false,
             error: None,
             leaving: None,
         });
+    }
+
+    /// Makes the new experiment one of this. Its grid limit is that of the connection it has.
+    pub fn experiment_on(&mut self, of: Subject) {
+        let Some(e) = &mut self.editor else { return };
+        let Some(form) = &mut e.experiments.form else { return };
+        if form.of != Some(of) {
+            form.of = Some(of);
+            form.limit = NumberModel::new(of.transformer(&e.site).unwrap_or(GRID_LIMIT));
+        }
     }
 
     /// Asks for the experiment that is filled in. What is changed of the building is kept first.
@@ -348,16 +387,21 @@ impl App {
         let Some(e) = &mut self.editor else { return };
         let (id, kept) = (e.id, e.edits.is_empty());
         let Some(form) = &mut e.experiments.form else { return };
-        let Some(of) = e.site.buildings.iter().find(|b| Some(b.id) == form.building) else {
+        let all = Subject::all(&e.site);
+        let Some((of, called)) = all.into_iter().find(|(of, _)| Some(*of) == form.of) else {
             return;
         };
         if form.sending || !kept {
             return;
         }
-        let (building, name) = (of.id, form.called(&of.name));
+        let name = form.called(called);
         form.sending = true;
         form.error = None;
-        let body = json!({ "name": name, "building_id": building,
+        let (key, subject) = match of {
+            Subject::Building(id) => ("building_id", id),
+            Subject::Community(id) => ("lec_id", id),
+        };
+        let body = json!({ "name": name, key: subject,
             "pv_factor": form.solar.value(), "bess_factor": form.battery.value(),
             "horizon_hours": form.days.value() as usize * DAY, "power_contract_kw": form.limit.value() });
         self.work(

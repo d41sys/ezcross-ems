@@ -413,7 +413,11 @@ async def test_run_simulation_happy_path_and_audit_failure_isolation() -> None:
         patch.object(
             sim_mod.building_repo, "get_building", AsyncMock(return_value=building)
         ),
-        patch.object(sim_mod.asset_repo, "get_assets", AsyncMock(return_value=[asset])),
+        patch.object(
+            sim_mod.asset_repo,
+            "get_assets_by_buildings",
+            AsyncMock(return_value=[asset]),
+        ),
         patch.object(
             sim_mod.ConfigService,
             "get_calculation_config",
@@ -518,7 +522,11 @@ async def _persisted_rule_based_run(pv_factor: float) -> SimpleNamespace:
         patch.object(
             sim_mod.building_repo, "get_building", AsyncMock(return_value=building)
         ),
-        patch.object(sim_mod.asset_repo, "get_assets", AsyncMock(return_value=assets)),
+        patch.object(
+            sim_mod.asset_repo,
+            "get_assets_by_buildings",
+            AsyncMock(return_value=assets),
+        ),
         patch.object(
             sim_mod.ConfigService,
             "get_calculation_config",

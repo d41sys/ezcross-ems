@@ -26,7 +26,7 @@ from fastapi.responses import StreamingResponse
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.simulation import (
-    BuildingSimulationCreate,
+    EnvironmentSimulationCreate,
     EnvironmentSimulationResponse,
     SimulationCreate,
     SimulationDetail,
@@ -46,14 +46,14 @@ router = APIRouter(tags=["simulations"])
     response_model=SimulationResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def create_building_simulation(
+async def create_environment_simulation(
     environment_id: int,
-    payload: BuildingSimulationCreate,
+    payload: EnvironmentSimulationCreate,
     service: SimulationEndpointService = Depends(get_simulation_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> SimulationResponse:
-    """Create a rule-based simulation of one building and enqueue it."""
-    sim = await service.create_building_simulation(
+    """Create a rule-based simulation of a building or a community and enqueue it."""
+    sim = await service.create_environment_simulation(
         environment_id, current_user.id, payload
     )
     return SimulationResponse.model_validate(sim)
