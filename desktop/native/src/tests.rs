@@ -285,12 +285,29 @@ fn dataset(b: &mut Backend, method: &str, rest: &str, body: &Value) -> (u16, Val
 
 /// What is asked of the schedules: all of them, or `/3`.
 fn schedule(b: &mut Backend, method: &str, rest: &str, body: &Value) -> (u16, Value) {
+    let (rest, now) = match rest.strip_suffix("/trigger") {
+        Some(rest) => (rest, true),
+        None => (rest, false),
+    };
     let Some(id) = rest.strip_prefix('/').and_then(|id| id.parse::<i64>().ok()) else {
         return (200, b.schedules.clone().into());
     };
     let Some(at) = b.schedules.iter().position(|d| d["id"] == id) else {
         return (404, json!({ "detail": "Schedule not found" }));
     };
+    if now {
+        let runs = b.schedules[at]["recent_runs"].as_array_mut().unwrap();
+        if runs.iter().any(|run| run["status"] == "queued") {
+            return (409, json!({ "detail": "A run of this schedule is still under way." }));
+        }
+        let id = 100 + runs.len();
+        runs.insert(
+            0,
+            json!({ "id": id, "status": "queued", "created_at": "", "duration_sec": null,
+            "metrics": null, "error_message": null }),
+        );
+        return (201, json!({ "job_id": "j", "target_id": id, "created_at": "" }));
+    }
     if method == "DELETE" {
         b.schedules.remove(at);
         return (204, Value::Null);
@@ -2446,6 +2463,55 @@ fn a_schedule_is_paused_and_resumed_and_keeps_its_runs() {
         assert_eq!(plans(rt.state()), [("New", true, 1), ("Old", active, 1)]);
         assert_eq!(backend.lock().unwrap().schedules[1]["enabled"], active);
     }
+}
+
+/// How the runs of the schedule that is looked at go, the newest first.
+fn states_of_runs(s: &App) -> Vec<&str> {
+    s.schedules.chosen().unwrap().runs.iter().map(|run| run.status.as_str()).collect()
+}
+
+#[test]
+fn a_schedule_runs_now_once_and_is_followed_until_that_run_is_over() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().schedules = vec![plan(1, "Old")];
+    rt.update(|s, a| s.open_schedule(a, 1));
+    schedules_read(&mut rt);
+    backend.lock().unwrap().holds = Some("GET /api/v1/schedules");
+    for _ in 0..2 {
+        rt.update(|s, _| s.run_schedule_now());
+    }
+    until(&mut rt, |s| s.schedules.starting.is_none());
+    assert_eq!(states_of_runs(rt.state()), ["queued", "completed"], "before the list is read");
+    rt.update(|s, _| s.run_schedule_now());
+    assert_eq!(rt.state().schedules.starting, None, "the run before is under way");
+    backend.lock().unwrap().holds = None;
+    schedules_read(&mut rt);
+    assert_eq!(states_of_runs(rt.state()), ["queued", "completed"]);
+
+    // The backend can be away for a moment.
+    backend.lock().unwrap().refuses = Some(500);
+    until(&mut rt, |s| s.schedules.following);
+    until(&mut rt, |s| !s.schedules.reading);
+    assert_eq!(states_of_runs(rt.state()), ["queued", "completed"]);
+    {
+        let mut b = backend.lock().unwrap();
+        b.refuses = None;
+        b.schedules[0]["recent_runs"][0]["status"] = "completed".into();
+    }
+    until(&mut rt, |s| states_of_runs(s) == ["completed", "completed"]);
+}
+
+#[test]
+fn a_run_that_was_made_elsewhere_is_said_and_shown() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().schedules = vec![plan(1, "Old")];
+    rt.update(|s, a| s.open_schedule(a, 1));
+    schedules_read(&mut rt);
+    backend.lock().unwrap().schedules[0]["recent_runs"][0]["status"] = "queued".into();
+    rt.update(|s, _| s.run_schedule_now());
+    until(&mut rt, |s| s.schedules.starting.is_none());
+    schedules_read(&mut rt);
+    assert_eq!((states_of_runs(rt.state()), rt.state().toasts.len()), (vec!["queued"], 1));
 }
 
 #[test]

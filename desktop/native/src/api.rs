@@ -317,6 +317,12 @@ pub struct Run {
     pub error_message: Option<String>,
 }
 
+impl Run {
+    pub fn under_way(&self) -> bool {
+        matches!(self.status.as_str(), "queued" | "running")
+    }
+}
+
 fn maybe_moment<'de, D: Deserializer<'de>>(stamp: D) -> Result<Option<i64>, D::Error> {
     Ok(Option::<String>::deserialize(stamp)?.and_then(|stamp| activity::moment(&stamp)))
 }
@@ -869,6 +875,21 @@ impl Api {
     /// Pauses a schedule, or lets it run again. The answer is without its runs.
     pub fn enable_schedule(&self, id: i64, on: bool) -> Result<Schedule, ApiError> {
         self.call(Method::PATCH, &format!("/schedules/{id}"), Some(&json!({ "enabled": on })))
+    }
+
+    /// Makes one run of a schedule now, which waits for a worker. Refused while one of it is under
+    /// way.
+    pub fn run_schedule(&self, id: i64) -> Result<Run, ApiError> {
+        #[derive(Deserialize)]
+        struct Job {
+            target_id: i64,
+            #[serde(default, deserialize_with = "maybe_moment")]
+            created_at: Option<i64>,
+        }
+        let job: Job = self.call(Method::POST, &format!("/schedules/{id}/trigger"), None)?;
+        let (id, created_at) = (job.target_id, job.created_at);
+        let status = "queued".into();
+        Ok(Run { id, status, created_at, duration_sec: None, metrics: None, error_message: None })
     }
 
     /// Deletes a schedule. Its runs stay.

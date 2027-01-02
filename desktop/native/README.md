@@ -13,8 +13,8 @@ building is and which energy assets it has, changes them, and deletes the buildi
 building a year of hourly demand or PV from a CSV file or a dataset. The panel also makes, changes
 and deletes energy communities. Its activity log says what changed, by day. It lists
 the datasets, uploads and downloads them, shows the first rows of one, and deletes one that nothing
-uses. It lists the schedules with their latest runs, and pauses, resumes and deletes them. It runs
-the rule-based simulation of a building or of a community, shows what came of it, and puts up to
+uses. It lists the schedules with their latest runs, runs one at
+once, and pauses, resumes and deletes them. It runs the rule-based simulation of a building or of a community, shows what came of it, and puts up to
 three of them side by side. The rest (forecasts as profiles, making schedules, a community's own parameters, the
 editor's own runs, archive, agent) is in the web app only.
 

@@ -5,7 +5,10 @@ use weft::prelude::*;
 use weft_kit::{Toast, Tone};
 
 use crate::api::{ApiError, Run, Schedule};
-use crate::app::{App, Leave, Loaded};
+use crate::app::{App, Leave, Loaded, Screen};
+
+/// How long it waits before the list is asked for again while a run is under way, in seconds.
+const ASK_AGAIN: f32 = 5.0;
 
 pub const STATES: [&str; 3] = ["All states", "Active", "Paused"];
 /// What the list can be put in order by.
@@ -34,6 +37,10 @@ pub struct Schedules {
     pub chosen: Option<i64>,
     /// The one that is being paused, or set going again.
     pub changing: Option<i64>,
+    /// The one that a run is asked for of.
+    pub starting: Option<i64>,
+    /// The list is asked for because a run is under way, not by the person.
+    pub following: bool,
     asked: u64,
 }
 
@@ -55,6 +62,11 @@ impl Schedules {
             _ => {}
         }
         found
+    }
+
+    fn under_way(&self) -> bool {
+        let Loaded::Ready(all) = &self.all else { return false };
+        all.iter().any(|d| d.runs.iter().any(Run::under_way))
     }
 
     pub fn chosen(&self) -> Option<&Schedule> {
@@ -157,7 +169,7 @@ impl App {
     pub fn read_schedules(&mut self) {
         let x = &mut self.schedules;
         x.asked += 1;
-        x.reading = true;
+        (x.reading, x.following) = (true, false);
         let asked = x.asked;
         self.work(
             |api| api.schedules(),
@@ -169,9 +181,59 @@ impl App {
                 x.reading = false;
                 match answer {
                     Ok(all) => x.all = Loaded::Ready(all),
-                    Err(ApiError::SignedOut) => s.session_ended(a),
+                    Err(ApiError::SignedOut) => return s.session_ended(a),
+                    // What is known stays on the screen, and it is asked again.
+                    Err(_) if x.following => {}
                     Err(why) => x.all = Loaded::Failed(why.to_string()),
                 }
+                s.follow_schedules(a);
+            },
+        );
+    }
+
+    fn follow_schedules(&mut self, a: &mut Act) {
+        if !self.schedules.under_way() {
+            return;
+        }
+        a.after("schedules", ASK_AGAIN, |s: &mut App, _| {
+            let x = &s.schedules;
+            if s.screen == Screen::Schedules && x.under_way() && !x.reading {
+                s.read_schedules();
+                s.schedules.following = true;
+            }
+        });
+    }
+
+    /// Makes one run of the schedule that is looked at. Its next usual time stays.
+    pub fn run_schedule_now(&mut self) {
+        let x = &mut self.schedules;
+        let Some(d) = x.chosen() else { return };
+        let id = d.id;
+        if x.starting.is_some() || d.runs.iter().any(Run::under_way) {
+            return;
+        }
+        x.starting = Some(id);
+        self.work(
+            move |api| api.run_schedule(id),
+            move |s, a, answer| {
+                let x = &mut s.schedules;
+                x.starting.take_if(|starting| *starting == id);
+                match answer {
+                    Ok(run) => {
+                        if let Loaded::Ready(all) = &mut x.all
+                            && let Some(known) = all.iter_mut().find(|d| d.id == id)
+                        {
+                            known.runs.insert(0, run);
+                        }
+                    }
+                    Err(ApiError::SignedOut) => return s.session_ended(a),
+                    Err(why) => {
+                        let title = why.title("The run isn't started");
+                        let said = Toast::new(Tone::Danger, why.to_string());
+                        s.toasts.push(said.title(title));
+                    }
+                }
+                s.read_schedules();
             },
         );
     }
